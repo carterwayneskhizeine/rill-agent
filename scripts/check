@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# rill-agent docs check: instruction-chain size caps + link-target existence.
+# Run from the repository root.
+#
+# Only the INJECTED instruction chain is capped. AGENTS.md and CLAUDE.md enter an
+# agent's context on every turn, so their size is a cost paid repeatedly.
+# DeepSeek Harness budgets each chain separately at 65,536 bytes
+# (packages/context/agent-instructions, `maxBytes`), dropping whole broader files
+# before truncating the most specific one. The binding constraint is therefore the
+# PROJECT CHAIN TOTAL, and the root file must leave room for the area files added
+# later: a root that fits but crowds out an area file does not fail loudly, it
+# silently loses content.
+#
+# Everything else - README.md, LESSONS.md, and every document under docs/ - is
+# read on demand and carries NO ceiling. Its cost is paid by the reader who asked
+# for that file, not by every turn. This matches hermes-agent, which caps its 15
+# AGENTS.md files (root 12,100 / chain 30,600 chars) and leaves its 1,555 markdown
+# documents unbudgeted: median 9,037 bytes, largest 1,077,327.
+#
+# Caps are in BYTES (what the harness counts). Raise one only after subtracting
+# elsewhere, and say why in the commit body - see LESSONS.md.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+fail=0
+
+root_cap=12000
+chain_cap=16384
+
+# --- Cap authority -----------------------------------------------------------
+# Caps are read from the last commit on origin/main, never from the working tree
+# under test, so one commit cannot lift a cap and satisfy itself. Raising a number
+# therefore takes two commits: one that changes only the number, then the edit it
+# was raised for. Borrowed from hermes-agent's code ratchet
+# (scripts/code_health/config.py), which reads its enforcement config from main
+# for exactly this reason.
+auth_ref=""
+for ref in origin/main HEAD; do
+  if git rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1 \
+     && git cat-file -e "$ref:scripts/check" 2>/dev/null; then
+    auth_ref=$ref ; break
+  fi
+done
+
+clamp() { # name declared [legacy sed expression] -> declared or the authority's lower value
+  local name=$1 declared=$2 legacy=${3:-} auth prog
+  prog="s/^${name}=([0-9]+).*/\\1/p"
+  [[ -n $legacy ]] && prog="${prog};${legacy}"
+  auth=$(git show "$auth_ref:scripts/check" 2>/dev/null | sed -nE "$prog" | head -n1)
+  if [[ -n $auth ]] && (( auth < declared )); then
+    echo "note: ${name} declares ${declared}B but ${auth_ref} holds ${auth}B - using the lower" >&2
+    declared=$auth
+  fi
+  printf '%s\n' "$declared"
+}
+
+if [[ -n $auth_ref ]]; then
+  echo "caps: ${auth_ref} @ $(git rev-parse --short "$auth_ref")"
+  # Before 2026-11-18 the root cap lived as `budget AGENTS.md <N>`; keep reading
+  # that form so the commit that renamed it cannot lift the cap unobserved.
+  root_cap=$(clamp root_cap "$root_cap" 's/^budget AGENTS\.md ([0-9]+).*/\1/p')
+  chain_cap=$(clamp chain_cap "$chain_cap")
+else
+  echo "caps: working tree (no committed scripts/check yet)"
+fi
+
+# --- The injected instruction chain ------------------------------------------
+if [[ -f AGENTS.md ]]; then
+  n=$(wc -c <AGENTS.md)
+  if (( n > root_cap )); then echo "OVER CAP: AGENTS.md = ${n}B > ${root_cap}B"; fail=1
+  else echo "ok cap: AGENTS.md ${n}/${root_cap}B"; fi
+else
+  echo "MISSING FILE: AGENTS.md"; fail=1
+fi
+
+chain_files=(AGENTS.md)
+if [[ -f CLAUDE.md ]]; then
+  chain_files+=(CLAUDE.md)
+else
+  echo "note: CLAUDE.md absent (creation needs owner approval) - AGENTS.md is the single source of truth"
+fi
+while IFS= read -r f; do
+  [[ -n $f && $f != AGENTS.md && $f != CLAUDE.md ]] && chain_files+=("$f")
+done < <(
+  { git ls-files '*/AGENTS.md' '**/AGENTS.md' 2>/dev/null
+    git ls-files --others --exclude-standard '*/AGENTS.md' '**/AGENTS.md' 2>/dev/null; } | sort -u
+)
+
+chain_total=0
+for f in "${chain_files[@]}"; do
+  [[ -f $f ]] && chain_total=$((chain_total + $(wc -c <"$f")))
+done
+if (( chain_total > chain_cap )); then
+  echo "OVER CAP: project instruction chain = ${chain_total}B > ${chain_cap}B"; fail=1
+else
+  echo "ok cap: project instruction chain ${chain_total}/${chain_cap}B (${#chain_files[@]} file(s))"
+fi
+
+# Every relative link inside a markdown file must resolve (resolved against the source file's directory).
+missing=""
+total=0
+for f in $(git ls-files '*.md'; git ls-files --others --exclude-standard '*.md'); do
+  dir=$(dirname "$f")
+  while IFS= read -r p; do
+    [[ -z $p ]] && continue
+    total=$((total+1))
+    if [[ ! -e "$dir/$p" && ! -e "$p" ]]; then
+      missing="${missing}MISSING LINK TARGET: $p (in $f)\n"
+    fi
+  done < <(grep -hoE '\]\(([^)# ]+)(#[^)]*)?\)' "$f" 2>/dev/null \
+    | sed -E 's/^\]\(//; s/\)$//; s/#.*$//' | grep -vE '^(https?:|mailto:)' | sort -u)
+done
+echo "links checked: $total"
+[[ -n $missing ]] && { printf '%b' "$missing"; fail=1; }
+(( fail == 0 )) && echo "ALL CHECKS PASSED"
+exit $fail
