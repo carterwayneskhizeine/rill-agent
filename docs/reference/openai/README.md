@@ -136,8 +136,8 @@ These are design suggestions, not findings about OpenAI and not accepted impleme
 |---|---|
 | Dot's single conversation and Activity | A question that blocks work is visible in the task; the assistant does not send routine progress as repeated messages |
 | Work's separate cloud and local choices | Before starting, a person can tell where the task runs, which files it can reach, and what must stay online |
-| Codex's structured execution and review | The phone and desktop display the same task and approval. On reconnection, they request newer events without duplicating finished work |
-| A finished, inspectable result | The user opens the actual file from the task, sees its source task and can tell whether writing it needed approval |
+| Codex's structured execution and review | The phone and desktop display the same task and result. On reconnection, they request newer events without duplicating finished work |
+| A finished, inspectable result | The user opens the actual file from the task and can see what Rill changed |
 | Explicit control and recovery | Cancel stops new steps; if the provider may already have accepted an external action, recovery asks for confirmation instead of issuing it again |
 
-A useful early screen has three visible answers: **where the work is running, what is happening, and what needs the user's decision.** “Waiting for you to approve writing the checklist” is a better status than a new technical name for the waiting state. Leave background research, multi-agent work, remote desktop streaming, and broad connector coverage out of the first test. Comparison research is complete; Rill's first test has not been run.
+A useful early screen shows **where the work is running, what Rill did, and what still needs attention.** Borrow the ability to take over or make a rare decision, not a confirmation button for routine work. Rill's [execution rules](../../behavior.md) define when to act, skip a step, or ask. Leave background research, multi-agent work, remote desktop streaming, and broad connector coverage out of the first test. Comparison research is complete; Rill's first test has not been run.

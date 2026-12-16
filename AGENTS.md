@@ -34,7 +34,7 @@ The product, its surfaces and its technology: [README.md](README.md). The system
 The rule applies to chat replies, review comments, commits, error messages and documents. Use the user's language in conversation; use English in this repository. Keep an established technical term when it helps someone find the code or the setting. Otherwise say what the person can see or do. Do not invent a product term for an ordinary operation.
 
 - Write “After the phone reconnects, it asks for events newer than the last one it received” rather than “The client hydrates the event fabric.”
-- Write “The task is waiting for you to approve writing these files” rather than “The action is gated at the human-in-the-loop boundary.”
+- Write “Rill wrote the checklist in the project folder” rather than “The workflow cleared the human-in-the-loop boundary.”
 - Before sending, check that the reader can tell what changed, how it was checked, and what still needs a decision.
 
 ## What to read before each kind of change
@@ -45,6 +45,7 @@ The rule applies to chat replies, review comments, commits, error messages and d
 | Any ticket, completion criterion, phase, or manual test by the owner | `docs/phase.md` |
 | Why the system is built the way it is; what is not built | `docs/architecture.md` |
 | Changing a choice (engine, database, framework, isolation, …) | Invariant 2 above — the owner decides |
+| Changing how Rill decides whether to act, or how it learns preferences | [docs/behavior.md](docs/behavior.md) |
 | Studying another tool or product | [docs/reference/README.md](docs/reference/README.md) |
 | Naming anything, or checking what a word means here | `docs/glossary.md` |
 | Changing the product definition or README | Invariants 4 and 5 |
