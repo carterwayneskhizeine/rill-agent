@@ -2,9 +2,9 @@
 
 **Reading date:** 2026-12-16. **Status:** reference only; Rill does not depend on any of these products.
 
-The three useful ideas are different. **Dot stays responsible for an ongoing task. ChatGPT Work produces something the user can review and use. Codex makes changes in a project and shows the evidence.** Rill can learn from all three without making its first release three products.
+Dot stays responsible for an ongoing task. ChatGPT Work produces a deliverable the user can review. Codex makes changes in a project and shows the checks it ran.
 
-This report separates OpenAI's published behavior, observations from the owner's Dot, and suggestions for Rill. Availability varies by account, region, plan, workspace policy, client and rollout. A feature in the desktop app does not necessarily run on the desktop computer. Public sources do not establish the private implementation of Dot or ChatGPT, and this report does not guess it.
+This report separates OpenAI's published behavior from observations from the owner's Dot. Availability varies by account, region, plan, workspace policy, client and rollout. The evidence covers the behavior available to the user and the public interfaces OpenAI documents.
 
 ## 1. Choose the right product and machine
 
@@ -124,20 +124,8 @@ A cloud task uses its own workspace. It can start from an available default envi
 
 OpenAI documents the Codex CLI, SDK, and App Server as distinct integration routes. A CLI invocation fits a straightforward noninteractive job. The SDK fits programmatic agent workflows. The App Server gives a client a documented protocol for managing conversations, starting or resuming turns, streaming work and answering approvals. Its public examples distinguish **thread** (conversation), **turn** (one request and its execution), and **item** (a message, command, tool call or file change within a turn). It supports specific operations such as `thread/start`, `thread/resume`, and `turn/start`. A product protocol is more than the model's token stream.
 
-This is a useful reference for designing Rill's own runtime. It is not evidence that Dot delegates every interaction to Codex, or that Rill should import Codex's private implementation.
-
 [Codex App Server reference](https://learn.chatgpt.com/docs/app-server) · [Codex as a platform](https://developers.openai.com/blog/codex-as-a-platform)
 
-## 5. What to use in Rill
+## Related Rill design
 
-These are design suggestions, not findings about OpenAI and not accepted implementation tickets. The [Rill acceptance test](../../phase.md) owns the first-release boundary.
-
-| Borrow the idea | How to tell it works |
-|---|---|
-| Dot's single conversation and Activity | A question that blocks work is visible in the task; the assistant does not send routine progress as repeated messages |
-| Work's separate cloud and local choices | Before starting, a person can tell where the task runs, which files it can reach, and what must stay online |
-| Codex's structured execution and review | The phone and desktop display the same task and result. On reconnection, they request newer events without duplicating finished work |
-| A finished, inspectable result | The user opens the actual file from the task and can see what Rill changed |
-| Explicit control and recovery | Cancel stops new steps; if the provider may already have accepted an external action, recovery asks for confirmation instead of issuing it again |
-
-A useful early screen shows **where the work is running, what Rill did, and what still needs attention.** Borrow the ability to take over or make a rare decision, not a confirmation button for routine work. Rill's [execution rules](../../behavior.md) define when to act, skip a step, or ask. Leave background research, multi-agent work, remote desktop streaming, and broad connector coverage out of the first test. Comparison research is complete; Rill's first test has not been run.
+The [product definition](../../../README.md) draws on Dot's ongoing assistance and the inspectable results of Work and Codex. Rill's [architecture](../../architecture.md#service-workspaces-and-devices) describes where work runs, and the [roadmap](../../phase.md) defines when each client can continue a task.

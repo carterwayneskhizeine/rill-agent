@@ -1,17 +1,18 @@
 # rill-agent
 
-Rill is a self-hosted personal AI assistant. Its own agent runtime works in an always-available cloud workspace, and its desktop and phone clients can continue the same task. Rill learns how you write and code, and carries out routine work under your standing rules without asking again.
+In Rill's planned desktop app, open a project and ask the main agent to fix a failing test. Rill reads the project instructions, makes the change in the selected workspace, and runs the checks it is allowed to run. From the task, you can open the changed files, see which checks passed or failed, and answer any question that needs your decision.
 
-## First acceptance test
+Rill is a self-hosted personal AI assistant designed for one person to use over time. Like [Dot](docs/reference/openai/README.md), the main agent remembers relevant work, follows up on ongoing tasks, and acts within the permissions you give it. The desktop app takes its cues from [Orca](docs/reference/orca/README.md) and organizes sessions by project and workspace. Each task shows where it runs, its progress, what it produced, and what still needs your attention.
 
-On a phone, ask Rill to read a project's documents and write a delivery checklist. The task continues when the phone locks. Open the desktop app and find the completed file, written under the project rules without a confirmation prompt. The [first acceptance test](docs/phase.md) also checks preference reuse, forbidden actions, and recovery after a disconnect or restart.
+Personal development and programming across your own devices come first. You work from the desktop, choose where a project runs, and later pick up the same task from your phone. You can create project bots for recurring responsibilities and let Rill learn reusable procedures from finished work. Longer term, Model Context Protocol (MCP) integrations could let Rill arrange a ride through Amap or place a McDonald's order, subject to the [rules for authorizing transactions](docs/behavior.md#act-under-standing-rules).
 
-## What Rill builds
+Rill is also a hands-on way to study how an agent harness works and a portfolio project for demonstrating engineering decisions and their results.
 
-- The runtime owns the agent loop, conversation state, [execution rules and preferences](docs/behavior.md), cancellation, and recovery.
-- The cloud runner uses a separate, unprivileged workspace. It does not mount host directories or credentials by default.
-- The desktop and phone clients use one task protocol. The first phone client can be a website to test task handoff; a native phone app remains a goal.
+## Design and acceptance
 
-Pi is the first reference for the loop and tools. Rill does not run on the Pi CLI. PiBot, Orca, vps2desktop, and midi-loop are references, not product dependencies. The first release serves one person. It does not add multiple tenants, broad background research, or multiple agents.
+This repository contains the design. The workflow above is the intended experience.
 
-This repository contains documentation. It has no runtime or installed product dependencies. Start with the [project guide](AGENTS.md), [first acceptance test](docs/phase.md), and [reference index](docs/reference/README.md).
+- [Architecture](docs/architecture.md) covers the embedded Pi SDK, where work runs, and how devices and bots fit together.
+- [Behavior](docs/behavior.md) explains when Rill acts, asks, remembers a preference, or learns a Skill.
+- [Roadmap and acceptance](docs/phase.md) sets out what each phase must demonstrate before it is complete.
+- [References](docs/reference/README.md) records what Rill draws from other projects. The [project guide](AGENTS.md) explains how to work in this repository.
