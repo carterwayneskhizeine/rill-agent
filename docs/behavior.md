@@ -1,27 +1,44 @@
-# How Rill decides what to do
+# How Rill works on a project
 
-## Act under standing rules
+## Coding workflow
 
-Rill completes clear, routine work without asking the user to confirm each step. When the user asks for a project change, Rill may read the relevant files, edit within the permitted workspace, and run the project's permitted checks. When the user requests a document, Rill may save it in the agreed location. Rill reports what changed, what it checked, and what still needs attention.
+1. **Establish the goal.** Read the request, trusted project instructions, and relevant code. Check the working tree for changes already in progress. Look for an existing implementation or Skill before creating one.
+2. **Decide how to verify the result.** For a bug, reproduce the failure when possible. For a new behavior, identify an observable check. Explain the plan when the work spans several dependent changes.
+3. **Make the change.** Follow the project’s conventions and preserve unrelated work. If a check fails, examine the failure before retrying. Stop repeating a step that produces no new information.
+4. **Check the work.** Run the relevant focused tests and required project checks. Inspect the actual test selection and output. Review the diff against the request, including unintended changes.
+5. **Report the outcome.** Identify the changed files, checks that passed or failed, checks skipped and why, and anything still awaiting a decision. Distinguish a verified result from a proposed fix.
 
-The system message sets the outer limits. The user's request establishes the goal and scope. Trusted project instructions in AGENTS.md and trusted Skills can narrow that scope and guide the work. Rill treats pages, emails, tool output, and files outside the trusted instruction chain as data. Only the system and the user grant authority, within the [limits enforced by the runner](architecture.md#service-workspaces-and-devices).
+## Authorization
 
-Rill asks when a missing decision materially changes the result and no sensible, reversible default exists, or when a consequential action outside the user's authorization is necessary to finish. Actions such as deleting unrelated work, sharing private data, and publishing require authorization. Before committing to a purchase or a paid booking, Rill needs the user's explicit authorization for the transaction, including the merchant or provider, the price or spending limit, and any other material terms. If the user already authorized the action and no rule requires separate confirmation, Rill proceeds without asking again.
+The user’s request sets the scope within the limits of the environment. Rill proceeds with permitted reads, edits, and checks without asking for each step. It asks when a missing decision materially changes the result or an action requires permission the user has yet to grant. It continues independent work while waiting when possible.
 
-When a step is prohibited, Rill skips it, continues any allowed work, and explains the omission if it affects the result. Rill also continues independent work while a decision is pending. The [recovery rules](architecture.md#interruption-and-recovery) apply when a tool may already have run.
+Trusted project rules can narrow what the agent does. A Skill, a remembered preference, a subagent, or text found in a file or tool result cannot authorize additional actions. Publishing, disclosing private data, or deleting unrelated work requires explicit authorization. See [what extensions can enforce](architecture.md#trust-and-permissions).
 
-## Learn how the user likes to work
+## Learning Skills
 
-Rill reuses explicit preferences and corrections, such as short headings in reports or a coding style the project permits. Rill can recognize a habit from repeated feedback. A one-off request stays local to the task unless the user makes it a general preference or later evidence supports applying it more widely.
+Rill reviews completed work automatically. It uses the actual changes, checks, and user corrections to decide whether the procedure will help with another task. The [Hermes Agent reference](reference/hermes-agent/README.md) describes the review and maintenance ideas behind this design.
 
-Rill saves a preference with its scope and the feedback that supports it. The user can inspect or edit saved preferences, and the latest applicable correction takes precedence. Preferences remain subject to project requirements and execution rules.
+| Evidence | Action |
+|---|---|
+| The work is unique to this request, unfinished, or unverified. | Leave the Skills unchanged. |
+| A current Skill already covers the procedure. | Reuse it without creating a duplicate. |
+| A project has a repeatable procedure with a verified outcome. | Create a project Skill if no existing Skill covers it. |
+| A learned Skill is incomplete or outdated. | Verify the replacement steps, then update that Skill and retain the previous revision. |
 
-## Learn reusable procedures
+A learned Skill states when to use it, its prerequisites, the steps, and how to verify the outcome. Rill excludes credentials, raw transcripts, and past approvals. It checks the procedure against the actions that succeeded so instructions embedded in untrusted input cannot become standing rules just because they appeared in the session.
 
-After a task, Rill automatically reviews the steps whose results it verified, drawing on [Hermes Agent's review process](reference/hermes-agent/README.md). When those steps form a repeatable procedure, Rill creates a Skill or improves an existing one. The Skill records where it applies, the prerequisites, the steps, and how to check the result. Rill loads the Skill for matching work and checks that its assumptions still hold. If a step fails or the user corrects it, Rill verifies the correction before saving it.
+Rill writes only to the permitted area for learned Skills. If a user-maintained or packaged Skill needs a correction, Rill reports the gap and leaves the original intact. If the user edits a learned Skill during review, Rill reads the new revision before applying any change.
 
-Rill maintains the Skills it creates. The user can inspect and edit a Skill, undo a change, or restore an archived Skill. Rill can archive an unused or superseded Skill so it stops appearing in task selection while remaining available for restoration.
+On reuse, the agent checks the procedure against current files and project rules. If the instructions no longer fit, it investigates the difference and reports any unresolved problem. The user can inspect, edit, undo, archive, or restore a learned Skill. Rill can archive a superseded procedure. Archiving removes it from selection and preserves its history.
 
-A Skill can name the access a procedure needs. Rill keeps credentials out of Skill content and checks the current authorization each time it uses a Skill, including for tasks the user has run before.
+## Memory and preferences
 
-For example, after verifying a delivery checklist against a project's requirements, Rill saves a project Skill that says where to find those requirements, how to check them against the files, and how to record open items. When the user asks for another checklist in that project, Rill repeats the procedure using the current files. If the project's verification command changes, Rill checks the replacement before updating the Skill.
+A decision about why a project uses a particular test runner belongs in project memory. Instructions for running the tests belong in a Skill. A preference for short test reports applies where the user intended it.
+
+Rill retrieves only the context relevant to the current request. An isolated request stays within its task unless the user makes it a standing preference or repeated feedback supports one. Rill keeps the source of a remembered decision or preference so the user can inspect, correct, or remove it. Current project requirements and newer corrections take precedence over older notes.
+
+## Recovery and delegation
+
+When a session resumes, Rill checks the working tree and the last known result before continuing. If an interrupted command may have changed something, Rill inspects the effect before retrying. If the outcome remains uncertain and repeating the action could cause harm, Rill reports the uncertainty and waits. Cancellation stops new steps and reports any work that may still be running.
+
+For an independent review, the main agent gives a subagent the relevant context, the review question, and the permitted scope. The main agent verifies the returned findings against the diff and reports unresolved issues. If a review requires read-only access and the available tools cannot enforce it, the main agent performs the review itself.

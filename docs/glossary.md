@@ -1,14 +1,15 @@
 # Glossary
 
-- **Agent harness** or **runtime**: the software that connects the model, context, and tools to run an agent. See [Agent runtime](architecture.md#agent-runtime).
-- **Project**: the body of work the user organizes around a repository or folder.
-- **Workspace**: the directory and execution environment where the agent works on a project.
-- **Execution host**: the machine that holds the selected workspace and runs its tools. A **runner** is the process that performs work there.
-- **Client**: the app in which the user views and controls tasks.
-- **Session**: the conversation with an agent and its history.
-- **Task**: a piece of work tracked from request to result, including any pending decisions.
-- **Project bot**: a configurable agent assigned a project responsibility. See [Project bots and delegation](architecture.md#project-bots-and-delegation).
-- **Execution rule**: a standing limit or permission used to decide whether Rill may take an action.
-- **Preference**: a way the user likes work done. See [Learn how the user likes to work](behavior.md#learn-how-the-user-likes-to-work).
-- **Skill**: instructions the agent follows for a repeatable procedure. See [Learn reusable procedures](behavior.md#learn-reusable-procedures).
-- **Result**: the answer, changes, or artifact the user can inspect after the work.
+| Term | Meaning in Rill |
+|---|---|
+| Agent harness | The software that connects the model to context, tools, and the loop that runs them. Pi provides the harness that Rill extends. |
+| TUI | Terminal user interface. Rill uses Pi’s interactive terminal. |
+| Pi package | An installable collection of Pi resources. See [the package contents](architecture.md#the-pi-package). |
+| Extension | Code loaded by Pi that can respond to events or add a tool or command. |
+| Skill | A reusable procedure described in `SKILL.md`. A bundled Skill ships with the package. A learned Skill comes from [verified work](behavior.md#learning-skills). |
+| Project | The repository or folder whose instructions, files, and checks apply to the task. |
+| Session | A conversation and its history in Pi. |
+| Task | A requested outcome and the work needed to reach it. One session can contain several tasks. |
+| Memory | A fact, decision, or preference retained for later use within a defined scope. |
+| Subagent | An agent asked to complete a limited part of a task and return a result to the agent that delegated it. |
+| Baseline | The result of running a task in unmodified Pi under the [comparison conditions](evaluation.md#comparable-runs). |

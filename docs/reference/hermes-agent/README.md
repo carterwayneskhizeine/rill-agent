@@ -1,6 +1,8 @@
 # Hermes Agent
 
-The 2026-11-27 source reading identifies two mechanisms. Background review can turn lessons from a finished turn into instructions or updates to a Skill. A curator tracks use of eligible Skills and can archive and restore them. These are precedents for [Rill's procedure review and Skill maintenance](../../behavior.md#learn-reusable-procedures).
+The [midi-loop source notes](https://github.com/carterwayneskhizeine/midi-loop/tree/main/docs/reference/hermes-agent) describe two separate responsibilities in the [Hermes Agent repository](https://github.com/NousResearch/hermes-agent).
 
-- Upstream [Hermes Agent repository](https://github.com/NousResearch/hermes-agent). See `agent/background_review.py`, `agent/curator.py`, `tools/skill_usage.py`, and `hermes_cli/curator.py`.
-- Prior notes in [midi-loop's Hermes Agent reference](https://github.com/carterwayneskhizeine/midi-loop/tree/main/docs/reference/hermes-agent) describe the review and curator separately. The original notes come from source reading without a live run.
+- Background review can turn a lesson from a completed turn into a new Skill or a revision to an existing one. See `agent/background_review.py`.
+- A curator uses records of Skill usage to maintain eligible Skills, including archiving and restoring them. See `agent/curator.py`, `tools/skill_usage.py`, and `hermes_cli/curator.py`.
+
+These mechanisms inform [how Rill learns and maintains Skills](../../behavior.md#learning-skills). The [Pi extension with a similar name](../pi-hermes-memory/README.md) has its own behavior to test. The [reference index](../README.md) records the scope and date of the source reading.

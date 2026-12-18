@@ -128,4 +128,4 @@ OpenAI documents the Codex CLI, SDK, and App Server as distinct integration rout
 
 ## Related Rill design
 
-The [product definition](../../../README.md) draws on Dot's ongoing assistance and the inspectable results of Work and Codex. Rill's [architecture](../../architecture.md#service-workspaces-and-devices) describes where work runs, and the [roadmap](../../phase.md) defines when each client can continue a task.
+Dot's distinction between a conversation and a task informs [what Rill keeps across sessions](../../architecture.md#what-persists). Work and Codex illustrate how to make a result easy to inspect. Rill's [coding workflow](../../behavior.md#coding-workflow) applies that idea to file changes and test results in Pi.

@@ -1,18 +1,28 @@
 # rill-agent
 
-In Rill's planned desktop app, open a project and ask the main agent to fix a failing test. Rill reads the project instructions, makes the change in the selected workspace, and runs the checks it is allowed to run. From the task, you can open the changed files, see which checks passed or failed, and answer any question that needs your decision.
+Rill is a personal AI coding environment built on [Pi](https://docs.pi.dev/latest). It runs in Pi’s own terminal user interface (TUI) on one machine. A single Pi package combines extensions and Skills to help you investigate bugs, verify changes, and reuse what worked in later sessions.
 
-Rill is a self-hosted personal AI assistant designed for one person to use over time. Like [Dot](docs/reference/openai/README.md), the main agent remembers relevant work, follows up on ongoing tasks, and acts within the permissions you give it. The desktop app takes its cues from [Orca](docs/reference/orca/README.md) and organizes sessions by project and workspace. Each task shows where it runs, its progress, what it produced, and what still needs your attention.
+**Project status** — This repository contains the design and acceptance plan. There is no Rill package to install yet.
 
-Personal development and programming across your own devices come first. You work from the desktop, choose where a project runs, and later pick up the same task from your phone. You can create project bots for recurring responsibilities and let Rill learn reusable procedures from finished work. Longer term, Model Context Protocol (MCP) integrations could let Rill arrange a ride through Amap or place a McDonald's order, subject to the [rules for authorizing transactions](docs/behavior.md#act-under-standing-rules).
+## What Rill learns from a fix
 
-Rill is also a hands-on way to study how an agent harness works and a portfolio project for demonstrating engineering decisions and their results.
+Suppose a project’s default test command passes even when the CSV importer is broken. The importer has a separate integration suite that needs generated fixtures.
 
-## Design and acceptance
+1. Ask Rill to fix the importer. It finds the fixture setup, reproduces the failure, changes the code, and shows that the affected test now passes.
+2. Rill automatically saves the verified procedure as a project Skill. The Skill explains when the extra setup matters and how to tell whether the importer tests actually ran.
+3. Open a fresh Pi session for another import bug without explaining the setup again. Rill checks the Skill against the current project, runs the relevant tests, and reports the result. You can inspect or correct what it learned.
 
-This repository contains the design. The workflow above is the intended experience.
+## Scope
 
-- [Architecture](docs/architecture.md) covers the embedded Pi SDK, where work runs, and how devices and bots fit together.
-- [Behavior](docs/behavior.md) explains when Rill acts, asks, remembers a preference, or learns a Skill.
-- [Roadmap and acceptance](docs/phase.md) sets out what each phase must demonstrate before it is complete.
-- [References](docs/reference/README.md) records what Rill draws from other projects. The [project guide](AGENTS.md) explains how to work in this repository.
+Rill is for one developer’s daily work over time. It is also a way to study agent harness design and build a portfolio of engineering decisions backed by repeatable comparisons with unmodified Pi.
+
+The [roadmap](docs/phase.md) leaves the interface to Pi. It excludes a custom TUI, web and native apps, user accounts, device pairing, and remote control of other machines.
+
+## Read the design
+
+- [Architecture](docs/architecture.md) explains what belongs in Pi, an extension, or a Skill.
+- [Behavior](docs/behavior.md) covers coding, permissions, learning, and recovery.
+- [Roadmap and acceptance](docs/phase.md) describes what to build and how to check each phase.
+- [Evaluation](docs/evaluation.md) explains how to measure improvements from the first task.
+- [Glossary](docs/glossary.md) defines the terms used in the design.
+- [References](docs/reference/README.md) identifies upstream features and candidate packages. The [project guide](AGENTS.md) covers work in this repository.

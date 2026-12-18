@@ -1,13 +1,25 @@
 # References
 
-Each project has its own folder. Record the source and reading date, and distinguish source reading, public product descriptions, direct observations, and tests. Give upstream paths for software and link to the public pages that support product claims. The [architecture](../architecture.md) records Rill's design and dependency choices.
+The [architecture](../architecture.md) describes what Rill uses. These notes distinguish upstream documentation, prior source readings, and features that still need a trial. Follow the project links for the evidence and the questions it raises.
 
-The Pi, Orca, and Hermes entries summarize existing [midi-loop research notes](https://github.com/carterwayneskhizeine/midi-loop/tree/main/docs/reference). The dates in those entries refer to the original readings. The upstream code was not re-read or run for Rill.
+## Pi and candidate extensions
 
-| Folder | Project | Why read it |
-|---|---|---|
-| [openai](openai/README.md) | OpenAI Dot, ChatGPT desktop, and Codex | Ongoing assistance, inspectable deliverables, and the distinction between cloud work and remote control. |
-| [pi](pi/README.md) | Pi | SDK embedding and extension boundaries. |
-| [orca](orca/README.md) | Orca | Desktop workspaces, session progress, bots, and delegation. |
-| [hermes-agent](hermes-agent/README.md) | Hermes Agent | Reviewing completed work and maintaining reusable Skills. |
-| [instinct](instinct/README.md) | Instinct | Everyday delegation, follow-up after a change, and purchase confirmation. |
+The following entries are based on public documentation. The two community extensions are candidates for [Phase 1](../phase.md). Neither has been installed or tested for Rill.
+
+| Notes | Public source | Read | What to investigate |
+|---|---|---|---|
+| [Pi](pi/README.md) | [Pi documentation](https://docs.pi.dev/latest) | 2026-12-18 | Packaging, extension events, Skill discovery, and trust. |
+| [pi-hermes-memory](pi-hermes-memory/README.md) | [Package description](https://pi.dev/packages/pi-hermes-memory) | 2026-12-18 | How memory and procedures carry over between tasks and projects. |
+| [@bacnh85/pi-selfskills](pi-selfskills/README.md) | [Package description](https://pi.dev/packages/@bacnh85/pi-selfskills) | 2026-12-18 | How to validate, update, and restore a Skill while protecting unrelated files. |
+
+## Additional design references
+
+The source readings of Pi, Hermes Agent, and Orca come from the existing [midi-loop notes](https://github.com/carterwayneskhizeine/midi-loop/tree/main/docs/reference). The dates below identify the original readings. Rill has no runtime test results from those readings.
+
+| Notes | Public source | Read | Relevance to Rill |
+|---|---|---|---|
+| [Pi internals](pi/README.md#prior-source-reading) | [Pi repository](https://github.com/earendil-works/pi) | 2026-12-11 | Where the model adapters, agent loop, and coding tools fit. |
+| [Hermes Agent](hermes-agent/README.md) | [Hermes Agent repository](https://github.com/NousResearch/hermes-agent) | 2026-11-27 | Review completed work and maintain learned Skills. |
+| [Orca](orca/README.md) | [Orca repository](https://github.com/stablyai/orca) | 2026-11-28 through 2026-12-12 | Show the result of delegated work and return unresolved questions. |
+| [OpenAI Dot, Work, and Codex](openai/README.md) | [Dot guide](https://learn.chatgpt.com/docs/dots) and [Work and Codex guide](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex) | 2026-12-16 | Separate a task from a conversation and make the resulting changes easy to inspect. |
+| [Instinct](instinct/README.md) | [Product site](https://instinct.com/) | 2026-12-17 | Recheck a decision when circumstances change. |
