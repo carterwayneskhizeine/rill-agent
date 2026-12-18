@@ -4,13 +4,14 @@ The [architecture](../architecture.md) describes what Rill uses. These notes dis
 
 ## Pi and candidate extensions
 
-The following entries are based on public documentation. The two community extensions are candidates for [Phase 1](../phase.md). Neither has been installed or tested for Rill.
+The following entries are based on public documentation. The two community extensions are candidates for [Phase 1](../phase.md); the LazyPi catalog surveys installable extensions for the same phases. None has been installed or tested for Rill.
 
 | Notes | Public source | Read | What to investigate |
 |---|---|---|---|
 | [Pi](pi/README.md) | [Pi documentation](https://docs.pi.dev/latest) | 2026-12-18 | Packaging, extension events, Skill discovery, and trust. |
 | [pi-hermes-memory](pi-hermes-memory/README.md) | [Package description](https://pi.dev/packages/pi-hermes-memory) | 2026-12-18 | How memory and procedures carry over between tasks and projects. |
 | [@bacnh85/pi-selfskills](pi-selfskills/README.md) | [Package description](https://pi.dev/packages/@bacnh85/pi-selfskills) | 2026-12-18 | How to validate, update, and restore a Skill while protecting unrelated files. |
+| [LazyPi](lazypi/README.md) | [LazyPi repository](https://github.com/robzolkos/LazyPi) | 2026-12-18 | Map the catalog to the phases and compare the distribution model. |
 
 ## Additional design references
 
