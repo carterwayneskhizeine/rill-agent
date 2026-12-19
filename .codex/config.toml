@@ -1,0 +1,5 @@
+[plugins."claude-mem@claude-mem-local"]
+enabled = true
+
+[features]
+plugin_hooks = true
