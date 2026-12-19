@@ -27,3 +27,15 @@ The source readings of Pi, Hermes Agent, and Orca come from the existing [midi-l
 | [Instinct](instinct/README.md) | [Product site](https://instinct.com/) | 2026-12-17 | Recheck a decision when circumstances change. |
 | [ReAct](react/README.md) | [Yao et al., ICLR 2023](https://arxiv.org/abs/2210.03629) | 2026-12-19 | Show how observed results change the next step and what evidence supports completion. |
 | [CoALA](coala/README.md) | [Sumers et al., TMLR 2024](https://arxiv.org/abs/2309.02427) | 2026-12-19 | Distinguish active context, past experience, retained knowledge, and reusable procedures. |
+
+## Memory benchmarks
+
+| Notes | Public source | Read | What to test |
+|---|---|---|---|
+| [LoCoMo](locomo/README.md) | [Maharana et al., ACL 2024](https://aclanthology.org/2024.acl-long.747/) | 2026-12-19 | Reconstruct what happened across dated conversations. |
+| [LongMemEval](longmemeval/README.md) | [Wu et al., ICLR 2025](https://arxiv.org/abs/2410.10813) | 2026-12-19 | Answer from the current facts, combine evidence across sessions, and recognize when evidence is missing. |
+| [MemoryArena](memoryarena/README.md) | [He et al., ICML 2026](https://proceedings.mlr.press/v306/he26am.html) | 2026-12-19 | Use an earlier action and its outcome to choose a later action and verify the result. |
+| [PrefEval](prefeval/README.md) | [Zhao et al., ICLR 2025](https://arxiv.org/abs/2502.09597) | 2026-12-19 | Apply an earlier preference in a new response without a reminder. |
+| [MemCtrl](memctrl/README.md) | [Tong et al., 2026 preprint](https://arxiv.org/abs/2612.16892) | 2026-12-19 | Respect limits on what to save or use while keeping permitted information useful. |
+
+The examples in these notes are proposed checks for Rill. Rill has no benchmark or example results from these readings. Assessing user control also requires the separate [Phase 1 acceptance scenarios](../phase.md#acceptance-scenarios). Restore only the user's memory files on a clean installation with a different provider and ask for a report without restating the saved format. Then correct the format and delete a saved exclusion in the files. The next run must use the corrected format, include the formerly excluded folder, and honor both edits after an index rebuild even when old conversations still contain the earlier values.
