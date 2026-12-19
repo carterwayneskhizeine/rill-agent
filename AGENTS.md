@@ -4,12 +4,12 @@ Entry point for AI coding agents working in this repository (including Claude Co
 
 ## What rill-agent is
 
-The product, its surfaces and its technology: [README.md](README.md). The system design: [docs/architecture.md](docs/architecture.md).
+The personal assistant project and repository status are in [README.md](README.md). The system design proposal is in [docs/architecture.md](docs/architecture.md).
 
 ## Invariants (the lens for reviewing every change)
 
 1. **English is the working language, in plain words.** Names are ordinary engineering words or established technical terms, each in its usual sense. **Never coin a name — no strange word or phrase that only an AI understands and that exists nowhere in real code or engineering practice.** Where no term fits, describe the thing in a short phrase. Words with a meaning specific to this repository are in [docs/glossary.md](docs/glossary.md) — one concept, one word.
-2. **Choices are the owner's.** The technology in the README and the design in [docs/architecture.md](docs/architecture.md) are the owner's choices. A session corrects a description, fills in a detail, fixes an error — and never changes a choice inside a task. It proposes; the owner decides (the workflow rules below say how), and the document is then rewritten to match. The reference index is [docs/reference/README.md](docs/reference/README.md).
+2. **Choices are the owner's.** The owner decides which proposed designs and technologies the project adopts. A session corrects a description, fills in a detail, fixes an error — and never changes a choice inside a task. It proposes; the owner decides (the workflow rules below say how), and the document is then rewritten to match. The reference index is [docs/reference/README.md](docs/reference/README.md).
 3. **No product code until the Phase 1 ticket list is accepted** ([docs/phase.md](docs/phase.md)).
 4. **A document states the target, in the present tense.** It describes what is, as if it had always been that way. When something changes, rewrite the document in place and leave nothing behind: no stale promise, no ruling note, no dated correction, no cancelled-decision record. The git log is the history, and the commit message is where a change is explained.
 5. **Single source of truth**: the README owns the product definition until the owner designates a WhiteNote baseline. If the owner designates one, link it from the README and keep the two aligned. Do not create or edit an external document without permission.
@@ -43,9 +43,9 @@ The rule applies to chat replies, review comments, commits, error messages and d
 |:--|:--|
 | Any change | `LESSONS.md` (lessons log) |
 | Any ticket, completion criterion, phase, or manual test by the owner | `docs/phase.md` |
-| Why the system is built the way it is; what is not built | `docs/architecture.md` |
+| Proposed system design and open technical choices | `docs/architecture.md` |
 | Changing a choice (engine, database, framework, isolation, …) | Invariant 2 above — the owner decides |
-| Changing how Rill decides whether to act, or how it learns preferences | [docs/behavior.md](docs/behavior.md) |
+| Changing how Rill uses memory, acts, or reports progress | [docs/behavior.md](docs/behavior.md) |
 | Studying another tool or product | [docs/reference/README.md](docs/reference/README.md) |
 | Naming anything, or checking what a word means here | `docs/glossary.md` |
 | Changing the product definition or README | Invariants 4 and 5 |

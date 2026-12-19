@@ -9,4 +9,4 @@ The [package documentation](https://pi.dev/packages/pi-hermes-memory) describes 
 - Observe whether a verified fix leads to a new Skill without a prompt. Repeat the task with a failed check. Inspect what the extension writes in both cases.
 - The package documents a `skillsEnabled` setting. If evaluating its memory features alone, check which tools and Skills remain available when that setting is off.
 
-Compare the results with [Rill’s learning rules](../../behavior.md#learning-skills). The [reference index](../README.md) records the evidence and reading date.
+Compare the results with the [Skill learning research questions](../../behavior.md#learning-skills). The [reference index](../README.md) records the evidence and reading date.

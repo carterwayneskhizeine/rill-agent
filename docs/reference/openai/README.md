@@ -1,6 +1,6 @@
 # OpenAI Dot, ChatGPT desktop, and Codex
 
-**Reading date:** 2026-12-16. **Status:** reference only; Rill does not depend on any of these products.
+These are product references. The [reference index](../README.md) records the sources and reading dates.
 
 Dot stays responsible for an ongoing task. ChatGPT Work produces a deliverable the user can review. Codex makes changes in a project and shows the checks it ran.
 
@@ -29,6 +29,10 @@ This report separates OpenAI's published behavior from observations from the own
 - The user can inspect work, change direction, stop a delegated task, or pause Dot. Select Activity for task-specific progress rather than treating every task update as a message.
 
 [Getting started](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) · [Tasks and memory](https://learn.chatgpt.com/docs/dots/tasks-and-memory) · [Controls](https://learn.chatgpt.com/docs/dots/controls) · [Delegating to Work or Codex](https://developers.openai.com/training/walkthroughs/dots/work-and-codex)
+
+### Activity screenshots
+
+The list screenshot shows three activities with titles and short updates. The detail screenshot shows a current delivery summary and a Progress timeline that moves from tracking to a delay and a revised schedule. The screenshots show the presentation of these examples. The separate controls guide describes how a person can send corrections and pause or resume work. [Activity list](https://learn.chatgpt.com/images/codex/dots/activity-list.webp) · [Progress timeline](https://learn.chatgpt.com/images/codex/dots/activity-progress.webp) · [Controls](https://learn.chatgpt.com/docs/dots/controls)
 
 ### Channels, scheduling, and connected apps
 
@@ -128,4 +132,4 @@ OpenAI documents the Codex CLI, SDK, and App Server as distinct integration rout
 
 ## Related Rill design
 
-Dot's distinction between a conversation and a task informs [what Rill keeps across sessions](../../architecture.md#what-persists). Work and Codex illustrate how to make a result easy to inspect. Rill's [coding workflow](../../behavior.md#coding-workflow) applies that idea to file changes and test results in Pi.
+The [Rill activity proposal](../../behavior.md#activity) specifies its own ordering, status labels, and task actions. Dot's public docs distinguish saved notes from conversation context. Rill's [portable memory proposal](../../architecture.md#portable-memory-files) defines files the user can carry between setups. Work and Codex illustrate how to make a result easy to inspect, including file changes and test results in the [coding workflow](../../behavior.md#coding-workflow).

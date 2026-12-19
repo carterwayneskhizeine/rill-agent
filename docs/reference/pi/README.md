@@ -1,6 +1,6 @@
 # Pi
 
-[Pi’s terminal](https://docs.pi.dev/latest) provides interactive sessions, tools, and the agent loop. The [package format](https://docs.pi.dev/latest/packages) groups extensions, Skills, prompt templates, and themes. The [Rill architecture](../../architecture.md#the-pi-package) identifies which of these resources Rill needs.
+[Pi’s terminal](https://docs.pi.dev/latest) provides interactive sessions, tools, and the agent loop. The [package format](https://docs.pi.dev/latest/packages) groups extensions, Skills, prompt templates, and themes. Pi is a candidate for [harness experiments](../../phase.md#later-exploration).
 
 ## Extension events
 

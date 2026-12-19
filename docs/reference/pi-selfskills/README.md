@@ -9,4 +9,4 @@ The [package documentation](https://pi.dev/packages/@bacnh85/pi-selfskills) desc
 - Try an update and a restore. Can Pi discover the intended revision without also discovering the backups?
 - The package allows some local package files to be patched by default. Can a trial protect both bundled and user-maintained Skills while allowing updates to learned Skills?
 
-Check these cases in a disposable project against [Rill’s storage rules](../../architecture.md#what-persists). The [reference index](../README.md) records the evidence and reading date.
+Check these cases in a disposable project against the [Skill learning research questions](../../behavior.md#learning-skills). The [reference index](../README.md) records the evidence and reading date.

@@ -2,14 +2,13 @@
 
 | Term | Meaning in Rill |
 |---|---|
-| Agent harness | The software that connects the model to context, tools, and the loop that runs them. Pi provides the harness that Rill extends. |
-| TUI | Terminal user interface. Rill uses Pi’s interactive terminal. |
-| Pi package | An installable collection of Pi resources. See [the package contents](architecture.md#the-pi-package). |
-| Extension | Code loaded by Pi that can respond to events or add a tool or command. |
-| Skill | A reusable procedure described in `SKILL.md`. A bundled Skill ships with the package. A learned Skill comes from [verified work](behavior.md#learning-skills). |
-| Project | The repository or folder whose instructions, files, and checks apply to the task. |
-| Session | A conversation and its history in Pi. |
-| Task | A requested outcome and the work needed to reach it. One session can contain several tasks. |
-| Memory | A fact, decision, or preference retained for later use within a defined scope. |
-| Subagent | An agent asked to complete a limited part of a task and return a result to the agent that delegated it. |
-| Baseline | The result of running a task in unmodified Pi under the [comparison conditions](evaluation.md#comparable-runs). |
+| Agent harness | The software that connects a model to context, tools, and the loop that runs them. |
+| Project | A named workspace, folder, or repository that gives a task its scope and local rules. |
+| Session | One conversation with the assistant. |
+| Task | A requested outcome and the work needed to reach it. A session can start or discuss several tasks. |
+| Activity | The view for reviewing current and past tasks. See [activity](behavior.md#activity) for what it shows. |
+| Memory | A fact, decision, or standing interaction preference saved for future use within a defined scope. See [what persists](architecture.md#what-persists) for the other records. |
+| Authorization | Permission to perform an action within stated limits. See [authorization](behavior.md#authorization). |
+| Subagent | An agent assigned a limited part of a task that returns its findings to the agent that delegated it. |
+| Skill | A reusable procedure an agent can follow. In [Pi](reference/pi/README.md#skill-discovery-and-trust), a Skill is described in `SKILL.md`. |
+| Baseline | The observed result from a comparison setup under the same task and evaluation conditions. |

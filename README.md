@@ -1,28 +1,24 @@
 # rill-agent
 
-Rill is a personal AI coding environment built on [Pi](https://docs.pi.dev/latest). It runs in Pi’s own terminal user interface (TUI) on one machine. A single Pi package combines extensions and Skills to help you investigate bugs, verify changes, and reuse what worked in later sessions.
+How do you keep an assistant's memory and working habits when you change model providers? How do you find out what it did while you were away, or see which of several tasks needs your attention?
 
-**Project status** — This repository contains the design and acceptance plan. There is no Rill package to install yet.
+Rill is an open-source personal assistant project inspired by [Dot's approach to ongoing work](docs/reference/openai/README.md#2-dot-a-personal-assistant-that-follows-up). The goal is an assistant that follows up over time and keeps its memory and interaction preferences in files you control, so you can take them to another setup without keeping the old provider account. The activity view lets you check what happened earlier and follow several tasks as they progress. Coding is one use alongside work such as reviewing files and following up on practical tasks.
 
-## What Rill learns from a fix
+## A proposed first experience
 
-Suppose a project’s default test command passes even when the CSV importer is broken. The importer has a separate integration suite that needs generated fixtures.
+Ask Rill to list the largest folders in a sample workspace without deleting anything. Save a preference for short results with links, then ask it to compare two checklists. Keep using the main conversation while both tasks run.
 
-1. Ask Rill to fix the importer. It finds the fixture setup, reproduces the failure, changes the code, and shows that the affected test now passes.
-2. Rill automatically saves the verified procedure as a project Skill. The Skill explains when the extra setup matters and how to tell whether the importer tests actually ran.
-3. Open a fresh Pi session for another import bug without explaining the setup again. Rill checks the Skill against the current project, runs the relevant tests, and reports the result. You can inspect or correct what it learned.
+When you return, open Activity to see which task finished and which needs attention. Follow the disk report link to check what was scanned. If the scan was interrupted before Rill could verify the result, open the task to see where it stopped and give a narrower instruction before continuing. Later, start with a different model provider and the same memory files. The new session uses the saved reporting preference without an old account or conversation.
 
-## Scope
+## Repository status
 
-Rill is for one developer’s daily work over time. It is also a way to study agent harness design and build a portfolio of engineering decisions backed by repeatable comparisons with unmodified Pi.
-
-The [roadmap](docs/phase.md) leaves the interface to Pi. It excludes a custom TUI, web and native apps, user accounts, device pairing, and remote control of other machines.
+The repository contains design documents, research notes, and documentation checks. There is no runnable Rill assistant. The [first-release proposal and its acceptance checks](docs/phase.md) are open for review.
 
 ## Read the design
 
-- [Architecture](docs/architecture.md) explains what belongs in Pi, an extension, or a Skill.
-- [Behavior](docs/behavior.md) covers coding, permissions, learning, and recovery.
-- [Roadmap and acceptance](docs/phase.md) describes what to build and how to check each phase.
-- [Evaluation](docs/evaluation.md) explains how to measure improvements from the first task.
-- [Glossary](docs/glossary.md) defines the terms used in the design.
-- [References](docs/reference/README.md) identifies upstream features and candidate packages. The [project guide](AGENTS.md) covers work in this repository.
+- [Architecture](docs/architecture.md) covers the records the user controls and what a new setup needs.
+- [Behavior](docs/behavior.md) covers memory use, activity, authorization, and recovery.
+- [Roadmap and acceptance](docs/phase.md) sets out the proposed first release and later exploration.
+- [Evaluation](docs/evaluation.md) describes how to document and check results.
+- [Glossary](docs/glossary.md) defines terms used across the design.
+- [References](docs/reference/README.md) collects product observations and technical candidates. The [project guide](AGENTS.md) covers work in this repository.
