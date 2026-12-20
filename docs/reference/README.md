@@ -27,6 +27,7 @@ The source readings of Pi, Hermes Agent, and Orca come from the existing [midi-l
 | [Instinct](instinct/README.md) | [Product site](https://instinct.com/) | 2026-12-17 | Recheck a decision when circumstances change. |
 | [ReAct](react/README.md) | [Yao et al., ICLR 2023](https://arxiv.org/abs/2210.03629) | 2026-12-19 | Show how observed results change the next step and what evidence supports completion. |
 | [CoALA](coala/README.md) | [Sumers et al., TMLR 2024](https://arxiv.org/abs/2309.02427) | 2026-12-19 | Distinguish active context, past experience, retained knowledge, and reusable procedures. |
+| [Agent harnesses](harness/README.md) | [SWE-agent](https://arxiv.org/abs/2405.15793), [OpenHands](https://arxiv.org/abs/2407.16741), [Anthropic engineering posts](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents), [Self-Induced Livelock in LLM Agent Harnesses](https://arxiv.org/abs/2612.29384) | 2026-12-19 | Tool interfaces, checks around each step, and recovery after an interruption or a full context. Input to the harness comparison in [Later exploration](../phase.md#later-exploration). |
 
 ## Memory benchmarks
 
