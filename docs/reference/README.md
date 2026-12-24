@@ -8,7 +8,7 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 ## Pi and candidate extensions
 
-The following entries are based on public documentation. Pi packages and extensions are candidates for [separate experiments](../phase.md#later-exploration). Rill has no installation or test results for these candidates.
+The following entries are based on public documentation. Pi is the starting point for the first release's session and context management. Its packages and extensions are candidates for [separate experiments](../phase.md#later-exploration), not automatic dependencies. Rill has no installation or test results for these extensions.
 
 | Notes | Public source | Read | What to investigate |
 |---|---|---|---|
@@ -30,6 +30,7 @@ The source readings of Pi, Hermes Agent, and Orca come from the existing [midi-l
 | [Dot Activity screenshots](openai/README.md#activity-screenshots) | [Controls](https://learn.chatgpt.com/docs/dots/controls) and [Tasks and memory](https://learn.chatgpt.com/docs/dots/tasks-and-memory) | 2026-12-19 | Observe the task list and timeline, and distinguish activity, memory, and controls. |
 | [Instinct](instinct/README.md) | [Product site](https://instinct.com/) | 2026-12-17 | Recheck a decision when circumstances change. |
 | [ReAct](react/README.md) | [Yao et al., ICLR 2023](https://arxiv.org/abs/2210.03629) | 2026-12-19 | Show how observed results change the next step and what evidence supports completion. |
+| [Claude-Mem](claude-mem/README.md) | [Claude-Mem repository](https://github.com/thedotmack/claude-mem) | 2026-12-25 | SQLite search, local embeddings, capture of past experiences, and retrieval in three steps. |
 | [CoALA](coala/README.md) | [Sumers et al., TMLR 2024](https://arxiv.org/abs/2309.02427) | 2026-12-19 | Distinguish active context, past experience, retained knowledge, and reusable procedures. |
 | [Agent harnesses](harness/README.md) | [SWE-agent](https://arxiv.org/abs/2405.15793), [OpenHands](https://arxiv.org/abs/2407.16741), [Anthropic engineering posts](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents), [Self-Induced Livelock in LLM Agent Harnesses](https://arxiv.org/abs/2612.29384) | 2026-12-19 | Tool interfaces, checks around each step, and recovery after an interruption or a full context. Input to the harness comparison in [Later exploration](../phase.md#later-exploration). |
 | [Context engineering](context-engineering/README.md) | [A Survey of Context Engineering for Large Language Models](https://arxiv.org/abs/2507.13334), [Anthropic engineering post](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents), [Manus blog post](https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus), [Context as an Environment](https://arxiv.org/abs/2608.21690) | 2026-12-19 | What enters the model's window on each call, what a system moves to files in a long task, and how token cost follows the shape of the context. Supports the selection rule in the [architecture](../architecture.md#trust-and-permissions) and the harness comparison in [Later exploration](../phase.md#later-exploration). |

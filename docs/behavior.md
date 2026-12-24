@@ -6,9 +6,21 @@ The behavior below describes how the proposed assistant should work.
 
 Rill uses remembered information when doing so helps the current request. It loads relevant records and sources as needed rather than putting the user's entire history into every model call. It should be able to answer a new question about past events, explain where the answer came from, and say when its information is incomplete. An interpretation, such as a personal belief or a traditional astrological reading, remains distinct from an established fact.
 
-Rill can save a durable preference, a decision, or a useful fact from a conversation or completed task under the user's memory rules. It records the source and scope. A one-time request is not automatically a standing preference. Rill may recognize a repeated correction or working habit, record supported observations, and suggest or save a reusable preference within the user's rules. It must not invent facts about the user.
+Rill can save a durable preference, a decision, or a useful fact from a conversation or completed task under the user's memory rules. It records the source, date, and scope. A one-time request is not automatically a standing preference. Rill may recognize a repeated correction or working habit, record supported observations, and suggest or save a reusable preference within the user's rules. It must not invent facts about the user.
 
-The user can look at what Rill knows, ask why a detail was used, correct it in chat, or change the [portable files](architecture.md#portable-memory-files) directly. When records conflict, Rill checks the most relevant source and asks only if the difference matters. A correction to current memory takes effect in ongoing and future work.
+Rill handles memory through the following operations. These name behaviors, not a requirement to expose five commands.
+
+| Operation | Behavior |
+|---|---|
+| Remember | Save useful, supported information or a dated episode. Avoid duplicate facts, irrelevant tool output, credentials, and details the user has excluded from memory. |
+| Recall | Find relevant current facts and past experiences using [memory retrieval](architecture.md#memory-retrieval). Open source evidence when the answer depends on it. |
+| Update | Replace an outdated fact or preference with the user's correction, preserving its scope. Use dated episodes when the user asks about an earlier state. Do not let a stale copy override the correction. |
+| Forget | Remove the information from active memory, remove its search entries, and keep it out of new context and future memory writes. Respect requests not to save or to temporarily withhold information. |
+| Learn | Turn a verified, reusable lesson into a candidate procedure under the [Skill learning rules](#learning-skills). |
+
+Rill records useful events and their outcomes at meaningful steps, not every tool call or every utterance as a new permanent memory. Ordinary task records and observed results can supply dated episodes without requiring a separate model to summarize each event. If an automatic memory write is useful, it must be supported by evidence and checked against the user's current rules.
+
+The user can look at what Rill knows, ask why a detail was used, correct it in chat, or change the [portable files](architecture.md#portable-memory-files) directly. When records conflict, Rill checks the most relevant source and asks only if the difference matters. A correction to current memory takes effect in ongoing and future work. Rill refreshes or replaces stale working context before relying on the affected record. When the user asks to forget a detail, Rill distinguishes removal from active memory from deletion of the original chat, diary, exported copy, or backup. It honors the requested scope, prevents old source material from reintroducing the detail, and states which copies remain and whether they can be removed. Rill cannot promise to erase information already sent to a remote model.
 
 ## Working on a request
 

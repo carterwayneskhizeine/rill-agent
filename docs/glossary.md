@@ -9,7 +9,7 @@
 | Session | A conversation with the assistant. |
 | Task | A requested outcome and the work needed to reach it. |
 | Activity | The view for checking [current and past tasks](behavior.md#activity). |
-| Memory | Information retained for future use, separate from the model's current context. See [what persists](architecture.md#what-persists). |
+| Memory | Information available for use during a task or retained for future tasks. See [memory architecture](architecture.md#memory-architecture) for working, long-term, and episodic memory. |
 | Skill | A reusable procedure an agent can follow. |
 | Authorization | [Permission to act](behavior.md#authorization) within stated limits. |
 | Subagent | An agent assigned a bounded part of another agent's task. |
