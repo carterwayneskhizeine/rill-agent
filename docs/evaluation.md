@@ -17,6 +17,10 @@ Record the task, starting data and code, model and runtime, tools, permissions, 
 
 A mock-up demonstrates an interaction, not an implemented capability. A successful trial demonstrates only the tested setup. Repeat comparable trials before interpreting differences as improvements.
 
+## Initial engineering trials
+
+Run the two [initial engineering trials](phase.md#initial-engineering-trials) separately. Use the same synthetic inputs for repeated runs, and record the runtime interfaces used, the commands that reproduce the result, the actual pass or failure of each criterion, and any checks not run. For memory, compare original Pi and Pi with the extension in fresh sessions; distinguish tests of the data store from a model's ability to use it. For durable work, verify effects independently of the task transcript and terminate the worker process at a controlled boundary before reopening its storage. A runtime test that only exits normally is not a crash-recovery test.
+
 ## Memory retrieval
 
 Use a fixed sample knowledge base with dated facts, changed preferences, similar project names, relevant past experiences, and unrelated private records. Include Chinese and mixed-language names, paraphrases, exact dates and identifiers, and questions for which the archive has no answer. Label the expected sources and allowed scope before running the queries.

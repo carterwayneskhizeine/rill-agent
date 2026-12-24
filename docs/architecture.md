@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the proposed system, not implemented components. The first release is for one user and can run in one environment. Rill owns the assistant behavior and persistent records. The first release reuses Pi for session and context management and uses the local memory storage and search described below. Other implementation details remain open.
+This document describes the proposed system, not implemented components. The first release is for one user and can run in one environment. Rill owns the assistant behavior and persistent records. The first release extends Pi through its TypeScript extension interface and uses the existing terminal UI. It does not fork Pi or implement a second agent loop. The [local memory architecture](#memory-architecture) defines the storage and search for personal knowledge. Other implementation details remain open until the initial trials establish what is needed.
 
 ## System overview
 
@@ -13,6 +13,21 @@ This document describes the proposed system, not implemented components. The fir
 | Tasks and scheduling | Keep task progress outside the model's context, resume interrupted work, and run authorized follow-ups at the appropriate time. |
 
 These are responsibilities, not a requirement for five services or five packages. A small implementation can combine them. The agent harness is under the user's control and exposes the same assistant behavior regardless of which supported model is currently in use. Device clients and external coding agents are separate from the user's personal knowledge.
+
+## Pi and Rill responsibilities
+
+| Capability | Reuse from Pi | Rill's responsibility |
+|---|---|---|
+| Agent loop, model access, context, and terminal | Model adapters, context assembly, compaction, tool execution, streaming, retries, session history, steering, cancellation, CLI, SDK, and RPC. | Select relevant personal context and tools, determine when a requested outcome is complete, and enforce task budgets and limits. |
+| Personal memory | Working session and extension hooks for context and tools. | Own the memory records, retrieval, corrections, and forgetting described below. |
+| Tools and Skills | Built-in file and shell tools, Skill discovery, extension APIs, and the native MCP client. | Connect personal services and existing coding agents, verify their results, and learn reusable procedures from actual work. |
+| Tasks and follow-ups | Conversation state and events. The separate experimental `pi-durable` library is a candidate for durable scheduling and recovery. | Own task goals, scope, progress, outcomes, follow-up conditions, and recovery checks for external effects. |
+| Permissions | Project-resource trust, tool selection, and call interception. | Enforce access boundaries and the user's task permissions; use operating-system isolation where needed. |
+| Evaluation and diagnostics | Usage and cost reporting, events, and candidate telemetry and evaluation libraries. | Define and run personal-assistant tests, record task evidence, and limit collection of private content. |
+
+Pi's [reference notes](reference/pi/README.md#current-source-reading) explain the available interfaces and the limits of the evidence. The [first engineering trials](phase.md#initial-engineering-trials) evaluate the extension approach and the experimental durable runtime independently. Ordinary Pi CLI session persistence is not the same as durable task execution.
+
+The first release runs on a single machine. The user can interact with Pi in a persistent tmux session. A process supervisor can restart a service when needed; tmux alone does not restore work after a process or machine failure. Where the durable runtime can provide verified low-level task persistence and scheduling, Rill uses it instead of building equivalent machinery. Rill keeps its own portable personal records independent of that choice.
 
 ## Memory architecture
 

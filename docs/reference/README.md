@@ -23,6 +23,7 @@ The source readings of Pi, Hermes Agent, and Orca come from the existing [midi-l
 
 | Notes | Public source | Read | Relevance to Rill |
 |---|---|---|---|
+| [Pi current source reading](pi/README.md#current-source-reading) | [Pi repository](https://github.com/earendil-works/pi) | 2026-12-25 | Native MCP, experimental durable runtime, telemetry, evaluation, and extension boundaries. |
 | [Pi internals](pi/README.md#prior-source-reading) | [Pi repository](https://github.com/earendil-works/pi) | 2026-12-11 | Where the model adapters, agent loop, and coding tools fit. |
 | [Hermes Agent](hermes-agent/README.md) | [Hermes Agent repository](https://github.com/NousResearch/hermes-agent) | 2026-11-27 | Review completed work and maintain learned Skills. |
 | [Orca](orca/README.md) | [Orca repository](https://github.com/stablyai/orca) | 2026-11-28 through 2026-12-12 | Show the result of delegated work and return unresolved questions. |

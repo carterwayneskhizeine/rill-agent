@@ -61,7 +61,7 @@ For example, an established rule may permit editing and testing a development ch
 
 Before continuing interrupted work, Rill reads its task record and checks the current state of the files or external system. If an earlier action may have taken effect, inspect that effect before trying it again. Repeated failures without new evidence should end in a clear report rather than an endless loop. Rill keeps enough progress outside the model's context to resume after restarting the program.
 
-Rill can use an existing agent for work it is better suited to, such as running a coding agent in a specified tmux session. The assistant gives the agent a task, its scope, and the relevant context; it records the delegated job and checks the resulting changes or evidence before reporting completion. The user's main conversation remains available. Delegation is optional, not a requirement on every task.
+Rill can use an existing agent for work it is better suited to, such as running a coding agent through a CLI adapter for Orca or a specified tmux session. The adapter is optional; Rill does not need a separate multi-agent framework or an A2A server to submit a bounded job and inspect its result. The assistant gives the agent a task, its scope, and the relevant context; it records the delegated job and checks the resulting changes or evidence before reporting completion. The user's main conversation remains available. Delegation is optional, not a requirement on every task.
 
 ## Coding workflow
 
