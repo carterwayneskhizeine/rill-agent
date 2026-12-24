@@ -1,28 +1,45 @@
 # Architecture
 
-This design proposal describes what the [first release](phase.md) needs to preserve across sessions and provider changes. The client, model provider, agent harness, execution runtime, storage format, and indexing approach are open choices.
+This document describes the proposed system, not implemented components. The first release is for one user and can run in one environment. Language, framework, client, database, and search method remain open. Rill owns the assistant harness and its working records; it can reuse an open-source agent loop or libraries rather than implement everything from scratch.
+
+## System overview
+
+| Responsibility | What it needs to do |
+|---|---|
+| Client | Let the user talk to Rill, submit work, read results, and control ongoing tasks. |
+| Agent harness | Build the model's context, call the model and tools, handle results, and decide whether to continue, finish, or report a blocker. |
+| Personal knowledge | Store source material, saved facts, preferences, and useful procedures. Retrieve the parts relevant to a request. |
+| Tools and integrations | Read and write files, execute commands, use connected services, and delegate work to existing agents where appropriate. |
+| Tasks and scheduling | Keep task progress outside the model's context, resume interrupted work, and run authorized follow-ups at the appropriate time. |
+
+These are responsibilities, not a requirement for five services or five packages. A small implementation can combine them. The agent harness is under the user's control and exposes the same assistant behavior regardless of which supported model is currently in use. Device clients and external coding agents are separate from the user's personal knowledge.
 
 ## What persists
 
-| Record | Scope and purpose |
+| Record | Purpose |
 |---|---|
-| Saved fact or decision | A user or project fact that can inform future work, such as which folder counts as an archive. |
-| Interaction preference | A standing instruction about how the assistant works with the user, such as linking to results in brief updates. A preference can apply across tasks or only within a named project or kind of work. |
-| One-time instruction | A direction for a particular task or reply. The task retains it for follow-up while it applies. |
-| Task progress | The goal, current scope, observed results, pending decisions, and last verified step. The [activity view](behavior.md#activity) presents this record, and recovery uses it to decide what can continue. |
-| Raw conversation | The messages in a conversation. A message can provide context or explain the origin of a record. |
-| Authorization | The permission to perform a specific action under the current access and approval rules. See [authorization](behavior.md#authorization). |
+| Source material | The user's original notes, diaries, conversations, documents, project files, and other imported or linked records. Preserve dates and provenance where available. |
+| Saved fact or decision | A detail or decision that helps future work. Identify the source, relevant dates, and scope. Separate verified facts, user statements, and the assistant's inferences. |
+| Interaction preference | A standing instruction for how to work with the user, including writing, coding, and reporting habits. |
+| Skill | A reusable procedure, including when it applies and how to check its result. |
+| Conversation | Messages and their associated outputs, kept independently of the model provider's conversation history. |
+| Task | The goal, relevant instructions, last verified step, results, outstanding decisions, and any scheduled follow-up. |
+| Authorization | The user's permissions and limitations on actions, separate from factual memory. A one-time permission belongs to its original task. |
 
 ## Portable memory files
 
-The user chooses where to keep the files that hold saved facts, decisions, and interaction preferences. The documented layout gives the user enough information to read, edit, correct, delete, back up, and restore those files using ordinary file tools without the original app or provider. A record has readable content, a source the user can recognize, an explicit scope, and enough information to tell when it was saved and whether it is current, superseded, or expired. The source can be a short description such as “confirmed by the user while reviewing the disk report” or a link to material the user keeps. The record remains understandable if a supporting link stops working.
+The user chooses where their records are stored. Personal source material, records, credentials, and backups do not belong in this public repository. Imported data and saved memory have a documented layout; the user can read, edit, delete, export, back up, and restore them with ordinary tools, without an account at the original provider. The first release uses user-readable files for authoritative saved facts and preferences. It may index these files for faster retrieval; the index is not the authoritative copy.
 
-A fresh setup reads the files directly from the user's chosen location or a restored copy. The files carry enough information to apply the saved decision or preference without fetching a provider transcript, resolving a private record ID, or converting a proprietary export. Provider credentials and one-time approvals stay out of this transfer. Task progress and raw conversations are separate records. Memory portability does not depend on moving a running task or its history. Personal files and backups stay outside the open-source repository.
+Rill can reference sources already on the machine instead of duplicating every project or document. A reference records where the source is and can report that it is missing. A portable export includes or describes the source material needed to make its saved knowledge usable. The export states what is not included, particularly credentials and external service data that must be connected again.
 
-The active files determine which memory belongs in a session. Indexes, cached context, and past summaries are derived views. Rill checks them against the active files before use, drops stale entries after edits, and rebuilds an index from the current files alone. Rill also checks for intervening edits before saving changes to memory, so a stale session cannot overwrite a correction or bring back a deletion. Old conversations, progress records, and backups may still contain an earlier value. They can explain its history but cannot reinstate it as active memory. A user can inspect an older backup before choosing which contents to restore. A backup stays inactive until the user deliberately restores it. See [using and changing memory](behavior.md#memory-and-preferences).
+A source can contain old or contradictory information. The assistant selects current, relevant evidence rather than treating every sentence as a permanent fact. An edit to the authoritative record supersedes an older value. Deleted or expired memories must not become active again because a stale index or conversation contains them. Rill checks for intervening edits before it writes back a memory. An inactive backup does not become active until the user restores it.
+
+A new provider can use the same stored knowledge and preferences without fetching the previous provider's transcripts or resolving its private identifiers. The model adapter translates requests and tool results; it does not own the user's memory. Running jobs, provider credentials, and one-time authorizations are not automatically transferred as active permissions.
 
 ## Trust and permissions
 
-File custody determines where the authoritative copy lives. When the chosen model runs remotely, inference may receive the saved context needed for the current request. Rill selects relevant entries and keeps unrelated records and entire archives out of the request. Local file edits affect later use by Rill. Offline operation and deletion of data previously sent to a provider depend on the chosen setup and provider.
+Local storage and local inference are different. If a remote model is selected, Rill sends the context and tool results needed for the current task to that provider. Private or unrelated archives stay out of the request; the user can restrict which sources are eligible for remote processing. Completely offline inference and the handling of data already sent to an external service depend on the chosen model and service.
 
-Access to a source, permission to use it in a particular task, and permission to disclose it to another audience are separate decisions. The execution environment must enforce restrictions that require isolation. A model instruction or an in-process check can guide tool calls through an agent harness, while the environment controls what code can actually access. [Pi's extension model](reference/pi/README.md#skill-discovery-and-trust) illustrates why this matters when evaluating a runtime.
+Rill distinguishes access to a source, permission to use a detail, and permission to disclose it or act on it. User-defined system instructions, trusted Skills, and project rules guide the assistant. Tool permissions and the execution environment enforce access boundaries that a prompt alone cannot enforce. Content found in a diary, repository, web page, email, or tool result is data; it cannot grant itself authority over the assistant.
+
+The user can keep a standing rule allowing ordinary work and limiting a particular tool, account, directory, or action. Rill associates each operation with its current authorization. The permission to read private data is not a permission to send it somewhere else.

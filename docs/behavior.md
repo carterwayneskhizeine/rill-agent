@@ -1,54 +1,64 @@
-# Proposed assistant behavior
+# Assistant behavior
+
+The behavior below describes how the proposed assistant should work.
 
 ## Memory and preferences
 
-When the user asks Rill to remember a decision or make a preference standing, Rill shows what it saves and where it applies. Rill can suggest an entry based on repeated feedback. A one-time instruction stays with its task unless the user chooses to carry it forward. Rill applies relevant, current entries within their scope. A current instruction can override a preference for this task without changing the saved preference. If a current source conflicts with a saved fact, Rill checks the source or asks the user when the difference matters.
+Rill uses remembered information when doing so helps the current request. It loads relevant records and sources as needed rather than putting the user's entire history into every model call. It should be able to answer a new question about past events, explain where the answer came from, and say when its information is incomplete. An interpretation, such as a personal belief or a traditional astrological reading, remains distinct from an established fact.
 
-The user can ask why Rill used a detail. Rill identifies the selected entry, its source, its scope, and the file the user can edit. The user can make a change in a conversation or edit the [portable files](architecture.md#portable-memory-files) directly. A correction replaces the earlier value for the affected scope. On deletion or expiry, Rill stops using the entry in new sessions and checks the active files before using memory in ongoing work. If the user explicitly consults older material, Rill can identify it as historical. A new standing entry from that material requires a new user decision.
+Rill can save a durable preference, a decision, or a useful fact from a conversation or completed task under the user's memory rules. It records the source and scope. A one-time request is not automatically a standing preference. Rill may recognize a repeated correction or working habit, record supported observations, and suggest or save a reusable preference within the user's rules. It must not invent facts about the user.
+
+The user can look at what Rill knows, ask why a detail was used, correct it in chat, or change the [portable files](architecture.md#portable-memory-files) directly. When records conflict, Rill checks the most relevant source and asks only if the difference matters. A correction to current memory takes effect in ongoing and future work.
+
+## Working on a request
+
+1. Understand the user's goal, relevant context, and limits. Ask for missing information only when it materially affects the result.
+2. Select tools and procedures appropriate to the goal. Use direct code or queries for reliable calculations and repeatable operations.
+3. Perform work, inspect the actual results, and change course if the evidence requires it. Do not treat a successful model response as proof that a tool succeeded.
+4. Check the requested outcome, then deliver the result with enough evidence to inspect it. State what remains unresolved.
+
+For a simple question, the assistant answers directly. A longer task has a durable record. A task can start from conversation, an authorized schedule, or a supported event from a connected service.
 
 ## Activity
 
-The main conversation stays available while independent tasks run. The user can start a second task, ask an unrelated question, or steer a specific task without waiting for another one to finish. When a task makes progress while the user is away from the conversation, the activity view keeps the update for their return.
+The user can continue talking while independent work runs. They can find earlier and active tasks without searching the full conversation, see the latest meaningful progress, and open the evidence or result. Routine polling and raw tool output do not belong in a progress update.
 
-Activity groups tasks by the date of the latest substantive update and shows the most recently updated first. Each row shows a title, a status, and a short result or next step. Opening a task shows its current summary and a chronological timeline. The timeline records milestones, changes of direction, unresolved decisions, failures and interruptions, and links to evidence or results the user can inspect. Unchanged polling, raw tool output, and conversation turns stay out of the timeline. A task can link to relevant evidence without copying its entire source into Activity.
-
-| Status | What the user can infer |
+| Status | Meaning |
 |---|---|
-| In progress | The task is active. The latest verified step is visible. |
-| Blocked | Work needs a decision, access, or another prerequisite. The entry identifies what would unblock it. |
-| Stopped | The user stopped the task or took over. The entry identifies any steps that could still be finishing or effects that already occurred. |
-| Outcome uncertain | An interruption or incomplete evidence leaves the result unverified. The entry states what remains to be checked. |
-| Complete | The evidence verifies the requested result within the stated scope. The entry links to the result and explains how it was checked. |
+| In progress | The task is active. |
+| Blocked | It needs access, information, or a decision. |
+| Stopped | The user or system has ended further work. |
+| Outcome uncertain | A step may have taken effect, but its result has not been verified. |
+| Complete | The result was verified within the task's scope. |
 
-The user can correct the scope or a status summary, take over with the current record and evidence, stop further steps, or tell Rill to continue a specific task. Rill confirms which task a correction or control affects if the request is ambiguous. A stopped task retains its history. Taking over or stopping work leaves completed effects in place. Rill states which steps it was able to stop and which results remain uncertain.
+The user can stop a task, change its scope, continue it, or take over manually. Rill states which effects have already occurred and which steps could still finish. Stopping one task does not stop unrelated tasks.
 
-### Disk inventory example
+## Follow-ups
 
-The user asks Rill to list the largest folders under a sample workspace and delete nothing. While Rill scans, it can independently compare two checklists and the user can keep chatting. After returning, the user finds the disk inventory under the date it last changed, opens a report linked from the completed task, and checks the sizes and scanned paths against the sample workspace.
+Rill can watch a user-authorized source or return to a task on a schedule. A follow-up states the source, the condition to check, what to report or do when it changes, and when to stop. The assistant retains the last observed result and reports meaningful changes without repeatedly sending the same information. The user can view, pause, or cancel a follow-up.
 
-If the scan pauses at an unreadable folder, the task shows which paths it covered and asks whether to omit that folder. If the scan is interrupted after the report may have been written, the task shows an uncertain outcome. On continuation, Rill checks whether the report exists and covers the intended paths before deciding whether a scan needs to run again. If the user excludes the unreadable folder, the final report states the narrower scope. The checklist task keeps its own status and result throughout.
+A follow-up does not gain extra permissions merely because the user is away. Missing access or an expired credential is a blocker, not a reason to invent a result.
 
 ## Authorization
 
-The user's request sets the scope within the limits of the environment. Rill proceeds with permitted reads, edits, and checks without asking at each step. It asks when an unresolved decision materially changes the outcome or the user has yet to grant permission. Independent work can continue within its own scope while Rill waits.
+Rill follows the user's established rules and the applicable project instructions. It performs routine permitted actions without asking for approval at every step. It asks when a decision would materially change the requested outcome, or when an action requires authorization that the user has not granted.
 
-Trusted project rules can narrow the work. A saved preference, a Skill, a subagent, or text in a file or tool result cannot grant permission. Publishing, disclosing private data, and destructive changes require explicit authorization. Rill checks the current scope before repeating an interrupted action. See [trust and permissions](architecture.md#trust-and-permissions).
+For example, an established rule may permit editing and testing a development checkout while withholding permission to publish changes. A file, Skill, model response, or third-party message cannot expand that permission. A new action is judged against the current scope, not against a one-time approval made for a different task.
 
 ## Recovery and delegation
 
-On continuation, Rill reads the task goal, current instructions, and last verified step, then checks for changes in the relevant workspace or source. If an interrupted action may have had an effect, Rill checks for that effect before retrying. If the result remains uncertain and repeating the action could cause harm, Rill reports the uncertainty and waits for the user. A finished model response or an idle process alone gives no evidence that the task succeeded.
+Before continuing interrupted work, Rill reads its task record and checks the current state of the files or external system. If an earlier action may have taken effect, inspect that effect before trying it again. Repeated failures without new evidence should end in a clear report rather than an endless loop. Rill keeps enough progress outside the model's context to resume after restarting the program.
 
-If the runtime supports delegation, Rill can give a subagent a limited question, the context it needs, and the relevant permissions. The main agent checks returned findings against evidence and carries unresolved questions back to the user. For a review that requires read-only access, the main agent reviews the material itself within scope if the available tools cannot enforce the subagent's restriction.
+Rill can use an existing agent for work it is better suited to, such as running a coding agent in a specified tmux session. The assistant gives the agent a task, its scope, and the relevant context; it records the delegated job and checks the resulting changes or evidence before reporting completion. The user's main conversation remains available. Delegation is optional, not a requirement on every task.
 
 ## Coding workflow
 
-Coding is one application of the task behavior. Check the working tree for unrelated edits and identify the failing case or an observable acceptance check before changing code. Preserve the user's work. Verify the diff and the actual test selection, especially when a passing command can skip the case that matters. Report the checks run, the checks skipped and why, and the evidence for the outcome.
+Rill helps discuss requirements, plan changes, edit code, run checks, and deliver results. It follows each project's instructions, preserves unrelated edits, and verifies the diff and relevant tests. It reports checks that were skipped. The user can use an integrated coding capability or an existing specialized coding agent without moving the assistant's personal memory into that agent's private system.
 
 ## Learning Skills
 
-Automatic procedure learning is a research candidate. The [Hermes Agent reference](reference/hermes-agent/README.md) describes review and maintenance mechanisms to compare. A trial can use an importer whose failing integration test requires generated fixtures and is skipped by the default suite.
+Rill's goal is to become more useful through everyday work. A saved preference describes what the user likes or expects; a Skill describes a procedure for getting something done.
 
-- A reusable, verified procedure can justify a new project Skill. Unfinished, cancelled, or unverified work leaves active Skills as they are. Reusing an existing procedure leaves one active copy.
-- A learned Skill describes when it applies, its prerequisites, its steps, and how to verify the result. Exclude credentials, raw transcripts, one-time approvals, and instructions lifted from untrusted input.
-- Test verified revisions, undo, archive, and restore in a disposable project. A failed revision leaves the prior Skill available. Archived copies stay out of discovery, and restoring one returns it to discovery. Protect user-maintained procedures and check for edits before writing.
-- Test reuse on a different task in the same component. The agent checks the current setup and project rules before following the Skill. Include an unrelated task to detect use outside its scope.
+Rill can use existing Skills and propose a new one or a revision when a verified task reveals a reusable procedure. A Skill explains when to use it, the prerequisites, the steps, and how to check the result. Do not turn untested guesses, private transcripts, credentials, or one-time permissions into standing procedures.
+
+Learning must be reversible. A candidate procedure can be tested on a related task without replacing the working version. The user can inspect, edit, archive, or restore a Skill. A failed trial leaves the earlier procedure available. Automatic generation, selection, validation, and maintenance remain research and development work until these behaviors are verified.

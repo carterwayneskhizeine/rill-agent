@@ -1,24 +1,46 @@
-# rill-agent
+# Rill
 
-How do you keep an assistant's memory and working habits when you change model providers? How do you find out what it did while you were away, or see which of several tasks needs your attention?
+Rill is an open-source personal AI assistant that works with one person over time. It learns about the person, helps with their work and daily life, and carries forward what it learns.
 
-Rill is an open-source personal assistant project inspired by [Dot's approach to ongoing work](docs/reference/openai/README.md#2-dot-a-personal-assistant-that-follows-up). The goal is an assistant that follows up over time and keeps its memory and interaction preferences in files you control, so you can take them to another setup without keeping the old provider account. The activity view lets you check what happened earlier and follow several tasks as they progress. Coding is one use alongside work such as reviewing files and following up on practical tasks.
+The project is for people who want to own their assistant rather than depend on one model provider's account, memory system, or agent runtime. Rill keeps personal data and its own working records on storage the user controls. The user can change model providers, extend the assistant, or move their data to another application.
 
-## A proposed first experience
+## What Rill is for
 
-Ask Rill to list the largest folders in a sample workspace without deleting anything. Save a preference for short results with links, then ask it to compare two checklists. Keep using the main conversation while both tasks run.
+A person should be able to talk to the same assistant about different parts of life without introducing themselves again whenever they change the subject.
 
-When you return, open Activity to see which task finished and which needs attention. Follow the disk report link to check what was scanned. If the scan was interrupted before Rill could verify the result, open the task to see where it stopped and give a narrower instruction before continuing. Later, start with a different model provider and the same memory files. The new session uses the saved reporting preference without an old account or conversation.
+For example, they might spend a day with Rill as follows:
 
-## Repository status
+- Discuss their personal circumstances, past decisions, finances, and plans using records they have chosen to share.
+- Plan a job search using their project history, portfolio, résumé, and current goals.
+- Explore a new software idea, write its design, delegate a coding task to an existing coding agent, and review the changes.
+- Follow a project's issue tracker while working on something else. Hear from Rill when a change matters.
+- Ask what happened in AI research today, discuss an article, and plan which technical book to read next.
+- Look for somewhere to eat, keep track of meals and exercise, and talk through personal relationships and decisions.
 
-The repository contains design documents, research notes, and documentation checks. There is no runnable Rill assistant. The [first-release proposal and its acceptance checks](docs/phase.md) are open for review.
+The same assistant can connect relevant information across these requests. It should remember that a résumé describes past work, for example, and use that history when helping plan a new portfolio. It should not assume that every old record is accurate today.
 
-## Read the design
+These are intended uses, not a list of integrations that already exist. No one needs to implement every example to get a useful personal assistant.
 
-- [Architecture](docs/architecture.md) covers the records the user controls and what a new setup needs.
-- [Behavior](docs/behavior.md) covers memory use, activity, authorization, and recovery.
-- [Roadmap and acceptance](docs/phase.md) sets out the proposed first release and later exploration.
-- [Evaluation](docs/evaluation.md) describes how to document and check results.
-- [Glossary](docs/glossary.md) defines terms used across the design.
-- [References](docs/reference/README.md) collects product observations and technical candidates. The [project guide](AGENTS.md) covers work in this repository.
+## What makes Rill different
+
+- Personal knowledge accumulates instead of belonging to a single provider's conversation history. The user can inspect, correct, delete, and back up that knowledge.
+- Rill owns the logic that connects models, personal knowledge, tools, and tasks. It can carry out work and continue tasks after the conversation ends.
+- Rill learns useful preferences and procedures from real work, so the user does not have to explain the same working habits over and over.
+- Rill integrates with existing tools when they are already good at a job. It does not need to build another coding agent, note-taking app, or issue tracker to help the user with those tasks.
+- Ordinary work should proceed under the user's established rules rather than require constant manual approval.
+
+## Status
+
+This repository currently contains proposals and research, not a runnable assistant. The proposed [first release](docs/phase.md) focuses on a personal knowledge store, a working agent harness, a small set of tools, and ongoing tasks. No particular client, model provider, or implementation framework is required by the product definition.
+
+## Documentation
+
+- [Architecture](docs/architecture.md): what the system needs to store and run.
+- [Assistant behavior](docs/behavior.md): how Rill remembers, works, follows up, and learns.
+- [Development roadmap](docs/phase.md): the proposed first release and how to test it.
+- [Evaluation](docs/evaluation.md): how to measure whether the assistant is actually useful.
+- [Glossary](docs/glossary.md): terms used in the design.
+- [References](docs/reference/README.md): books, research, and existing products worth studying.
+- [Contributor instructions](AGENTS.md): how to work on this repository.
+
+[MIT License](LICENSE)

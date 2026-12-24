@@ -85,7 +85,7 @@ All sources were read on 2026-12-19.
 | OpenAI, *A Practical Guide to Building AI Agents* | The passages on the parts of an agent, guardrails and human intervention |
 | CodeAct, AgentSpec, the self-correction study, *Hercules' Rebuke*, *Dude, Where's My State?*, Ageval, AnchorOpt | Abstract |
 
-Most results come from coding tasks and from internal evaluations with particular models and configurations. Rill's first-release tasks, such as a disk inventory, differ from these tasks.
+Most results come from coding tasks and from internal evaluations with particular models and configurations. Rill needs to test ordinary personal-assistant tasks as well as coding tasks.
 
 ## Relevance to Rill
 
@@ -96,12 +96,12 @@ The [roadmap](../../phase.md#later-exploration) has Rill evaluate agent harnesse
 3. **Which checks run before a call takes effect, and which need the environment?** A harness can block a call, as Pi's `tool_call` event and the AgentSpec rules show. Isolation still belongs to the execution environment ([trust model](../../architecture.md#trust-and-permissions)).
 4. **What happens when the context fills or the session stops?** The livelock paper's five checks and the execution information requirement describe what to measure. The progress file and the commits in Anthropic's design are one way to leave a state that a later session can verify.
 
-Rill's [recovery rule](../../behavior.md#recovery-and-delegation) says that a continuation checks for the effect of an interrupted action before repeating the action. A harness supplies the evidence for that check: the recorded result of the last call, the state of the files and a limit that stops a cycle. The recovery experiment in the roadmap, which interrupts a run after it writes a file, tests the rule and the harness together.
+Rill's [recovery rule](../../behavior.md#recovery-and-delegation) says that a continuation checks for the effect of an interrupted action before repeating the action. A harness supplies the evidence for that check: the recorded result of the last call, the state of the files and a limit that stops a cycle. The interruption scenario in the roadmap tests this rule and the harness together.
 
 ## Questions to test
 
 - In a Pi trial, does one blocked call leave one record with its result, and can a later report match every result to its call when calls finish out of order?
 - When a linter-like check rejects an edit, does its message change the next call? Compare runs with and without the check on the same task.
 - When compaction happens in the middle of a task, does the information that the next step needs survive, and is there a limit on compactions that a successful reply does not reset?
-- After an interruption between a file write and its record, does the continuation read the file before writing again? This is the recovery experiment in the [roadmap](../../phase.md#later-exploration).
+- After an interruption between a file write and its record, does the continuation read the file before writing again? This is the recovery scenario in the [roadmap](../../phase.md#acceptance-scenarios).
 - Does a run stop when it repeats a call with the same arguments and gains no new result?

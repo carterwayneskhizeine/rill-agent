@@ -81,7 +81,7 @@ Rill's [memory rule](../../behavior.md#memory-and-preferences) says that Rill ap
 
 ## Questions to test
 
-- The first acceptance scenario saves a decision to exclude the archive directory. Does the request sent to the model then contain the paths and sizes of the inventory and no content from the archive? Check the recorded request ([scenarios](../../phase.md#acceptance-scenarios)).
+- In a sample disk inventory, save a decision to exclude the archive directory. Does the request sent to the model contain the paths and sizes needed for the inventory and no content from the archive? Check the recorded request. The same principle applies to the [first-release knowledge scenario](../../phase.md#acceptance-scenarios).
 - During a long inventory, are the raw measurements written to a file, and does a later question about one folder read the file instead of scanning again?
 - When the agent rewrites its progress note at each step, does it stay with the goal of the task for longer than in a run without the note?
 - After a permission error, is the failed call still in the record, and does the model avoid repeating it?

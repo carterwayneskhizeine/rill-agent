@@ -1,6 +1,10 @@
 # References
 
-The [architecture proposal](../architecture.md) describes what Rill needs. These notes distinguish upstream documentation, prior source readings, and features that still need a trial. Follow the project links for the evidence and the questions it raises.
+The [architecture proposal](../architecture.md) describes what Rill needs. These are research notes, not product requirements. They distinguish upstream documentation, prior source readings, and features that still need a trial. Follow the project links for the evidence and the questions it raises.
+
+## Book
+
+[Building Agentic AI Systems, Second Edition](https://www.packtpub.com/en-us/product/building-agentic-ai-systems-9781807302535) is a starting point for studying agent architecture, execution, integrations, and evaluation. The book is background reading, not an implementation plan for Rill.
 
 ## Pi and candidate extensions
 
@@ -40,4 +44,4 @@ The source readings of Pi, Hermes Agent, and Orca come from the existing [midi-l
 | [PrefEval](prefeval/README.md) | [Zhao et al., ICLR 2025](https://arxiv.org/abs/2502.09597) | 2026-12-19 | Apply an earlier preference in a new response without a reminder. |
 | [MemCtrl](memctrl/README.md) | [Tong et al., 2026 preprint](https://arxiv.org/abs/2612.16892) | 2026-12-19 | Respect limits on what to save or use while keeping permitted information useful. |
 
-The examples in these notes are proposed checks for Rill. Rill has no benchmark or example results from these readings. Assessing user control also requires the separate [Phase 1 acceptance scenarios](../phase.md#acceptance-scenarios). Restore only the user's memory files on a clean installation with a different provider and ask for a report without restating the saved format. Then correct the format and delete a saved exclusion in the files. The next run must use the corrected format, include the formerly excluded folder, and honor both edits after an index rebuild even when old conversations still contain the earlier values.
+The examples in these notes are optional research trials. Rill has no benchmark or example results from these readings. The proposed release has its own [acceptance scenarios](../phase.md#acceptance-scenarios).

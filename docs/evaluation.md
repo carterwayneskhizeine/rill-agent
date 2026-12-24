@@ -1,27 +1,24 @@
 # Evaluating Rill
 
-Can the owner move and maintain their memory files, then follow and control work without reconstructing it from chat? Use the [first-release scenarios](phase.md#acceptance-scenarios) as observable checks. Record prototype observations separately from results produced by a runnable assistant.
-
-## What to record
+Use the [first-release scenarios](phase.md#acceptance-scenarios) to test the proposed assistant. The main question is whether Rill can use what it knows to do useful work with less explanation and supervision, while keeping the user in control of the data.
 
 | Measure | How to check it |
 |---|---|
-| Memory portability | Record which saved entries the fresh setup applies, whether it can show their source and scope, and whether it needs anything from the old provider. |
-| Corrections and removals | Record what the assistant applies before and after a direct file edit, a fresh session, and an index rebuild. Record any older value that returns. |
-| Activity and control | Record which tasks the user can find, supervise, and continue from Activity. Note whether the user had to consult the original chat, ask for help, or correct a misleading status. |
-| Verified completion | Compare each claimed result with the acceptance criteria and the underlying files or evidence. Record blocked, stopped, and uncertain outcomes separately. |
-| User intervention | Count corrective messages and manual repairs. List required approvals separately so bypassing one cannot improve the score. |
+| Knowledge accuracy | Compare the answer with the original records. Check source attribution, outdated facts, unsupported inferences, and irrelevant context. |
+| Memory and portability | Inspect the active files, change or remove entries, then repeat the task in a clean setup with another model provider. |
+| Work quality | Compare the delivered result with the requested outcome and underlying evidence, such as actual file changes and test results. |
+| Task continuity | Restart after an interruption or a pending scheduled check; verify no duplicate effect, missed result, or false claim of completion. |
+| User effort | Count repeated explanations, corrective messages, time spent supervising, and manual repairs. Track necessary permissions separately. |
+| Cost and time | Record model input/output tokens, delegated calls, elapsed time, and failures. Compare total cost for a verified result, not just one model response. |
 
 ## Reporting results
 
-Record the scenario, starting state, permissions, model and runtime if used, what the participant did, the observed outcome, and how someone can independently check it. Keep skipped, failed, and interrupted trials in the report. Use sample data or share safe excerpts of records and outputs. Keep private source material, credentials, and raw conversations out of shared reports.
+Record the task, starting data and code, model and runtime, tools, permissions, actions, observed result, and how someone can check it. Report skipped, failed, and interrupted trials. Use sample or sanitized records in shared reports; keep the user's personal sources and credentials private.
 
-Show how many trials each setup completed and which check each failure missed. In a provider-change trial, identify the records copied and the steps required in the new setup. A prototype observation supports changes to the proposed interaction. A single successful runnable trial shows that the tested workflow works under the recorded conditions.
+A mock-up demonstrates an interaction, not an implemented capability. A successful trial demonstrates only the tested setup. Repeat comparable trials before interpreting differences as improvements.
 
 ## Coding research
 
-A controlled coding comparison can test a candidate harness or extension independently of first-release acceptance. If comparing Pi with a candidate package, run plain Pi as the baseline. Prepare clean working copies at the same revision with the same seed edits, test data, permissions, model settings, and task budget. Keep learned Skills and memory separate between setups. Verify the diff and actual test selection independently, since a passing command can skip the failing case.
+When comparing a coding tool with a Rill integration or extension, run both on the same starting code, task, model settings where possible, permissions, and budget. Keep their memory separate. Verify the actual diff and the relevant tests; a passing command can skip the case that matters.
 
-For a learning trial, give both setups the same first task and start fresh sessions for a related second task. Keep a copy of each setup before that second task. Repeat it with only the relevant Skill disabled to help measure the effect of reuse. Include a task where the Skill is irrelevant. Distinguish a Skill being available, being read, and helping the agent complete the task.
-
-Record the request, starting revision and edits, enabled extensions, check results, avoided or repeated errors, and reported token use including review and delegated calls. Mark missing usage as unknown. Compare interventions, verified outcomes, and cost across repeated runs before drawing conclusions.
+For a Skill learning trial, run the same initial task, then a related task in a new session with and without the learned Skill. Include an unrelated task to test whether the learned procedure is used outside its scope. Record the cost and interventions for generating the procedure as well as using it. Distinguish storing a Skill, retrieving it, and successfully applying it.

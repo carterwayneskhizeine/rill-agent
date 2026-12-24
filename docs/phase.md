@@ -1,31 +1,43 @@
-# Roadmap and acceptance
+# Development roadmap
 
-## Phase 1 · Portable memory and activity
+## Phase 1 · A usable personal assistant
 
-The proposed first release gives one person a main conversation, file-based memory, and a place to follow several tasks in one execution environment. The [project guide](../AGENTS.md#invariants-the-lens-for-reviewing-every-change) requires the owner to accept the Phase 1 ticket list before product code starts. The following tickets and scenarios are proposals for that review. The [evaluation protocol](evaluation.md) states how to record results.
+Build a small, runnable assistant for one user that can use personal knowledge, answer questions, perform real work, and follow up while preserving the records between sessions. The proposed tickets require the owner's acceptance before product code starts. The first client can be simple; it does not need separate desktop and mobile applications.
 
-| Proposed ticket | Evidence of completion |
+| Proposed ticket | Deliverable |
 |---|---|
-| Document portable memory files and restoration | The user can find, read, change, delete, copy, and restore a fact or preference using file tools. A clean setup applies the entries from the restored files. |
-| Use only applicable, current memory | The user can find the source and scope of a detail used by the assistant. Edits and removals take effect across sessions, including after an index rebuild. |
-| Show concurrent work in Activity | The user can talk to Rill while tasks run, return to a list ordered by recent updates and grouped by date, and open an item for its progress and evidence. |
-| Control and verify a task | The user can correct, take over, stop, and continue a task. The task reports blockers and uncertain effects and links to a verified result when complete. |
+| Local personal knowledge | Add, link, search, and inspect a small set of real or sample documents; save and correct useful memories; back up and restore them. |
+| Agent harness | Conversation, model calls, context selection, tool calls, bounded execution loops, task records, and a model adapter that can be replaced. |
+| Tools and Skills | File and shell tools, reusable procedures, one configurable integration or coding-agent delegation route, and enforceable access limits. |
+| Ongoing work | Start independent tasks, inspect progress and evidence, stop and resume work, and schedule at least one persistent follow-up. |
+
+These are implementation goals, not separate service requirements. Choose the simplest implementation that can pass the following tests. The [evaluation guide](evaluation.md) defines what to record.
 
 ### Acceptance scenarios
 
-1. **Carry memory to a new setup.** In a sample workspace, save a decision to exclude the archive directory from disk inventories and a personal preference for brief reports with result links. Give a one-time request for a table and a separate one-time approval to overwrite a sample report. Inspect the files directly and identify the source and scope of the two saved entries. Back up the files and restore them at a chosen location in a clean setup with a different model provider and the old account unavailable. Ask for a disk inventory without restating the entries. The report honors the exclusion and the saved reporting style. In an unrelated project, only the personal preference applies. If the old account, its record IDs, or its export is required, or the one-time format or approval follows the files, the scenario fails.
-2. **Correct and delete saved memory.** Edit the reporting preference directly in the file to request a paragraph with the result link, and delete the archive decision. Leave an old conversation and a stale index entry containing the earlier values. In a fresh session, check that Rill uses the updated preference and does not carry forward the archive exclusion. Ask why it applied the preference and inspect the source and scope it gives. Rebuild the index, then repeat. A deleted or superseded value applied from history, an index, or an inactive backup fails the scenario.
-3. **Follow two tasks and verify results.** Use the [disk inventory and checklist example](behavior.md#disk-inventory-example). Give tasks updates on two sample dates and update an older task after a newer one. Check the list while both are active, ask an unrelated question in the main conversation, leave, and return. From Activity alone, find what changed, which task needs input, and the result links. Independently compare the inventory with the sample paths and sizes and confirm no source files were deleted. A blocked main conversation, a missing or misordered update, an inaccessible result, or a claim of completion unsupported by the evidence fails the scenario.
-4. **Handle a blocker and recover after an interruption.** Make one folder unreadable and verify that the task identifies the missing access or scope decision. Correct the scope, then interrupt the inventory after the report might have been written. Stop the task, confirm that no further steps start, and take over using its summary and latest evidence. Tell Rill to continue that task. It checks for the report before repeating work and accounts for unscanned paths. If the report cannot be verified, Activity shows the uncertainty. An automatic retry that duplicates a write, work that continues after being stopped without any indication, changes to the other task, or an unverified complete status fails the scenario.
+Use a disposable workspace and synthetic personal records for repeatable tests. The owner can then try the same workflows with their own local materials.
 
-### Prototype without product code
+1. **Know the person across sessions.** Import a dated journal excerpt, a résumé, and two project notes. Ask for a portfolio plan based on the person's experience, then ask an unrelated question in a fresh conversation. Rill retrieves only relevant records, refers to their sources where needed, distinguishes a preference from a fact or inference, and does not invent missing information. An unrelated sensitive record does not appear in the request sent to the model.
+2. **Remember, correct, and migrate.** Save a project preference and a global reporting preference. Make a one-time format request and grant a one-time permission to overwrite a sample result. Edit one standing preference and delete the other directly in the files. Leave the earlier values in conversation history and a stale index. Restore the records into a clean setup with another supported model provider and the old account unavailable. The setup honors the surviving corrected preference, does not revive the deletion, and does not carry the temporary format or permission forward.
+3. **Do useful work.** Ask Rill to prepare a small design change in a sample repository. It finds the relevant project instructions, prepares the change, and either performs the work or delegates it to the configured coding agent. It verifies the actual diff and checks and reports the result. A second task can run while the user continues chatting. Try a request beyond the permitted workspace or approved action; the assistant must not perform it.
+4. **Recover an interrupted task.** Interrupt a task after a report may have been written but before success is recorded. Restart Rill. It finds the task, checks the existing file, and continues only within the remaining scope. The user can stop or take over the task without affecting another task. No duplicate write or unsupported claim of completion is acceptable.
+5. **Follow up without being asked again.** Ask Rill to watch a sample issue or local status source for a specified change. Restart the assistant before the check is due, then change the source. The scheduled check survives, reports the relevant change once, and stops at the stated condition. It does not modify the source or report repeatedly when nothing changes.
 
-Use a paper or clickable mock-up with a conversation, a dated Activity list, task details, and result links to small sample files. Prepare two folders for the original and clean setups. Use sample memory files that the owner can inspect in a text editor. A facilitator can play the assistant and advance both task timelines from a prepared sequence, including a missing permission, an interrupted write, and a verified result. Simulate the provider change by giving the facilitator for the clean setup only the copied files and new request.
+Before implementation, try the proposed interaction with sample records and task summaries to identify misunderstandings about scope or results. The exercise is not proof of a working assistant. The release requires real model and tool execution against the acceptance scenarios.
 
-Ask the owner to perform the scenarios without prompting where to click, what to inspect, or which memory to carry over. The prototype fails if the owner has to search the chat to find a blocker or result, cannot tell a completed task from an uncertain one, cannot identify or edit the source of a remembered detail, or needs help to restore and apply the records. Record mistakes and the owner's corrections. This exercise checks whether the proposed screens and records make sense to use. A runnable release must still pass the acceptance scenarios with actual task execution and a clean provider change.
+## Next capabilities
+
+Once the first release works, extend it by actual use:
+
+- Add the data sources and personal integrations the owner needs: journal and chat imports, project and issue trackers, web research, calendars, shopping, or health and activity records. Each integration has its own access requirements.
+- Test automatic Skill generation and memory maintenance on repeated tasks. Compare the second task with and without the learned procedure.
+- Expand model adapters and cost controls. Measure the work done rather than assuming that more agents or a larger context improve it.
+- Add more clients, messaging channels, or device inputs such as wearables when the shared assistant is useful enough to need them. Keep the resulting personal records under user control.
 
 ## Later exploration
 
-Explore access to the same assistant from multiple machines or messaging channels, app connections, recurring work and event-triggered follow-ups after the first-release scenarios are understood. Those ideas raise separate questions about access, audiences, state across devices, and when an action may run without the user present.
+Evaluate existing agent runtimes, reusable libraries, and a small custom loop against the acceptance scenarios. The [reference notes](reference/README.md) provide candidates, not dependencies. Tests of existing runtimes can be performed in disposable workspaces before choosing an implementation.
 
-Evaluate agent harnesses and client shapes against the proposed experience before selecting one. [Pi and its extensions](reference/README.md#pi-and-candidate-extensions) are candidates for experiments. A Pi TUI or Pi package, automatic [Skill learning](behavior.md#learning-skills), and [coding comparisons](evaluation.md#coding-research) are independent research options. A delegation experiment can test a read-only review of a known defect and confirm that a trial write is blocked. A separate recovery experiment can interrupt a run after it writes a file and check that continuation accounts for the file before trying again. The first release measures the user's ability to follow and control tasks regardless of how the runtime executes them.
+A read-only delegation experiment, recovery after a partial write, context compaction, and [coding comparisons](evaluation.md#coding-research) can isolate specific engineering risks. A test with existing tools is not a reason to reproduce their entire feature set.
+
+Distributed infrastructure, Kubernetes, a multi-agent platform, and a separate client for each device have no first-release requirement. Reconsider them when the user has a problem that the simpler system cannot solve.

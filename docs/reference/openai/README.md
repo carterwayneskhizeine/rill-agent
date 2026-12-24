@@ -132,4 +132,4 @@ OpenAI documents the Codex CLI, SDK, and App Server as distinct integration rout
 
 ## Related Rill design
 
-The [Rill activity proposal](../../behavior.md#activity) specifies its own ordering, status labels, and task actions. Dot's public docs distinguish saved notes from conversation context. Rill's [portable memory proposal](../../architecture.md#portable-memory-files) defines files the user can carry between setups. Work and Codex illustrate how to make a result easy to inspect, including file changes and test results in the [coding workflow](../../behavior.md#coding-workflow).
+The [Rill activity proposal](../../behavior.md#activity) specifies status labels and task actions. Dot's public docs distinguish saved notes from conversation context. Rill's [portable memory proposal](../../architecture.md#portable-memory-files) defines files the user can carry between setups. Work and Codex illustrate how to make a result easy to inspect, including file changes and test results in the [coding workflow](../../behavior.md#coding-workflow).
