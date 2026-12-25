@@ -35,6 +35,14 @@ Pi's [reference notes](reference/pi/README.md#current-source-reading) explain th
 
 The first release runs on a single machine. The user can interact with Pi in a persistent tmux session. A process supervisor can restart a service when needed; tmux alone does not restore work after a process or machine failure. Where the durable runtime can provide verified low-level task persistence and scheduling, Rill uses it instead of building equivalent machinery. Rill keeps its own portable personal records independent of that choice.
 
+## Product integrations
+
+The [long-term product goal](../README.md#long-term-goal-connect-rill-to-other-products) uses MCP in two directions. Pi's native MCP client lets Rill call tools and read resources exposed by connected products. A future Rill MCP server exposes selected assistant capabilities through the same memory and task logic that Rill uses itself. A connected application receives only the capabilities and records authorized for that application; it does not gain access to the entire personal knowledge store or arbitrary shell commands.
+
+A tool call or resource read is not a persistent task. When a product needs ongoing work or monitoring, Rill records its goal, checks for the relevant change through a supported event or scheduled check, and verifies the outcome before reporting it. The runtime for those tasks remains a Rill responsibility, independent of the MCP connection.
+
+The [first release](phase.md) needs only one configurable integration or delegation route. The wider MCP server interface, its access rules, and its integration tests are later work.
+
 ## Memory architecture
 
 Rill distinguishes three kinds of memory according to what they are used for, not according to how many databases the application runs.

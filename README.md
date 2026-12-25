@@ -29,6 +29,12 @@ These are intended uses, not a list of integrations that already exist. No one n
 - Rill integrates with existing tools when they are already good at a job. It does not need to build another coding agent, note-taking app, or issue tracker to help the user with those tasks.
 - Ordinary work should proceed under the user's established rules rather than require constant manual approval.
 
+## Long-term goal: connect Rill to other products
+
+The user can connect existing and future projects, including games, to the same personal assistant. Rill can use tools and data that those products expose through the Model Context Protocol (MCP). Other applications and agents can also use selected Rill capabilities, such as memory search, task management, and reusable Skills, without building their own personal assistant.
+
+Each new integration gives the user another way to put their existing knowledge and experience to use. Rill can carry lessons from work on one project into later work where they apply, while keeping project-specific and private information within the user's access rules. The [integration design](docs/architecture.md#product-integrations) describes the boundary between Rill and connected products. This is a long-term goal, not a requirement to build an MCP server or support every product in the first release.
+
 ## Status
 
 This repository currently contains proposals and research, not a runnable assistant. The proposed [first release](docs/phase.md) focuses on a personal knowledge store, a working agent harness, a small set of tools, and ongoing tasks. No particular client, model provider, or implementation framework is required by the product definition.
