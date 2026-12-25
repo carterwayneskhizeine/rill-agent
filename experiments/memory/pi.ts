@@ -1,0 +1,129 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export type Call = { name: string; args: object };
+type Payload = {
+  messages: { role: string; content: string; tool_call_id?: string }[];
+  tools?: { function: { name: string } }[];
+};
+
+// The loopback model follows a fixed script. Both CLI variants get the same
+// recall instruction, and only the advertised tools can be called.
+export async function endpoint(root: string) {
+  const requests: Payload[] = [];
+  let script: Call[] = [];
+  const server = createServer(async (req, res) => {
+    if (req.url !== "/v1/chat/completions") return res.writeHead(404).end();
+    let body = "";
+    req.setEncoding("utf8");
+    for await (const chunk of req) body += chunk;
+    const payload: Payload = JSON.parse(body);
+    requests.push(payload);
+    const last = payload.messages.at(-1);
+    const next = script.shift();
+    const call = payload.tools?.some(t => t.function.name === next?.name) ? next : undefined;
+    if (call && last?.role === "tool") {
+      // The second step uses the revision from this prompt's recall result.
+      try {
+        const [record] = JSON.parse(last.content);
+        call.args = { ...call.args, id: record.id, revision: record.revision };
+      } catch {
+        return res.writeHead(400).end("Expected a recall result");
+      }
+    }
+    const delta = call ? {
+      role: "assistant", tool_calls: [{
+        index: 0, id: "call_" + requests.length, type: "function",
+        function: { name: call.name, arguments: JSON.stringify(call.args) },
+      }],
+    } : { role: "assistant", content: last?.role === "tool" ? last.content : "No result" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    for (const choice of [
+      { index: 0, delta, finish_reason: null },
+      { index: 0, delta: {}, finish_reason: call ? "tool_calls" : "stop" },
+    ]) {
+      const chunk = { id: "trial", object: "chat.completion.chunk", model: "script", choices: [choice] };
+      res.write("data: " + JSON.stringify(chunk) + "\n\n");
+    }
+    res.end("data: [DONE]\n\n");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("No local port");
+  writeFileSync(join(root, "config", "settings.json"), JSON.stringify({
+    cacheWarming: "off", retry: { enabled: false }, compaction: { enabled: false },
+  }));
+  writeFileSync(join(root, "config", "models.json"), JSON.stringify({
+    providers: { trial: {
+      api: "openai-completions", baseUrl: `http://127.0.0.1:${address.port}/v1`,
+      apiKey: "synthetic", models: [{ id: "script" }],
+    } },
+  }));
+  return {
+    requests,
+    schedule(call: Call, followUp?: Call) { script = followUp ? [call, followUp] : [call]; },
+    close() { server.close(); server.closeAllConnections(); },
+  };
+}
+
+async function* records(stdout: NodeJS.ReadableStream) {
+  let pending = "";
+  stdout.setEncoding("utf8");
+  for await (const chunk of stdout) {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop()!;
+    for (const line of lines) yield JSON.parse(line);
+  }
+}
+
+export function startPi(root: string, extension = true, session?: string) {
+  const child = spawn("pi", [
+    "--mode", "rpc", "--model", "trial/script", "--offline", "--no-approve",
+    "--no-mcp", "--no-builtin-tools", "--no-context-files", "--no-extensions",
+    "--no-skills", "--no-themes", "--no-prompt-templates",
+    "--session-dir", join(root, "sessions"), "--agent-dir", join(root, "config"),
+    ...(session ? ["--session", session] : []),
+    ...(extension ? ["-e", fileURLToPath(new URL("./extension.ts", import.meta.url))] : []),
+  ], {
+    cwd: join(root, "work"), env: {
+      PATH: process.env.PATH, HOME: root, TMPDIR: root, RILL_TRIAL_DIR: root,
+      PI_CODING_AGENT_DIR: join(root, "config"), PI_OFFLINE: "1",
+    },
+  });
+  const events = records(child.stdout);
+  const exited = once(child, "close");
+  child.stderr.resume();
+  return {
+    async command(type: string, message?: string) {
+      const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
+      try {
+        child.stdin.write(JSON.stringify({ type, message }) + "\n");
+        for (;;) {
+          const { value: event, done } = await events.next();
+          if (done) throw Error("Pi exited or timed out during " + type);
+          if (event.type === "response") {
+            if (!event.success) throw Error("Pi rejected " + type);
+            if (type !== "prompt") return event.data;
+          }
+          if (event.type === "agent_settled") {
+            if (event.aborted) throw Error("Aborted prompt");
+            return;
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async close() {
+      child.stdin.end();
+      const timer = setTimeout(() => child.kill("SIGKILL"), 3000);
+      await exited;
+      clearTimeout(timer);
+    },
+  };
+}
