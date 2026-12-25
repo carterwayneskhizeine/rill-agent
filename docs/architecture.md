@@ -2,6 +2,12 @@
 
 This document describes the proposed system, not implemented components. The first release is for one user and can run in one environment. Rill owns the assistant behavior and persistent records. The first release extends Pi through its TypeScript extension interface and uses the existing terminal UI. It does not fork Pi or implement a second agent loop. The [local memory architecture](#memory-architecture) defines the storage and search for personal knowledge. Other implementation details remain open until the initial trials establish what is needed.
 
+## Runtime flow
+
+![Rill runtime flow: Pi native capabilities, tested memory and durable task experiments, and proposed integration](assets/runtime-flow.svg)
+
+The diagram distinguishes capabilities that Pi provides from results demonstrated by the [memory trial](../experiments/memory/README.md) and the [durable task trial](../experiments/durable/README.md). Dashed connections show integration that the trials do not establish. The durable runtime remains a candidate, and the two trials do not constitute a running personal assistant.
+
 ## System overview
 
 | Responsibility | What it needs to do |

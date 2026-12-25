@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1840" width="640" height="1840" role="img" aria-labelledby="title desc">
+  <title id="title">Rill agent runtime flow</title>
+  <desc id="desc">Five stages show user input, personal memory and context, Pi's agent loop, a separate durable task experiment, and response and learning. Blue means a native Pi capability, green means tested in an isolated experiment, and dashed orange marks proposed or unconnected work.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z" fill="#728096"/></marker>
+    <marker id="pending" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z" fill="#ae6c1e"/></marker>
+    <style>
+      text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: #243247; }
+      .title { font-weight: 700; font-size: 25px; }
+      .section { font-weight: 700; font-size: 13px; letter-spacing: 1.4px; fill: #637085; }
+      .heading { font-weight: 650; font-size: 18px; }
+      .detail { font-size: 14px; fill: #475569; }
+      .small { font-size: 12px; fill: #56657a; }
+      .blue { fill: #edf5ff; stroke: #5488d4; }
+      .green { fill: #edf8f1; stroke: #40966c; }
+      .orange { fill: #fff7e9; stroke: #b87b2d; stroke-dasharray: 6 4; }
+      .neutral { fill: #f4f6f9; stroke: #a0aaba; }
+      .box { stroke-width: 1.5px; }
+      .arrow { fill: none; stroke: #728096; stroke-width: 1.5px; marker-end: url(#arrow); }
+      .pending { fill: none; stroke: #ae6c1e; stroke-width: 1.5px; stroke-dasharray: 6 4; marker-end: url(#pending); }
+      .pending-label { fill: #985a16; }
+    </style>
+  </defs>
+  <rect width="640" height="1840" rx="18" fill="#ffffff"/>
+  <text class="title" x="30" y="39">RILL / Runtime flow</text>
+  <text class="detail" x="30" y="62">Proposed architecture and isolated engineering trials</text>
+  <rect class="box blue" x="30" y="79" width="17" height="12" rx="10"/>
+  <text class="small" x="54" y="90" text-anchor="start">Pi native</text>
+  <rect class="box green" x="169" y="79" width="17" height="12" rx="10"/>
+  <text class="small" x="193" y="90" text-anchor="start">Tested in isolation</text>
+  <rect class="box orange" x="375" y="79" width="17" height="12" rx="10"/>
+  <text class="small" x="399" y="90" text-anchor="start">Proposed / not connected</text>
+  <text class="section" x="30" y="126" text-anchor="start">01 / INPUT</text>
+  <rect class="box neutral" x="125" y="140" width="390" height="64" rx="10"/>
+  <text class="heading" x="320" y="165" text-anchor="middle">User sends a message</text>
+  <text class="detail" x="320" y="187" text-anchor="middle">Terminal entry point</text>
+  <path class="arrow" d="M320 204 V225"/>
+  <rect class="box blue" x="125" y="225" width="390" height="78" rx="10"/>
+  <text class="heading" x="320" y="250" text-anchor="middle">Pi CLI / TUI in tmux</text>
+  <text class="detail" x="320" y="272" text-anchor="middle">Session history and working context</text>
+  <text class="detail" x="320" y="290" text-anchor="middle">Context compaction</text>
+  <text class="section" x="30" y="337" text-anchor="start">02 / MEMORY &amp; CONTEXT</text>
+  <path class="pending" d="M320 303 V350"/>
+  <rect class="box green" x="85" y="350" width="470" height="190" rx="10"/>
+  <text class="heading" x="320" y="378" text-anchor="middle">Rill personal memory retrieval</text>
+  <text class="small" x="320" y="398" text-anchor="middle">Isolated memory extension trial</text>
+  <rect class="box green" x="99" y="411" width="218" height="83" rx="10"/>
+  <text class="heading" x="208" y="436" text-anchor="middle">Markdown</text>
+  <text class="detail" x="208" y="458" text-anchor="middle">Authoritative personal notes</text>
+  <text class="detail" x="208" y="476" text-anchor="middle">Facts and knowledge</text>
+  <rect class="box green" x="325" y="411" width="216" height="83" rx="10"/>
+  <text class="heading" x="433" y="436" text-anchor="middle">SQLite</text>
+  <text class="detail" x="433" y="458" text-anchor="middle">Structured data and episodes</text>
+  <text class="detail" x="433" y="476" text-anchor="middle">FTS5 + short Chinese terms</text>
+  <text class="detail" x="320" y="517" text-anchor="middle">Source, date and revision checks · relevant records only</text>
+  <text class="small" x="320" y="533" text-anchor="middle">No embeddings in the trial</text>
+  <path class="pending" d="M320 540 V562"/>
+  <rect class="box orange" x="85" y="562" width="470" height="87" rx="10"/>
+  <text class="heading" x="320" y="587" text-anchor="middle">Assemble relevant context</text>
+  <text class="detail" x="320" y="609" text-anchor="middle">Preserve normal conversation and reject stale memory</text>
+  <text class="detail" x="320" y="627" text-anchor="middle">Support the real knowledge directory</text>
+  <path class="pending" d="M320 649 V690"/>
+  <text class="section" x="30" y="677" text-anchor="start">03 / AGENT LOOP</text>
+  <rect class="box blue" x="125" y="690" width="390" height="72" rx="10"/>
+  <text class="heading" x="320" y="715" text-anchor="middle">Pi agent loop</text>
+  <text class="detail" x="320" y="737" text-anchor="middle">Model requests, reasoning and tool calls</text>
+  <path class="arrow" d="M320 762 V784"/>
+  <rect class="box blue" x="125" y="784" width="390" height="72" rx="10"/>
+  <text class="heading" x="320" y="809" text-anchor="middle">Replaceable language model</text>
+  <text class="detail" x="320" y="831" text-anchor="middle">Receives context; answers or chooses an action</text>
+  <path class="arrow" d="M320 856 V875"/>
+  <path class="box blue" d="M320 875 L420 926 L320 977 L220 926 Z"/>
+  <text class="heading" x="320" y="923" text-anchor="middle">What action?</text>
+  <path class="arrow" d="M220 926 H100 V950"/>
+  <text class="small" x="162" y="917" text-anchor="middle">Immediate tool</text>
+  <rect class="box blue" x="26" y="950" width="148" height="90" rx="10"/>
+  <text class="detail" x="100" y="975" text-anchor="middle">Pi tool call</text>
+  <text class="detail" x="100" y="997" text-anchor="middle">Files / shell</text>
+  <text class="detail" x="100" y="1015" text-anchor="middle">Skills / MCP</text>
+  <path class="arrow" d="M100 1040 V1053 H14 V726 H125"/>
+  <text class="small" transform="translate(35 850) rotate(-90)" text-anchor="middle">Tool result returns to Pi</text>
+  <path class="arrow" d="M420 926 H610 V1578 H515"/>
+  <text class="small" x="494" y="917" text-anchor="middle">Direct reply</text>
+  <path class="pending" d="M320 977 V1080"/>
+  <text class="small pending-label" x="338" y="1007" text-anchor="start">Long task</text>
+  <text class="small pending-label" x="338" y="1024" text-anchor="start">Integration planned</text>
+  <text class="section" x="30" y="1070" text-anchor="start">04 / DURABLE EXECUTION</text>
+  <rect class="box green" x="125" y="1080" width="390" height="65" rx="10"/>
+  <text class="heading" x="320" y="1105" text-anchor="middle">Persistent task record</text>
+  <text class="detail" x="320" y="1127" text-anchor="middle">SQLite state and requestId deduplication</text>
+  <path class="arrow" d="M320 1145 V1165"/>
+  <rect class="box green" x="125" y="1165" width="390" height="87" rx="10"/>
+  <text class="heading" x="320" y="1190" text-anchor="middle">Separate pi-durable worker</text>
+  <text class="detail" x="320" y="1212" text-anchor="middle">Run, wait until a deadline, or cancel</text>
+  <text class="detail" x="320" y="1230" text-anchor="middle">Controlled-clock and fake-operation trials</text>
+  <text class="small pending-label" x="320" y="1247" text-anchor="middle">Future: delegate to Codex / Claude Code</text>
+  <path class="arrow" d="M320 1252 V1272"/>
+  <rect class="box green" x="125" y="1272" width="390" height="77" rx="10"/>
+  <text class="heading" x="320" y="1297" text-anchor="middle">Check results and recover</text>
+  <text class="detail" x="320" y="1319" text-anchor="middle">Verify the actual effect before retrying</text>
+  <text class="detail" x="320" y="1337" text-anchor="middle">Resume or stop on conflict</text>
+  <path class="arrow" d="M320 1349 V1369"/>
+  <rect class="box green" x="125" y="1369" width="390" height="64" rx="10"/>
+  <text class="heading" x="320" y="1394" text-anchor="middle">Persist task outcome</text>
+  <text class="detail" x="320" y="1416" text-anchor="middle">SQLite task status and result</text>
+  <path class="pending" d="M320 1433 V1453"/>
+  <rect class="box orange" x="125" y="1453" width="390" height="58" rx="10"/>
+  <text class="heading" x="320" y="1478" text-anchor="middle">Report completion to Pi</text>
+  <text class="detail" x="320" y="1500" text-anchor="middle">Worker-to-session integration</text>
+  <path class="pending" d="M320 1511 V1545"/>
+  <text class="section" x="30" y="1533" text-anchor="start">05 / RESPONSE &amp; LEARNING</text>
+  <rect class="box neutral" x="125" y="1545" width="390" height="66" rx="10"/>
+  <text class="heading" x="320" y="1570" text-anchor="middle">Return an answer to the user</text>
+  <text class="detail" x="320" y="1592" text-anchor="middle">Direct response or background task result</text>
+  <path class="pending" d="M320 1611 V1630"/>
+  <rect class="box green" x="125" y="1630" width="390" height="74" rx="10"/>
+  <text class="heading" x="320" y="1655" text-anchor="middle">Rill memory operations</text>
+  <text class="detail" x="320" y="1677" text-anchor="middle">Remember / recall / update / forget</text>
+  <path class="pending" d="M320 1704 V1724"/>
+  <rect class="box orange" x="85" y="1724" width="470" height="94" rx="10"/>
+  <text class="heading" x="320" y="1749" text-anchor="middle">Learn from useful work</text>
+  <text class="detail" x="320" y="1771" text-anchor="middle">Review and consolidate memory; learn reusable Skills</text>
+  <text class="detail" x="320" y="1789" text-anchor="middle">Optional embeddings and hybrid retrieval</text>
+</svg>
