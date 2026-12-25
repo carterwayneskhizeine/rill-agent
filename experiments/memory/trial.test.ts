@@ -35,12 +35,8 @@ test("installed Pi CLI with a loopback model and disposable sessions", async t =
     model.schedule(call ?? recall, mutation);
     await pi.command("prompt", prompt);
     const sent = model.requests.splice(0);
-    assert.equal(sent.length, mutation ? 3 : call ? 2 : 1, "unexpected provider request count");
+    assert.equal(sent.length, call ? 2 : 1, "unexpected provider request count");
     for (const payload of sent) {
-      if (mutation && payload === sent.at(-1)) {
-        forbidden.push(...retired);
-        assert.ok(JSON.stringify(payload.messages).includes("Memory tool succeeded: " + mutation.name));
-      }
       const body = JSON.stringify(payload);
       assert.ok(forbidden.every(word => !body.includes(word)), "unexpected data in provider request");
       assert.deepEqual((payload.tools ?? []).map(tool => tool.function.name).sort(), call ? tools : []);
@@ -50,12 +46,22 @@ test("installed Pi CLI with a loopback model and disposable sessions", async t =
       }
       checked++;
     }
+    if (mutation) {
+      const last = (await pi.command("get_messages")).messages.at(-1);
+      assert.equal(last.role, "toolResult");
+      assert.equal(last.toolName, mutation.name);
+      assert.ok(!last.isError);
+      assert.match(last.content[0].text, mutation.name === "update" ? /已更新/ : /已从当前记忆中删除/);
+      forbidden.push(...retired);
+      assert.ok(forbidden.every(word => !JSON.stringify(last.content).includes(word)));
+    }
     assert.ok(JSON.stringify(sent[0].messages).includes(prompt));
-    assert.ok(!sent[0].messages.some(m => m.role === "tool" || m.role === "assistant"));
+    assert.ok(!sent[0].messages.some(m => m.role === "tool"));
     if (!call) return;
     const response = sent[1].messages.at(-1)!;
     assert.equal(response.role, "tool");
     assert.ok(response.tool_call_id);
+    assert.ok(typeof response.content === "string");
     return response.content;
   }
 
@@ -112,16 +118,17 @@ test("installed Pi CLI with a loopback model and disposable sessions", async t =
     await check(writer, expected);
   }
   const lookup = (id: string) => ({ name: "recall", args: { scope: "Atlas", query: id } });
-  await ask(writer, "更正简历样式 " + correction.text, lookup(note.id),
+  await ask(writer, "更正青藤简历样式 " + correction.text, lookup(note.id),
     { name: "update", args: correction }, ["青藤", note.source]);
   assert.ok(!store.current([saved]));
   const updated = { ...note, ...correction };
   await check(old, [updated, episode]);
   await checkNew([updated, episode]);
 
-  await ask(writer, "忘记导出记录", lookup(event.id),
+  await ask(writer, "忘记导出记录 ZK745", lookup(event.id),
     { name: "forget", args: {} }, ["ZK745", episode.source, "导出测试通过"]);
   assert.ok(!store.current([event]));
+  await check(writer, [updated]);
   await check(old, [updated]);
   await check(compacted, [updated]);
   const attempt = { date: "2026-04-02", text: "obsolete write", source: "old.md" };

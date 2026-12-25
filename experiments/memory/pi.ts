@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export type Call = { name: string; args: object };
 type Payload = {
-  messages: { role: string; content: string; tool_call_id?: string }[];
+  messages: { role: string; content: string | { text: string }[]; tool_call_id?: string }[];
   tools?: { function: { name: string } }[];
 };
 
@@ -16,6 +16,7 @@ type Payload = {
 export async function endpoint(root: string) {
   const requests: Payload[] = [];
   let script: Call[] = [];
+  let reply: string | undefined;
   const server = createServer(async (req, res) => {
     if (req.url !== "/v1/chat/completions") return res.writeHead(404).end();
     let body = "";
@@ -29,7 +30,7 @@ export async function endpoint(root: string) {
     if (call && last?.role === "tool") {
       // The second step uses the revision from this prompt's recall result.
       try {
-        const [record] = JSON.parse(last.content);
+        const [record] = JSON.parse(String(last.content));
         call.args = { ...call.args, id: record.id, revision: record.revision };
       } catch {
         return res.writeHead(400).end("Expected a recall result");
@@ -40,7 +41,8 @@ export async function endpoint(root: string) {
         index: 0, id: "call_" + requests.length, type: "function",
         function: { name: call.name, arguments: JSON.stringify(call.args) },
       }],
-    } : { role: "assistant", content: last?.role === "tool" ? last.content : "No result" };
+    } : { role: "assistant", content: reply ?? (last?.role === "tool" ? last.content : "No result") };
+    reply = undefined;
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const choice of [
       { index: 0, delta, finish_reason: null },
@@ -56,7 +58,7 @@ export async function endpoint(root: string) {
   const address = server.address();
   if (!address || typeof address === "string") throw Error("No local port");
   writeFileSync(join(root, "config", "settings.json"), JSON.stringify({
-    cacheWarming: "off", retry: { enabled: false }, compaction: { enabled: false },
+    cacheWarming: "off", retry: { enabled: false }, compaction: { keepRecentTokens: 64 },
   }));
   writeFileSync(join(root, "config", "models.json"), JSON.stringify({
     providers: { trial: {
@@ -66,6 +68,7 @@ export async function endpoint(root: string) {
   }));
   return {
     requests,
+    answer(text: string) { reply = text; },
     schedule(call: Call, followUp?: Call) { script = followUp ? [call, followUp] : [call]; },
     close() { server.close(); server.closeAllConnections(); },
   };
@@ -81,17 +84,20 @@ async function* records(stdout: NodeJS.ReadableStream) {
   }
 }
 
-export function startPi(root: string, extension = true, session?: string) {
-  const child = spawn("pi", [
+export function startPi(root: string, extension = true, session?: string, launcher = false) {
+  const resume = session ? ["--session", session] : [];
+  const child = spawn(launcher ? fileURLToPath(new URL("./run.sh", import.meta.url)) : "pi", launcher ? [
+    "--mode", "rpc", "--model", "trial/script", ...resume,
+  ] : [
     "--mode", "rpc", "--model", "trial/script", "--offline", "--no-approve",
     "--no-mcp", "--no-builtin-tools", "--no-context-files", "--no-extensions",
     "--no-skills", "--no-themes", "--no-prompt-templates",
     "--session-dir", join(root, "sessions"), "--agent-dir", join(root, "config"),
-    ...(session ? ["--session", session] : []),
+    ...resume,
     ...(extension ? ["-e", fileURLToPath(new URL("./extension.ts", import.meta.url))] : []),
   ], {
     cwd: join(root, "work"), env: {
-      PATH: process.env.PATH, HOME: root, TMPDIR: root, RILL_TRIAL_DIR: root,
+      PATH: process.env.PATH, HOME: root, TMPDIR: root, RILL_TRIAL_DIR: root, RILL_HOME: root,
       PI_CODING_AGENT_DIR: join(root, "config"), PI_OFFLINE: "1",
     },
   });
@@ -102,7 +108,7 @@ export function startPi(root: string, extension = true, session?: string) {
     async command(type: string, message?: string) {
       const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
       try {
-        child.stdin.write(JSON.stringify({ type, message }) + "\n");
+        child.stdin.write(JSON.stringify(type === "fork" ? { type, entryId: message } : { type, message }) + "\n");
         for (;;) {
           const { value: event, done } = await events.next();
           if (done) throw Error("Pi exited or timed out during " + type);

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { topics } from "./topics.ts";
 
 export interface RecordInput {
   id: string;
@@ -13,6 +14,12 @@ export interface RecordInput {
   value?: number;
 }
 export type Memory = RecordInput & { revision: string };
+export type Ref = Pick<Memory, "id" | "revision">;
+
+function key(message: object) {
+  return createHash("sha256").update(JSON.stringify(message)).digest("hex");
+}
+
 type Correction = Pick<RecordInput, "date" | "source" | "text" | "value">;
 
 function identifier(id: string) {
@@ -54,18 +61,31 @@ function notes(dir: string): RecordInput[] {
   });
 }
 
+// Keep the passage around the last keyword (the first often names a heading).
+export function excerpt(row: Memory, query: string): Memory {
+  if (row.text.length <= 220) return row;
+  const lower = row.text.toLowerCase();
+  const positions = query.toLowerCase().trim().split(/\s+/).map(term => lower.indexOf(term));
+  const start = Math.max(0, Math.max(...positions) - 80);
+  const text = (start ? "…" : "") + row.text.slice(start, start + 220) + (start + 220 < row.text.length ? "…" : "");
+  return { ...row, text };
+}
+
 export class Store {
   private db: DatabaseSync;
   private dir: string;
+  private library?: string;
 
-  constructor(dir: string) {
+  constructor(dir: string, db = join(dir, "memory.sqlite"), library?: string) {
+    this.library = library;
     this.dir = dir;
-    this.db = new DatabaseSync(join(dir, "memory.sqlite"));
+    this.db = new DatabaseSync(db);
     this.db.exec(`
       PRAGMA busy_timeout = 3000;
       CREATE TABLE IF NOT EXISTS records(
         id TEXT PRIMARY KEY, kind TEXT, scope TEXT, date TEXT, source TEXT, text TEXT, value REAL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS dependencies(message TEXT PRIMARY KEY, refs TEXT) STRICT;
       CREATE TABLE IF NOT EXISTS versions(id TEXT PRIMARY KEY, digest TEXT, revision TEXT) STRICT;
       CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED, body, tokenize='trigram');
     `);
@@ -98,12 +118,14 @@ export class Store {
       return (value === null ? fields : row) as unknown as RecordInput;
     });
     if (rebuild) this.db.exec("DELETE FROM search");
-    for (const record of [...notes(this.dir), ...structured]) {
-      validate(record);
+    const imported = this.library ? topics(this.library) : [];
+    for (const record of [...notes(this.dir), ...structured, ...imported]) {
+      const topic = record.id.startsWith("topic:");
+      if (!topic) validate(record);
       const { id, kind, scope, date, source, text, value } = record;
       if (active.has(id)) throw Error("Duplicate memory ID");
       const previous = known.get(id);
-      if (previous?.revision === null) continue;
+      if (!topic && previous?.revision === null) continue;
       const digest = createHash("sha256").update(JSON.stringify([kind, scope, date, source, text, value])).digest("hex");
       const changed = previous?.digest !== digest;
       const revision = changed ? randomUUID() : String(previous.revision);
@@ -125,9 +147,9 @@ export class Store {
     return active;
   }
 
-  rebuild() { this.transaction(active => active.size, true); }
+  rebuild() { return this.transaction(active => active.size, true); }
 
-  recall(scope: string, query: string): Memory[] {
+  recall(scope: string, query: string, automatic = false): Memory[] {
     const terms = query.toLowerCase().trim().split(/\s+/u).filter(Boolean);
     if (!terms.length || query.length > 160 || terms.length > 12) throw Error("Use short search terms");
     const long = terms.filter(t => [...t].length >= 3);
@@ -143,14 +165,51 @@ export class Store {
       const results: Memory[] = [];
       for (const hit of hits) {
         const record = active.get(String(hit.id));
-        if (record?.scope !== scope) continue;
+        if (!record || (!automatic && record.scope !== scope)) continue;
         // An independently stale index must never select an unrelated current note.
         const body = searchable(record).toLowerCase();
-        if (terms.every(term => body.includes(term))) results.push(record);
+        if (!terms.every(term => body.includes(term))) continue;
+        if (automatic || record.id.startsWith("topic:")) {
+          // A filename or an Atlas2 heading must not qualify a paragraph for Atlas.
+          const text = record.text.toLowerCase();
+          if (!terms.every(term => {
+            if (/^[a-z][a-z0-9]*$/.test(term)) return new RegExp("\\b" + term + "\\b").test(text);
+            return !automatic || text.includes(term);
+          })) continue;
+        }
+        results.push(record);
         if (results.length === 5) break;
       }
       return results;
     });
+  }
+
+  automatic(prompt: string) {
+    const stop = new Set([
+      "please", "tell", "about", "what", "the", "is", "my", "for", "me",
+      "请问", "什么", "如何", "哪个", "查询", "记忆", "我的", "怎么", "项目", "使用", "请查", "帮我", "查找", "资料",
+    ]);
+    const words = [...new Intl.Segmenter("zh", { granularity: "word" }).segment(prompt.slice(0, 500))]
+      .filter(part => part.isWordLike).map(part => part.segment.toLowerCase())
+      .filter(word => word.length >= 2 && !stop.has(word));
+    const query = [...new Set(words)].join(" ");
+    if (!query || query.length > 160 || words.length > 12) return [];
+    return this.recall("", query, true).slice(0, 2).map(row => excerpt(row, query));
+  }
+
+  // Keep revision references outside Pi transcripts. A fork copies the message
+  // timestamp and content, so its dependencies survive a change of session ID.
+  track(message: object, refs: Ref[]) {
+    this.db.prepare("INSERT OR REPLACE INTO dependencies VALUES (?, ?)").run(key(message), JSON.stringify(refs));
+  }
+
+  references(message: object): Ref[] | undefined {
+    const row = this.db.prepare("SELECT refs FROM dependencies WHERE message = ?").get(key(message));
+    return row && JSON.parse(String(row.refs));
+  }
+
+  revisions() {
+    return this.transaction(active => new Map([...active].map(([id, row]) => [id, row.revision])));
   }
 
   current(refs: Pick<Memory, "id" | "revision">[]) {
@@ -183,6 +242,7 @@ export class Store {
 
   update(id: string, revision: string, correction: Correction) {
     return this.transaction(active => {
+      if (id.startsWith("topic:")) return Error("Edit the source Markdown file directly");
       const old = active.get(id);
       if (!old || old.revision !== revision) return Error("Missing or stale record");
       const next = { ...correction, id, kind: old.kind, scope: old.scope };
@@ -193,6 +253,7 @@ export class Store {
 
   forget(id: string, revision: string) {
     this.transaction(active => {
+      if (id.startsWith("topic:")) return Error("Edit the source Markdown file directly");
       const old = active.get(id);
       if (!old || old.revision !== revision) return Error("Missing or stale record");
       if (old.kind === "note") unlinkSync(join(this.dir, id + ".md"));

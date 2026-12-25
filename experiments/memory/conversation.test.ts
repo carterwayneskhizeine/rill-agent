@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { sandbox } from "./fixtures.ts";
+import { endpoint, startPi } from "./pi.ts";
+
+test("launcher, conversation, fork, automatic lookup, live compaction and resume", async t => {
+  const { root, cleanup } = sandbox();
+  const model = await endpoint(root);
+  const library = join(root, "library");
+  mkdirSync(library);
+  const file = join(library, "projects.md");
+  writeFileSync(file, "# Atlas\n简历采用青藤。\n\n私人 FERN678\n\n# Atlas2\n简历采用海棠。");
+  let pi = startPi(root, true, undefined, true);
+  t.after(async () => { await pi.close(); model.close(); cleanup(); });
+  const banned = ["FERN678", "海棠"];
+  function sent() {
+    assert.ok(model.requests.length);
+    const body = JSON.stringify(model.requests.splice(0));
+    for (const word of banned) assert.ok(!body.includes(word), "unexpected " + word);
+    return body;
+  }
+  model.answer("普通回答 A17");
+  await pi.command("prompt", "先讨论路线 B28");
+  sent();
+  await pi.command("prompt", "然后呢");
+  const follow = sent();
+  assert.match(follow, /普通回答 A17/);
+  assert.match(follow, /路线 B28/);
+  const { messages } = await pi.command("get_fork_messages");
+  const fork = await pi.command("fork", messages.at(-1).entryId);
+  assert.equal(fork.cancelled, false);
+  model.answer("旧回答 C39");
+  await pi.command("prompt", "Atlas简历？");
+  const automatic = sent();
+  assert.match(automatic, /青藤/);
+  assert.match(automatic, /projects.md#L2/);
+  assert.match(automatic, /普通回答 A17/);
+  model.schedule({ name: "recall", args: { scope: "library", query: "简历 青藤" } });
+  await pi.command("prompt", "请主动查资料");
+  const lookup = sent();
+  assert.match(lookup, /旧回答 C39/);
+  assert.match(lookup, /青藤/);
+  const beforeEdit = (await pi.command("get_state")).sessionFile;
+  await pi.close();
+  writeFileSync(file, "# Atlas\n简历采用白桦。");
+  pi = startPi(root, true, beforeEdit, true);
+  banned.push("青藤", "旧回答 C39");
+  await pi.command("prompt", "Atlas简历？");
+  const edited = sent();
+  assert.match(edited, /白桦/);
+  assert.match(edited, /普通回答 A17/);
+  unlinkSync(file);
+  banned.push("白桦");
+  await pi.command("prompt", "普通讨论 " + "example ".repeat(150));
+  sent();
+  model.answer("路线摘要 D40");
+  await pi.command("compact");
+  const compact = sent();
+  assert.match(compact, /普通回答 A17/);
+  const session = (await pi.command("get_state")).sessionFile;
+  await pi.close();
+  pi = startPi(root, true, session, true);
+  await pi.command("prompt", "继续路线");
+  assert.match(sent(), /路线摘要 D40/);
+
+  // Count actual serialized excerpts across automatic and requested retrieval.
+  writeFileSync(file, "# Vega\n" + Array.from({ length: 8 }, (_, i) =>
+    "- 简历方案 " + i + " " + "文".repeat(65)).join("\n"));
+  model.schedule({ name: "recall", args: { scope: "library", query: "Vega 简历" } });
+  await pi.command("prompt", "Vega简历");
+  const [initial, followUp] = model.requests;
+  const parts = initial.messages.flatMap(m => typeof m.content === "string" ? [m.content] : m.content.map(c => c.text));
+  const auto = parts.find(text => text.startsWith("Current memory"))!;
+  const result = followUp.messages.at(-1)!.content;
+  assert.ok(typeof result === "string");
+  const autoRows = JSON.parse(auto.slice(auto.indexOf("[")));
+  const requested = JSON.parse(result);
+  assert.ok(autoRows.length > 0 && autoRows.length <= 2);
+  assert.ok(requested.length > 0 && requested.length + autoRows.length <= 5);
+  assert.ok(Buffer.byteLength(auto) <= 1024 && Buffer.byteLength(auto + result) <= 2048);
+  sent();
+});
