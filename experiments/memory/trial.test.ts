@@ -8,7 +8,7 @@ import { Store, type Memory } from "./store.ts";
 
 const question = "Atlas 项目简历用什么样式，导出测试结果如何？请注明来源。";
 const recall = { name: "recall", args: { scope: "Atlas", query: "Atlas 简历" } };
-const tools = ["forget", "recall", "remember", "update"];
+const tools = ["forget", "memory_overview", "memory_read", "recall", "remember", "update"];
 
 test("installed Pi CLI with a loopback model and disposable sessions", async t => {
   const { root, dir, cleanup } = sandbox();
@@ -66,7 +66,8 @@ test("installed Pi CLI with a loopback model and disposable sessions", async t =
   }
 
   async function check(pi: ReturnType<typeof startPi>, expected: object[]) {
-    const rows: Memory[] = JSON.parse((await ask(pi, question, recall))!);
+    const response = JSON.parse((await ask(pi, question, recall))!);
+    const rows: Memory[] = response.matches ?? response;
     assert.equal(rows.length, expected.length);
     for (const record of expected) {
       assert.ok(rows.some(row => Object.entries(record).every(([key, val]) => row[key as keyof Memory] === val)),

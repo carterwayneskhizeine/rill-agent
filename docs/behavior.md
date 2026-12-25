@@ -6,6 +6,8 @@ The behavior below describes how the proposed assistant should work.
 
 Rill uses remembered information when doing so helps the current request. It loads relevant records and sources as needed rather than putting the user's entire history into every model call. It should be able to answer a new question about past events, explain where the answer came from, and say when its information is incomplete. An interpretation, such as a personal belief or a traditional astrological reading, remains distinct from an established fact.
 
+When the user asks what Rill remembers, Rill describes the available topics without opening private passages. The user can ask ordinary questions without naming a storage scope or writing a query. For a personal fact, Rill checks current evidence, tries a bounded follow-up search when needed and identifies the source of the answer. If the evidence is missing, Rill says what it could not verify. Rill quotes only words present in the cited passage. Casual conversation needs no routine memory lookup or citation.
+
 Rill can save a durable preference, a decision, or a useful fact from a conversation or completed task under the user's memory rules. It records the source, date, and scope. A one-time request is not automatically a standing preference. Rill may recognize a repeated correction or working habit, record supported observations, and suggest or save a reusable preference within the user's rules. It must not invent facts about the user.
 
 Rill handles memory through the following operations. These name behaviors, not a requirement to expose five commands.

@@ -27,7 +27,7 @@ export async function endpoint(root: string) {
     const last = payload.messages.at(-1);
     const next = script.shift();
     const call = payload.tools?.some(t => t.function.name === next?.name) ? next : undefined;
-    if (call && last?.role === "tool") {
+    if (call && ["update", "forget"].includes(call.name) && last?.role === "tool") {
       // The second step uses the revision from this prompt's recall result.
       try {
         const [record] = JSON.parse(String(last.content));
@@ -69,7 +69,7 @@ export async function endpoint(root: string) {
   return {
     requests,
     answer(text: string) { reply = text; },
-    schedule(call: Call, followUp?: Call) { script = followUp ? [call, followUp] : [call]; },
+    schedule(...calls: (Call | undefined)[]) { script = calls.filter((c): c is Call => !!c); },
     close() { server.close(); server.closeAllConnections(); },
   };
 }

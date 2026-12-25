@@ -27,7 +27,7 @@ export function topics(root: string, relative = ""): RecordInput[] {
       if (!paragraph) return;
       const id = "topic:" + createHash("sha256").update(JSON.stringify([file, ++ordinal])).digest("hex").slice(0, 24);
       rows.push({
-        id, kind: "note", scope: "library", date, source: file + "#L" + start,
+        id, file, title: headings.filter(Boolean)[0], kind: "note", scope: "library", date, source: file + "#L" + start,
         text: [...headings.filter(Boolean), paragraph].join("\n"),
       });
       paragraph = "";

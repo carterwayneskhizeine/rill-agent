@@ -40,14 +40,22 @@ experiments/memory/run.sh rebuild
 
 The first command opens a new session. The next two continue the latest session or open Pi's session picker. The last command rebuilds FTS5 in place. Keep the SQLite file because it also owns structured records, revision history and message references.
 
-In Pi, ask `Atlas 简历` for automatic lookup or enter `Use recall with scope library and query "Atlas 简历". Cite the source.` for an explicit tool request. Use `/compact`, `/fork` and `/tree` for Pi session operations. Press Ctrl+D on an empty input to exit. For a reproducible run without a model or credentials, use the tests below.
+In Pi, ask `你有什么记忆？` to see available topics or `我以前在上海做什么工作？` to ask about a personal fact. The user need not specify a scope. Use `/compact`, `/fork` and `/tree` for Pi session operations. Press Ctrl+D on an empty input to exit. For a reproducible run without a model or credentials, use the tests below.
 
 ## Sources and retrieval
 
 - [Topic import](topics.ts) reads non-hidden Markdown files recursively, skipping symlinks inside the directory. A blank line, ATX heading or list item starts a new passage. Each passage carries its heading path, relative filename, first line, UTC file modification date, revision and an ID derived from the path and passage position. The date describes the file. It does not establish when an event happened. Moving text can change its ID. Recreating a file imports its contents again with fresh revisions after an observed deletion. Edit or remove these read-only sources in the editor.
 - [Managed records](store.ts) use the original trial format. Each note under `$RILL_HOME/data` has a filename ID, Scope, Date and Source lines, a blank line and a body. SQLite owns dated episodes and numeric metrics. The remember, update and forget tools operate on managed records. A removed managed ID stays reserved. Changes require the current revision.
-- The store rescans the small collection before retrieval, verification and writes. It checks FTS5 hits against current text and uses substring checks for terms shorter than three characters. Recall accepts a scope and up to twelve space-separated literal terms. Use scope library for topics. Automatic retrieval segments the prompt, skips common words and searches across scopes. Every retained term must match. This can miss natural questions and paraphrases. A scope filters search results and grants no access control.
-- [Context selection](context.ts) adds up to two automatic excerpts on the opening request of a turn. Automatic results and recall calls together may supply up to five records. The estimated token budgets are 1,024 for automatic retrieval and 2,048 total per turn. The extension charges one token per UTF-8 byte of serialized results including metadata, a conservative estimate for byte-level BPE. Provider framing, tool definitions and ordinary conversation are outside this budget. The extension shortens long passages around a matching term and skips results that do not fit.
+
+## Discovery and citations
+
+The [extension](extension.ts) recognizes common inventory questions and supplies a directory page before the first model call. Only `memory_overview` is available on those turns. The page contains the library configuration flag, active totals and counts for scopes, immediate directories and indexed files. Titles use the first heading, capped at 64 characters. Empty files have no records. The default page contains up to ten entries. Pass the returned next offset for another page. The maximum page size is twenty. File names and titles can themselves disclose sensitive information. A digest of the active revisions invalidates answers based on an outdated directory.
+
+`memory_read` accepts a current ID or an indexed filename and a zero-based passage offset. It returns one excerpt. The model cannot open a path on disk. `recall` accepts an optional scope. The store uses FTS5 trigrams and substring lookup for short terms. It verifies hits against the current files. [Query processing](discovery.ts) uses Intl.Segmenter, stop words and a small bilingual synonym list. Exact words score above alternatives. A query with at least three terms can miss one term if the Latin keywords still match. Directory names, index headings and Markdown links lower the rank of navigation entries. This is lexical matching. An alias written in a passage is searchable without inferring that two names refer to the same person.
+
+[Context selection](context.ts) supplies up to two automatic passages and five distinct records overall per turn. Three discovery tool calls are allowed. A repeated passage consumes no new record slot. A miss and an already supplied passage produce different messages. Automatic context has a 1,024-byte allowance within a combined 2,048-byte allowance for serialized retrieval data. One UTF-8 byte per token conservatively estimates byte-level BPE usage. Pi framing, status notices, tool definitions, ordinary conversation and model output are separate. Each additional provider call can resend the selected evidence.
+
+The extension checks finalized answers against current revisions and the excerpts supplied in this turn. It recognizes common Markdown paths and line suffixes, double quotes, Chinese quotation marks and ISO dates. Use backticks around a path containing spaces. An unsupported reference can replace the finalized message with a verification warning. Pi may already have streamed the original text. The checks cannot establish whether a paraphrase is true, bind every claim to a particular passage, recognize every citation format or detect every personal question. A directory entry alone provides no evidence of a personal fact.
 
 ## What forgetting covers
 
@@ -67,25 +75,42 @@ node --test experiments/memory/*.test.ts
 
 The [RPC harness](pi.ts) uses temporary profiles and a scripted HTTP endpoint on loopback. The endpoint requests tools, echoes results or returns a preset answer. Tests inspect decoded provider requests in memory and remove temporary files on normal exit. Forced termination can leave synthetic files under /tmp/rill-memory-*.
 
-The following results use the working tree based on `d0e026d`, Node 26.15.1 and Pi CLI 1.11.0.
+## Acceptance results
 
-| Evidence | Result |
-| --- | --- |
-| Deterministic [storage](store.test.ts) and [topic](topics.test.ts) checks | Five tests pass. They exercise Chinese substrings, mixed terms, similar project names, attribution, long passages, budget boundaries, stale hits, concurrent connections, revisions, deletion, file recreation and rebuild. |
-| [Pi tools](trial.test.ts) | Stock Pi advertises no tools. The extension executes all four tools. Across 45 HTTP requests, fresh, active and resumed sessions exclude retired data after mutation, including a prepared stale summary. Direct file edits and removals survive rebuilding. |
-| [Pi session operations](conversation.test.ts) | The launcher runs the installed CLI. Ordinary user and assistant turns survive a fork. After a direct edit and restart, a linked answer disappears while an ordinary reply survives. The test checks automatic and requested excerpts, unrelated private data, the actual manual compaction request after deletion, and the resulting summary after resume. |
+The working tree based on `2b5b2d7` uses Node 26.15.1 and Pi 1.11.0. Nine tests pass. Six deterministic checks cover storage, discovery, revision changes, stale indexes, bilingual ranking, budgets, file access and citation validation. Three loopback tests inspect Pi requests, including the original 45-request mutation and session test, fork and compaction, and [discovery regressions](discovery.test.ts). The scripted endpoint produces no inference or token measurements.
 
-## Live model acceptance
+### Live model check
 
-The separate live check runs Pi in RPC mode with `opencode-go/deepseek-v4.1-flash`, a temporary profile, only the selected provider credential and fictional data. The commands above never call that provider. A temporary observer inspects `before_provider_request` payloads for an unrelated private marker, a similar project and retired values. Pi's manual compaction request bypasses this observer. The live check examines the resulting summary and the next request after resume. The loopback test separately checks the raw compaction request.
+The live run uses `opencode-go/deepseek-v4.1-flash`, an isolated profile and the [fictional collection and prompts](sample.ts). The normal tests never contact a provider. To reproduce with an authorized profile, create a fresh temporary directory and run the following from the repository root before using the launcher.
 
-To repeat with an authorized provider, use the launcher and select the model in the isolated profile. Keep the two sessions on the same database.
+```sh
+export RILL_HOME="$(mktemp -d)"
+export RILL_KNOWLEDGE="$RILL_HOME/library"
+export RILL_DB="$RILL_HOME/memory.sqlite"
+node --input-type=module -e 'import { sample } from "./experiments/memory/sample.ts"; sample(process.env.RILL_HOME)'
+experiments/memory/run.sh rebuild
+```
 
-1. Create projects.md with an Atlas résumé paragraph, a separate private paragraph and an Atlas2 résumé. Set a temporary trip code in chat, ask for it again, then ask `Atlas简历？`. Check the selected paragraph and line number.
-2. Ask Pi to remember a badge number as a note with ID badge and scope Atlas. In a new session, ask for the badge number and source, then correct the number and source. Check the managed file and tool result.
-3. Edit the résumé in projects.md and reopen the first session. Check the new résumé and badge, then ask Pi to forget the badge. Verify removal on disk. Delete projects.md, rebuild the index and check the temporary trip code.
-4. Compact, reopen the session and ask Pi to search both scopes. Verify that neither deleted record returns.
+Configure only the selected provider in the temporary profile. Start the launcher with `--model opencode-go/deepseek-v4.1-flash`. Run each question in a fresh session except for two resumptions. For row 7 replace INFP with ESTJ in topics/bio.md and reopen session 2. For row 9 reopen session 8. The last two prompts are “Where did I work in Shanghai?” and “Which beverage would I order?”.
 
-**Observed result.** The full live run passes these checks. Pi executes all four memory tools. The model cites the correct paragraph and the corrected badge source. The tools confirm both mutations directly. The trip code survives deletion and rebuilding. After compaction and resume the model reports both records missing. All 20 observed provider payloads exclude the private marker and the similar project. Each subsequent payload excludes the retired identifiers after the relevant change. The summary also excludes those identifiers.
+A temporary observer checks the provider payloads for expected text and unrelated markers. Pi RPC supplies tool events, streamed text, saved messages and usage. Each row sums the reported uncached input, cached reads and output across model calls. Cache writes are zero. The first row shows the targeted repeat after restricting inventory tools. Other rows come from the full run. Later adjustments to path parsing, personal-question detection and single-passage file reads have automated coverage only.
 
-The model can make redundant searches. One badge question triggers six recall calls. Preliminary runs show repeated lookups after successful writes, an inaccurate source description and an empty confirmation when the model supplies the acknowledgement. The final run establishes one successful sequence. It does not measure reliability across runs. Provider token costs, mixed tool batches, interactive tree summaries, automatic overflow recovery, concurrent external edits and real private materials remain unverified.
+| Question | Model calls | Tool calls | Input | Cache read | Output | Total | Observed result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 1. Overview | 1 | 0 | 1143 | 0 | 484 | 1627 | 9 records and 8 files in one scope |
+| 2. MBTI | 2 | 1 | 1910 | 1536 | 170 | 3616 | INFP, bio line 2 |
+| 3. Shanghai job | 1 | 0 | 341 | 1280 | 84 | 1705 | Exhibition designer, jobs line 2 |
+| 4. Personal projects | 1 | 0 | 1750 | 0 | 121 | 1871 | Both projects, build lines 2 and 4 |
+| 5. Career history | 1 | 0 | 1621 | 0 | 104 | 1725 | Same job and source |
+| 6. First bicycle color | 3 | 2 | 757 | 4096 | 173 | 5026 | Correctly reports no evidence |
+| 7. Corrected MBTI | 1 | 0 | 378 | 1280 | 255 | 1913 | ESTJ, no INFP in request |
+| 8. Story setup | 1 | 0 | 1135 | 384 | 3 | 1522 | Acknowledgement |
+| 9. Story resume | 1 | 0 | 124 | 1408 | 50 | 1582 | Recalls K82 without citation |
+| 10. Shanghai in English | 1 | 0 | 373 | 1280 | 108 | 1761 | Correct job, answers in Chinese |
+| 11. Beverage in English | 3 | 2 | 855 | 4096 | 360 | 5311 | Misses the tea preference |
+
+The first overview also opened README unnecessarily. It used two model calls and one read, with 2,117 input, 1,536 cached and 567 output tokens. Including that attempt, 18 provider requests account for 31,879 tokens. Neither unrelated marker appears in any inspected payload. Manual comparison finds zero incorrect citations in the live answers. These observations cover a small synthetic sample.
+
+For the seven live questions with relevant stored evidence (2–5, 7, 10 and 11), six requests or their follow-ups contain the target evidence (86%). The corresponding answers cite seven correct passage locations, counting repeated citations across questions. The deterministic first-result test hits ten of ten selected name, alias, bilingual and synonym queries. A separate semantic probe misses the beverage preference in both tests. A preference for oolong tea does not establish a specific order. A useful answer could mention that preference with uncertainty. Compare local embeddings against this baseline on a larger paraphrase set before choosing a model. No embedding service runs here.
+
+Live compaction payloads, interactive tree summaries, concurrent file races, other providers and real private data are outside this run. See the loopback tests for the actual Pi compaction request and invalidated tool results.

@@ -2,9 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { terms, alternatives, metadata } from "./discovery.ts";
 import { topics } from "./topics.ts";
 
 export interface RecordInput {
+  file?: string;
+  title?: string;
   id: string;
   kind: "note" | "episode" | "metric";
   scope: string;
@@ -149,52 +152,90 @@ export class Store {
 
   rebuild() { return this.transaction(active => active.size, true); }
 
-  recall(scope: string, query: string, automatic = false): Memory[] {
-    const terms = query.toLowerCase().trim().split(/\s+/u).filter(Boolean);
-    if (!terms.length || query.length > 160 || terms.length > 12) throw Error("Use short search terms");
-    const long = terms.filter(t => [...t].length >= 3);
-    const short = terms.filter(t => [...t].length < 3);
-    const where = short.map(() => "instr(lower(body), ?) > 0");
-    const args = [...short];
-    if (long.length) {
-      where.push("search MATCH ?");
-      args.push(long.map(t => '"' + t.replaceAll('"', '""') + '"').join(" AND "));
-    }
+  overview(offset = 0, limit = 10, budget = 1600) {
     return this.transaction(active => {
-      const hits = this.db.prepare(`SELECT id FROM search WHERE ${where.join(" AND ")} ORDER BY rank, id`).all(...args);
-      const results: Memory[] = [];
-      for (const hit of hits) {
-        const record = active.get(String(hit.id));
-        if (!record || (!automatic && record.scope !== scope)) continue;
-        // An independently stale index must never select an unrelated current note.
-        const body = searchable(record).toLowerCase();
-        if (!terms.every(term => body.includes(term))) continue;
-        if (automatic || record.id.startsWith("topic:")) {
-          // A filename or an Atlas2 heading must not qualify a paragraph for Atlas.
-          const text = record.text.toLowerCase();
-          if (!terms.every(term => {
-            if (/^[a-z][a-z0-9]*$/.test(term)) return new RegExp("\\b" + term + "\\b").test(text);
-            return !automatic || text.includes(term);
-          })) continue;
+      const scopes = new Map<string, number>();
+      const directories = new Map<string, number>();
+      const files = new Map<string, { file: string; title?: string; count: number }>();
+      for (const row of active.values()) {
+        scopes.set(row.scope, (scopes.get(row.scope) ?? 0) + 1);
+        const file = row.file ?? (row.kind === "note" ? row.id + ".md" : undefined);
+        if (!file) continue;
+        if (file.includes("/")) {
+          const directory = file.slice(0, file.lastIndexOf("/"));
+          directories.set(directory, (directories.get(directory) ?? 0) + 1);
         }
-        results.push(record);
-        if (results.length === 5) break;
+        const item = files.get(file) ?? { file, title: row.title?.slice(0, 64), count: 0 };
+        item.count++;
+        files.set(file, item);
       }
-      return results;
+      const entries = [
+        ...Array.from(scopes, ([scope, count]) => ({ scope, count })),
+        ...Array.from(directories, ([directory, count]) => ({ directory, count })),
+        ...files.values(),
+      ];
+      const page = { library: !!this.library, total: active.size, files: files.size,
+        scopes: scopes.size, entries: [] as typeof entries, next: offset as number | null };
+      for (const entry of entries.slice(offset, offset + Math.min(limit, 20))) {
+        page.entries.push(entry);
+        if (Buffer.byteLength(JSON.stringify(page)) > budget - 8) {
+          page.entries.pop();
+          break;
+        }
+      }
+      if (offset < entries.length && !page.entries.length) throw Error("Directory entry exceeds the remaining budget");
+      const next = offset + page.entries.length;
+      page.next = next < entries.length ? next : null;
+      return { page, ref: { id: "@catalog", revision: key([...active.values()].map(r => r.revision)) } };
+    });
+  }
+
+  read(id?: string, file?: string, offset = 0) {
+    return this.transaction(active => {
+      if (id) return active.has(id) ? [active.get(id)!] : [];
+      return [...active.values()].filter(r => file && (r.file === file ||
+        (!r.file && r.kind === "note" && r.id + ".md" === file))).slice(offset, offset + 1);
+    });
+  }
+
+  recall(scope: string | undefined, query: string, automatic = false): Memory[] {
+    if (!query.trim() || query.length > 160) throw Error("Use short search terms");
+    const literal = query.trim().toLowerCase().split(/\s+/);
+    const words = automatic || /我的|我以前|我有|[?？]|\b(?:what|where)\b/i.test(query) ? terms(query) : literal;
+    if (!words.length || words.length > 12) return [];
+    return this.transaction(active => {
+      const candidates = new Set<string>();
+      for (const word of new Set(words.flatMap(alternatives))) {
+        const long = [...word].length >= 3;
+        const sql = long ? "search MATCH ?" : "instr(lower(body), ?) > 0";
+        const arg = long ? '"' + word.replaceAll('"', '""') + '"' : word;
+        for (const hit of this.db.prepare("SELECT id FROM search WHERE " + sql).all(arg)) candidates.add(String(hit.id));
+      }
+      const scored = [];
+      for (const id of candidates) {
+        const row = active.get(id);
+        if (!row || (scope !== undefined && scope !== row.scope)) continue;
+        const text = row.text.toLowerCase();
+        const body = automatic ? text : searchable(row).toLowerCase();
+        const matches = (w: string) => (automatic || row.file) && /^[a-z][a-z0-9]*$/.test(w)
+          ? new RegExp("\\b" + w + "\\b").test(text) : body.includes(w);
+        const exact = words.filter(matches).length;
+        const hits = words.filter(w => alternatives(w).some(matches)).length;
+        if (!hits || hits < Math.max(1, words.length - 1)) continue;
+        if (hits < words.length && (words.length < 3 || words.some(w => /^[a-z]/.test(w) && !matches(w)))) continue;
+        const score = hits * 20 + exact * 3 + words.filter(w => text.includes(w)).length - (metadata(row) ? 1000 : 0);
+        scored.push({ row, score });
+      }
+      scored.sort((a, b) => b.score - a.score);
+      return scored.filter(x => x.score >= scored[0].score - 5).slice(0, 5).map(x => x.row);
     });
   }
 
   automatic(prompt: string) {
-    const stop = new Set([
-      "please", "tell", "about", "what", "the", "is", "my", "for", "me",
-      "请问", "什么", "如何", "哪个", "查询", "记忆", "我的", "怎么", "项目", "使用", "请查", "帮我", "查找", "资料",
-    ]);
-    const words = [...new Intl.Segmenter("zh", { granularity: "word" }).segment(prompt.slice(0, 500))]
-      .filter(part => part.isWordLike).map(part => part.segment.toLowerCase())
-      .filter(word => word.length >= 2 && !stop.has(word));
-    const query = [...new Set(words)].join(" ");
-    if (!query || query.length > 160 || words.length > 12) return [];
-    return this.recall("", query, true).slice(0, 2).map(row => excerpt(row, query));
+    if (!prompt.trim() || prompt.length > 160) return [];
+    if (/^(请)?(更正|忘记|删除|记住|update|forget|remember)/i.test(prompt)) return [];
+    if (/^(你好|谢谢|hello|hi|thanks)[!！。 ]*$/i.test(prompt)) return [];
+    return this.recall(undefined, prompt, true).filter(r => !metadata(r)).slice(0, 2).map(row => excerpt(row, terms(prompt).join(" ")));
   }
 
   // Keep revision references outside Pi transcripts. A fork copies the message
@@ -209,11 +250,16 @@ export class Store {
   }
 
   revisions() {
-    return this.transaction(active => new Map([...active].map(([id, row]) => [id, row.revision])));
+    return this.transaction(active => {
+      const revisions = new Map([...active].map(([id, row]) => [id, row.revision]));
+      revisions.set("@catalog", key([...revisions.values()]));
+      return revisions;
+    });
   }
 
   current(refs: Pick<Memory, "id" | "revision">[]) {
-    return this.transaction(active => refs.every(r => active.get(r.id)?.revision === r.revision));
+    const revisions = this.revisions();
+    return refs.every(r => revisions.get(r.id) === r.revision);
   }
 
   remember(record: RecordInput) {
