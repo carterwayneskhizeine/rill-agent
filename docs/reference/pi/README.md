@@ -38,6 +38,11 @@ Pi loads extension code inside its own process. The [extension guide](https://do
 
 ## Prior source reading
 
-The [midi-loop Pi notes](https://github.com/carterwayneskhizeine/midi-loop/tree/main/docs/reference/pi) cover the model adapters, agent loop, CLI, and SDK in the [Pi repository](https://github.com/earendil-works/pi). See `packages/ai/`, `packages/agent/src/agent-loop.ts`, and `packages/coding-agent/docs/`. The notes describe the SDK as an embedding option and explain where extensions run.
+Those source notes were written for an earlier research project. They cover the model adapters, agent loop, CLI, and SDK in the [Pi repository](https://github.com/earendil-works/pi). See `packages/ai/`, `packages/agent/src/agent-loop.ts`, and `packages/coding-agent/docs/`. The notes describe the SDK as an embedding option and explain where extensions run.
+
+- [Earlier source reading and source map](prior-reading.md)
+- [Package layout](packages.md)
+- [Agent loop](agent-loop.md)
+- [Extensions](extensions.md)
 
 The source reading did not cover Pi Roam. Compatibility between Pi CLI extensions and Pi Roam remains untested. The [reference index](../README.md) records the reading dates.

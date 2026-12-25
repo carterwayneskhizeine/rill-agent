@@ -19,13 +19,13 @@ The following entries are based on public documentation. Pi is the starting poin
 
 ## Additional design references
 
-The source readings of Pi, Hermes Agent, and Orca come from the existing [midi-loop notes](https://github.com/carterwayneskhizeine/midi-loop/tree/main/docs/reference). The dates below identify the original readings. Rill has no runtime test results from those readings.
+The detailed source readings of Pi, Hermes Agent, and Orca are included in their respective folders. The dates below identify the original readings. The earlier notes describe observed source and, for Orca, past runtime measurements; they do not establish test results for Rill or change its architecture. Those readings were written for an earlier research project and record its design and questions, not Rill's.
 
 | Notes | Public source | Read | Relevance to Rill |
 |---|---|---|---|
 | [Pi current source reading](pi/README.md#current-source-reading) | [Pi repository](https://github.com/earendil-works/pi) and [pi-durable source and examples](https://github.com/earendil-works/pi/tree/main/packages/durable) | 2026-12-25 | Native MCP, the [durable work trial](../../experiments/durable/README.md), telemetry, evaluation, and extension boundaries. |
 | [Pi internals](pi/README.md#prior-source-reading) | [Pi repository](https://github.com/earendil-works/pi) | 2026-12-11 | Where the model adapters, agent loop, and coding tools fit. |
-| [Hermes Agent](hermes-agent/README.md) | [Hermes Agent repository](https://github.com/NousResearch/hermes-agent) | 2026-11-27 | Review completed work and maintain learned Skills. |
+| [Hermes Agent](hermes-agent/README.md) | [Hermes Agent repository](https://github.com/NousResearch/hermes-agent/tree/1261676a9f96ed9251117f53439177242f39067b) | 2026-12-25 | One loop and its record, tool and hook checks, context and compaction, memory and recall, autonomous Skill review and curator, persistence, scheduling, and Rill comparison. |
 | [Orca](orca/README.md) | [Orca repository](https://github.com/stablyai/orca) | 2026-11-28 through 2026-12-12 | Show the result of delegated work and return unresolved questions. |
 | [OpenAI Dot, Work, and Codex](openai/README.md) | [Dot guide](https://learn.chatgpt.com/docs/dots) and [Work and Codex guide](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex) | 2026-12-16 | Separate a task from a conversation and make the resulting changes easy to inspect. |
 | [Dot Activity screenshots](openai/README.md#activity-screenshots) | [Controls](https://learn.chatgpt.com/docs/dots/controls) and [Tasks and memory](https://learn.chatgpt.com/docs/dots/tasks-and-memory) | 2026-12-19 | Observe the task list and timeline, and distinguish activity, memory, and controls. |
@@ -36,6 +36,16 @@ The source readings of Pi, Hermes Agent, and Orca come from the existing [midi-l
 | [CoALA](coala/README.md) | [Sumers et al., TMLR 2024](https://arxiv.org/abs/2309.02427) | 2026-12-19 | Distinguish active context, past experience, retained knowledge, and reusable procedures. |
 | [Agent harnesses](harness/README.md) | [SWE-agent](https://arxiv.org/abs/2405.15793), [OpenHands](https://arxiv.org/abs/2407.16741), [Anthropic engineering posts](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents), [Self-Induced Livelock in LLM Agent Harnesses](https://arxiv.org/abs/2612.29384) | 2026-12-19 | Tool interfaces, checks around each step, and recovery after an interruption or a full context. Input to the harness comparison in [Later exploration](../phase.md#later-exploration). |
 | [Context engineering](context-engineering/README.md) | [A Survey of Context Engineering for Large Language Models](https://arxiv.org/abs/2507.13334), [Anthropic engineering post](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents), [Manus blog post](https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus), [Context as an Environment](https://arxiv.org/abs/2608.21690) | 2026-12-19 | What enters the model's window on each call, what a system moves to files in a long task, and how token cost follows the shape of the context. Supports the selection rule in the [architecture](../architecture.md#trust-and-permissions) and the harness comparison in [Later exploration](../phase.md#later-exploration). |
+
+## Supporting source readings
+
+These notes come from the same earlier research project, which designed a platform around Orca and DeepSeek Harness. They are kept as supporting evidence for the Orca reading, not as proposed runtime dependencies for Rill.
+
+| Notes | Public source | Read | Scope |
+|---|---|---|---|
+| [DeepSeek Harness](deepseek-harness/README.md) | [Source](https://github.com/deepseek-ai/deepseek-harness) | 2026-11-29 and 2026-12-06 | ACP, plugins, home directory, tools, and the [historical engine check](deepseek-harness/engine-check.md). |
+| [OpenMausBot](openmausbot/README.md) | [Source](https://github.com/milind-soni/OpenMausBot) | 2026-11-27 | ACP client, approval plugin, and client tests. |
+| [PiBot](pibot/README.md) | [Source](https://github.com/w01fb0ss/PiBot) | 2026-11-28 | Contract packages and import boundaries. |
 
 ## Memory benchmarks
 
