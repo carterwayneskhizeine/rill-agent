@@ -9,7 +9,7 @@ A postmortem records a real failure so that the next developer or agent can avoi
 - Use `NNN-short-description.md`, with the next unused number. Link it here. If the same failure returns, add the new evidence to the existing report rather than creating another copy of the same explanation.
 - Keep personal data, credentials, raw private transcripts, and private paths out of reports in the public repository. Use synthetic reproductions and sanitized observations. Link code, tests, and public commits where available.
 - Write the history even if the design has since changed. Record unresolved questions honestly. A passing test is evidence for its case, not proof that every related failure is gone.
-- Distill a durable rule into the relevant current document or a regression test; keep the incident here and link it from [LESSONS.md](../LESSONS.md) when it helps future work. Follow the [engineering guide](../docs/engineering.md) for verification.
+- Distill a durable rule into the relevant current document or a regression test; keep the incident here and link to it from the rule or test documentation when the evidence helps future work. Follow the [engineering guide](../docs/engineering.md) for verification.
 
 ## Report format
 

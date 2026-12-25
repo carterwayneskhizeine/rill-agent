@@ -11,14 +11,14 @@
 # later: a root that fits but crowds out an area file does not fail loudly, it
 # silently loses content.
 #
-# Everything else - README.md, LESSONS.md, and every document under docs/ - is
+# Everything else - README.md and documents under docs/ and postmortem/ - is
 # read on demand and carries NO ceiling. Its cost is paid by the reader who asked
 # for that file, not by every turn. This matches hermes-agent, which caps its 15
 # AGENTS.md files (root 12,100 / chain 30,600 chars) and leaves its 1,555 markdown
 # documents unbudgeted: median 9,037 bytes, largest 1,077,327.
 #
 # Caps are in BYTES (what the harness counts). Raise one only after subtracting
-# elsewhere, and say why in the commit body - see LESSONS.md.
+# elsewhere, and say why in the commit body - see AGENTS.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail=0
