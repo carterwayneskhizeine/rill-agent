@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { RecordInput } from "./store.ts";
+import type { RecordInput } from "../../src/memory/store.ts";
 
 export function sandbox() {
   const root = mkdtempSync("/tmp/rill-memory-");

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { Store } from "./store.ts";
+import { Store } from "../../src/memory/store.ts";
 
 export function openStore() {
   const root = process.env.RILL_TRIAL_DIR;

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { supported } from "./discovery.ts";
+import { supported } from "../../src/memory/discovery.ts";
 import { sandbox } from "./fixtures.ts";
 import { endpoint, startPi } from "./pi.ts";
-import { Store } from "./store.ts";
+import { Store } from "../../src/memory/store.ts";
 
 function accounts(root: string) {
   const library = join(root, "library");

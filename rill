@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+here=$(dirname "$(realpath "$0")")
+
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+  cat <<'HELP'
+Usage: rill [--mcp] [Pi options] [prompt]
+       rill rebuild
+
+Start a fresh Pi session here, or use --continue, --resume or --session ID.
+Select --model provider/model. Use --mcp to enable Pi's configured servers.
+RILL_CLI_HOME defaults to ~/.local/share/rill. Set RILL_CLI_PROFILE,
+RILL_CLI_DB or RILL_CLI_KNOWLEDGE for a dedicated profile, database or
+optional Markdown directory. See docs/cli.md and pi --help.
+HELP
+  exit
+fi
+
+fail() { echo "rill: $*" >&2; exit 2; }
+root=$(realpath -m -- "${RILL_CLI_HOME:-$HOME/.local/share/rill}")
+profile=$(realpath -m -- "${RILL_CLI_PROFILE:-$root/agent}")
+db=$(realpath -m -- "${RILL_CLI_DB:-$root/memory.sqlite}")
+[[ $profile != "$(realpath -m -- "$HOME/.pi/agent")" ]] || fail "Choose a separate Rill profile."
+if [[ -n ${RILL_CLI_KNOWLEDGE:-} ]]; then
+  [[ -d $RILL_CLI_KNOWLEDGE ]] || fail "Missing RILL_CLI_KNOWLEDGE directory."
+  RILL_CLI_KNOWLEDGE=$(realpath -- "$RILL_CLI_KNOWLEDGE")
+  export RILL_CLI_KNOWLEDGE
+fi
+export RILL_CLI_HOME="$root" RILL_CLI_DB="$db"
+export PI_CODING_AGENT_DIR="$profile" PI_CODING_AGENT_SESSION_DIR="$root/sessions"
+
+mkdir -p -- "$root/notes" "$(dirname "$db")"
+if [[ ${1:-} == rebuild ]]; then
+  [[ $# == 1 ]] || fail "Usage: rill rebuild"
+  exec node "$here/src/rebuild.ts"
+fi
+
+# Leave the project cwd and Pi's trust decision alone. Only open Rill sessions.
+args=()
+mcp=(--no-mcp)
+while (( $# )); do
+  case $1 in
+    --mcp) mcp=() ;;
+    --agent-dir|--session-dir) fail "Use RILL_CLI_PROFILE and RILL_CLI_HOME for Rill state." ;;
+    --session|--session-id|--fork)
+      [[ ${2:-} =~ ^[A-Za-z0-9_-]+$ ]] || fail "Use a Rill session ID, not a file path."
+      args+=("$1" "$2")
+      shift ;;
+    --) args+=("$@"); break ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+mkdir -p -- "$profile" "$root/sessions"
+exec pi -e "$here/src/extension.ts" "${mcp[@]}" "${args[@]}"

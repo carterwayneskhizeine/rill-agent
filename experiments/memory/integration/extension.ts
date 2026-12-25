@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import type { ProjectTools } from "../context.ts";
+import type { ProjectTools } from "../../../src/memory/context.ts";
 import memory from "../extension.ts";
 import { check, skill } from "./sample.ts";
 

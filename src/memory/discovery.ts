@@ -80,3 +80,19 @@ export function supported(answer: string, rows: Memory[], listed = new Set<strin
   return !paths.length || amounts(answer).every(amount =>
     cited.some(r => amounts(r.text).includes(amount) && dates.every(d => hasDate(r, d))));
 }
+
+// The terminal defaults to Pi work with on-demand recall. Only standalone
+// personal questions get automatic excerpts and memory-specific reply checks.
+export function terminalIntent(prompt: string) {
+  const text = prompt.trim().replace(/^(?:请(?:帮我)?|帮我|please\s+)\s*/i, "");
+  if (!/[?？]|(?:吗|么)[。！!]*$/u.test(text)) {
+    if (/^(?:记住|remember)[：:]\s*\S/i.test(text)) return "remember";
+    if (/^(?:更新记忆|更正记忆|update memory|correct memory)[：:]\s*\S/i.test(text)) return "update";
+    if (/^(?:忘记|删除记忆|forget)[：:]\s*\S/i.test(text)) return "forget";
+  }
+  if (/^(?:你(?:都)?有(?:什么|哪些)记忆|记忆概览|what do you remember(?: about me)?|memory overview)[?？。!]*$/i.test(text)) return "overview";
+  if (balanceQuery(text) || /^(?:我是谁|我叫什么(?:名字)?|who am i)[?？。!]*$/i.test(text)) return "fact";
+  if (/^我的[^，。！？?\n]*(?:姓名|名字|昵称|mbti|职业经历|个人项目|偏好|排版|样式)(?:是什么|有哪些)[?？。]?$/i.test(text)) return "fact";
+  if (/^(?:what(?:'s| is| are) my (?:[^,;.!?\n]+ )?(?:name|mbti|preferences?|layout|job|career|projects)|where did i work)[?？.]?$/i.test(text)) return "fact";
+  return "work";
+}

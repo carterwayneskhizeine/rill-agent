@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { sandbox, note, correction, episode, unrelated, otherProject } from "./fixtures.ts";
 import { startPi, endpoint, type Call } from "./pi.ts";
-import { Store, type Memory } from "./store.ts";
+import { Store, type Memory } from "../../src/memory/store.ts";
 
 const question = "Atlas 项目简历用什么样式，导出测试结果如何？请注明来源。";
 const recall = { name: "recall", args: { scope: "Atlas", query: "Atlas 简历" } };

@@ -37,7 +37,7 @@ Each new integration gives the user another way to put their existing knowledge 
 
 ## Status
 
-This repository currently contains proposals and research, not a runnable assistant. The proposed [first release](docs/phase.md) focuses on a personal knowledge store, a working agent harness, a small set of tools, and ongoing tasks. No particular client, model provider, or implementation framework is required by the product definition.
+The [Rill terminal](docs/cli.md) runs on the installed Pi CLI. From the repository root, run `./rill --help`. The [roadmap](docs/phase.md) separates the accepted terminal ticket from the rest of the proposed first release. Background work and scheduling remain separate experiments.
 
 ## Documentation
 

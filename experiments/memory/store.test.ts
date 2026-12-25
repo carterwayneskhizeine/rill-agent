@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { sandbox, note, correction, episode, unrelated, otherProject } from "./fixtures.ts";
-import { Store } from "./store.ts";
+import { Store } from "../../src/memory/store.ts";
 
 function setup(t: TestContext) {
   const { dir, cleanup } = sandbox();

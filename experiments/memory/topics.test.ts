@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fit } from "./context.ts";
+import { fit } from "../../src/memory/context.ts";
 import { sandbox, correction } from "./fixtures.ts";
-import { Store } from "./store.ts";
+import { Store } from "../../src/memory/store.ts";
 
 test("nested topics, paragraph sources, edits, deletion, custom database and rebuild", t => {
   const { dir, root, cleanup } = sandbox();

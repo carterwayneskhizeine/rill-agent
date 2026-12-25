@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the proposed system, not implemented components. The first release is for one user and can run in one environment. Rill owns the assistant behavior and persistent records. The first release extends Pi through its TypeScript extension interface and uses the existing terminal UI. It does not fork Pi or implement a second agent loop. The [local memory architecture](#memory-architecture) defines the storage and search for personal knowledge. Other implementation details remain open until the initial trials establish what is needed.
+This document describes the proposed system. The [terminal guide](cli.md) covers what runs today. The first release is for one user and can run in one environment. Rill owns the assistant behavior and persistent records. The first release extends Pi through its TypeScript extension interface and uses the existing terminal UI. It does not fork Pi or implement a second agent loop. The [local memory architecture](#memory-architecture) defines the storage and search for personal knowledge. The [roadmap](phase.md) records which implementation work the owner has approved.
 
 ## Runtime flow
 

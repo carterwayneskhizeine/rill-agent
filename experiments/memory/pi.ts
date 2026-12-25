@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -14,9 +14,10 @@ type Payload = {
 
 // The loopback model follows a fixed script. Both CLI variants get the same
 // recall instruction, and only the advertised tools can be called.
-export async function endpoint(root: string) {
+export async function endpoint(root: string, profile = join(root, "config")) {
   const requests: Payload[] = [];
-  let script: Call[] = [];
+  type Step = Call | ((requests: Payload[]) => Call);
+  let script: Step[] = [];
   let reply: string | undefined;
   let unsolicited: Call | undefined;
   const server = createServer(async (req, res) => {
@@ -27,7 +28,8 @@ export async function endpoint(root: string) {
     const payload: Payload = JSON.parse(body);
     requests.push(payload);
     const last = payload.messages.at(-1);
-    const next = script.shift();
+    const step = script.shift();
+    const next = typeof step === "function" ? step(requests) : step;
     const call = next ? (payload.tools?.some(t => t.function.name === next.name) ? next : undefined) : unsolicited;
     if (!next) unsolicited = undefined;
     if (call && ["update", "forget"].includes(call.name) && last?.role === "tool") {
@@ -60,10 +62,10 @@ export async function endpoint(root: string) {
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string") throw Error("No local port");
-  writeFileSync(join(root, "config", "settings.json"), JSON.stringify({
+  writeFileSync(join(profile, "settings.json"), JSON.stringify({
     cacheWarming: "off", retry: { enabled: false }, compaction: { keepRecentTokens: 64 },
   }));
-  writeFileSync(join(root, "config", "models.json"), JSON.stringify({
+  writeFileSync(join(profile, "models.json"), JSON.stringify({
     providers: { trial: {
       api: "openai-completions", baseUrl: `http://127.0.0.1:${address.port}/v1`,
       apiKey: "synthetic", models: [{ id: "script" }],
@@ -73,7 +75,7 @@ export async function endpoint(root: string) {
     requests,
     force(call: Call) { unsolicited = call; },
     answer(text: string) { reply = text; },
-    schedule(...calls: (Call | undefined)[]) { script = calls.filter((c): c is Call => !!c); },
+    schedule(...calls: (Step | undefined)[]) { script = calls.filter((c): c is Step => !!c); },
     close() { server.close(); server.closeAllConnections(); },
   };
 }
@@ -118,6 +120,10 @@ function spawnPi(root: string, mode: "memory" | "none" | "project", session?: st
       ...(project && { RILL_KNOWLEDGE: join(root, "library"), RILL_DB: join(root, "memory.sqlite") }),
     },
   });
+  return rpc(child);
+}
+
+export function rpc(child: ChildProcessWithoutNullStreams) {
   const events = records(child.stdout);
   const exited = once(child, "close");
   child.stderr.resume();

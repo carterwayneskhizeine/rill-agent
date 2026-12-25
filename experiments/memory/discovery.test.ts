@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { sandbox, episode } from "./fixtures.ts";
-import { Store } from "./store.ts";
+import { Store } from "../../src/memory/store.ts";
 import { questions, sample } from "./sample.ts";
-import { intent, supported } from "./discovery.ts";
+import { intent, supported } from "../../src/memory/discovery.ts";
 import { endpoint, startPi } from "./pi.ts";
 
 test("inventory, scoped search, bilingual questions and source checks", t => {

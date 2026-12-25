@@ -12,7 +12,7 @@ The inspected session showed one keyword miss, one search returning a historical
 
 ## Fix and limits
 
-The [experiment](../experiments/memory/balance.ts) looks for a dated savings total in the line and its enclosing headings. It returns the matching line with the passage revision and uses the requested date or the latest eligible date. The original private case remains open. The experiment covers a limited set of labels and formats.
+The [experiment](../src/memory/balance.ts) looks for a dated savings total in the line and its enclosing headings. It returns the matching line with the passage revision and uses the requested date or the latest eligible date. The original private case remains open. The experiment covers a limited set of labels and formats.
 
 ## Verification
 

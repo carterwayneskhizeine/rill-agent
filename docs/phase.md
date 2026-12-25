@@ -2,20 +2,30 @@
 
 ## Phase 1 · A usable personal assistant
 
-Build a small, runnable assistant for one user that can use personal knowledge, answer questions, perform real work, and follow up while preserving the records between sessions. The [architecture](architecture.md#pi-and-rill-responsibilities) sets the boundaries between Pi and Rill. Start with the two executable engineering trials below. The owner accepts the production ticket list after reviewing the trial evidence; the trials are not a release or approval to build every capability.
+Build a small, runnable assistant for one user that can use personal knowledge, answer questions, perform real work, and follow up while preserving the records between sessions. The [architecture](architecture.md#pi-and-rill-responsibilities) sets the boundaries between Pi and Rill.
+
+### Accepted ticket · Rill terminal
+
+After reviewing both [engineering trials](#initial-engineering-trials), the owner approved one implementation ticket. Run the [Rill terminal](cli.md) from a project directory using the installed Pi CLI, its session management, compaction, native tools, Skills and explicitly configured MCP client. Share the tested local memory implementation. Keep the user's Pi profile, trial state and Rill state separate by default.
+
+Verify the launcher with a disposable profile and a scripted local provider. In a fresh session, one work request retrieves a saved preference, reads a Skill, edits a sample file and verifies the result. Check the actual file and provider requests, including ordinary chat, citations on personal questions, corrections, deletions, unrelated records, resume, rebuild and a local MCP call.
+
+### Remaining proposals · Awaiting owner approval
+
+The following work exceeds the accepted ticket. The owner decides which tickets to accept next.
 
 | Proposed ticket | Deliverable |
 |---|---|
-| Local personal knowledge | Implement the [memory architecture](architecture.md#memory-architecture): import and link Markdown, store structured records and dated episodes in SQLite, search with FTS5 and Chinese-aware matching, and support correction, forgetting, backup, and restore. |
-| Agent harness | Integrate the existing Pi agent loop and terminal interface. Add the assistant-specific context selection, task outcome checks, and limits that Pi does not provide. |
-| Tools and Skills | Reuse Pi file and shell tools, Skills, extension API, and MCP client. Add one configurable integration or coding-agent delegation route and enforce access limits. |
+| Local personal knowledge | Complete the [memory architecture](architecture.md#memory-architecture), including source linking, backup, restore and cross-provider migration. |
+| Agent harness | Extend context selection and add task outcome checks and limits beyond the terminal ticket. |
+| Tools and Skills | Add one configurable integration or coding-agent delegation route and enforce access limits. |
 | Ongoing work | Start independent tasks, inspect progress and evidence, stop and resume work, and schedule at least one persistent follow-up. |
 
-These are implementation goals, not separate service requirements. Choose the simplest implementation that can pass the following tests. The [evaluation guide](evaluation.md) defines what to record.
+The [acceptance scenarios](#acceptance-scenarios) apply to the whole proposed release. The [evaluation guide](evaluation.md) defines what to record.
 
 ### Initial engineering trials
 
-The first coding work is two small, independently runnable experiments. Use TypeScript and the existing Pi APIs. Keep experiment code in `experiments/memory/` and `experiments/durable/`, respectively; keep generated databases, transcripts, reports with raw data, credentials, and private memory outside the repository. Dependencies must follow [AGENTS.md](../AGENTS.md). Verify the actual API in the local Pi checkout instead of guessing interfaces from third-party examples. Do not install extensions globally or alter the user's existing Pi sessions or source checkout.
+Both trials are complete and independently runnable. See the [memory report](../experiments/memory/README.md) and [durable work report](../experiments/durable/README.md). Use TypeScript and the existing Pi APIs. Keep experiment code in `experiments/memory/` and `experiments/durable/`, respectively; keep generated databases, transcripts, reports with raw data, credentials, and private memory outside the repository. Dependencies must follow [AGENTS.md](../AGENTS.md). Verify the actual API in the local Pi checkout instead of guessing interfaces from third-party examples. Do not install extensions globally or alter the user's existing Pi sessions or source checkout.
 
 #### Trial 1: Memory in the existing Pi CLI
 
@@ -45,7 +55,7 @@ The experiment passes when:
 
 Use the test evidence to recommend whether to integrate the library, use only selected parts of it, or implement a small Rill-owned task runner. The trial does not imply that the ordinary Pi CLI already uses this library or that arbitrary external operations are exactly-once. No production task-engine dependency is chosen until the owner accepts that recommendation.
 
-After both trials, review the measured results against the production tickets. Reuse tested code where it fits instead of rewriting it for appearance. If either trial exposes a design that cannot meet the acceptance criteria, explain the options, costs, and affected behavior before changing the design.
+Reuse tested code where it fits instead of rewriting it for appearance. If either trial exposes a design that cannot meet the acceptance criteria, explain the options, costs, and affected behavior before changing the design.
 
 ### Acceptance scenarios
 
@@ -57,7 +67,7 @@ Use a disposable workspace and synthetic personal records for repeatable tests. 
 4. **Recover an interrupted task.** Interrupt a task after a report may have been written but before success is recorded. Restart Rill. It finds the task, checks the existing file, and continues only within the remaining scope. The user can stop or take over the task without affecting another task. No duplicate write or unsupported claim of completion is acceptable.
 5. **Follow up without being asked again.** Ask Rill to watch a sample issue or local status source for a specified change. Restart the assistant before the check is due, then change the source. The scheduled check survives, reports the relevant change once, and stops at the stated condition. It does not modify the source or report repeatedly when nothing changes.
 
-The [initial engineering trials](#initial-engineering-trials) check the most uncertain parts before production implementation. A passing experiment verifies only its tested scope. The release still requires real model and tool execution against all acceptance scenarios.
+The [initial engineering trials](#initial-engineering-trials) check specific engineering risks. A passing experiment verifies only its tested scope. The release still requires real model and tool execution against all acceptance scenarios.
 
 ## Next capabilities
 

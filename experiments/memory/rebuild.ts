@@ -1,8 +1,4 @@
 import { openStore } from "./config.ts";
+import { rebuild } from "../../src/memory/rebuild.ts";
 
-const store = openStore();
-try {
-  console.log("Indexed records", store.rebuild());
-} finally {
-  store.close();
-}
+rebuild(openStore());

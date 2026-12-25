@@ -52,7 +52,7 @@ function markdown(record: RecordInput) {
   return `Scope: ${record.scope}\nDate: ${record.date}\nSource: ${record.source}\n\n${record.text}\n`;
 }
 
-// The trial scans a small, dedicated directory. Never follow a note outside it.
+// Managed notes occupy a small, dedicated directory. Never follow a note outside it.
 function notes(dir: string): RecordInput[] {
   return readdirSync(dir).filter(name => name.endsWith(".md")).map(name => {
     const id = identifier(name.slice(0, -3));
