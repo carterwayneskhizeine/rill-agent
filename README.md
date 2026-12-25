@@ -42,5 +42,7 @@ This repository currently contains proposals and research, not a runnable assist
 - [Glossary](docs/glossary.md): terms used in the design.
 - [References](docs/reference/README.md): books, research, and existing products worth studying.
 - [Contributor instructions](AGENTS.md): how to work on this repository.
+- [Engineering practices](docs/engineering.md): how to maintain and verify the assistant.
+- [Postmortems](postmortem/README.md): observed failures, fixes, and regression tests.
 
 [MIT License](LICENSE)
