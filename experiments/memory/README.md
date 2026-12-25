@@ -49,13 +49,23 @@ In Pi, ask `你有什么记忆？` to see available topics or `我以前在上�
 
 ## Discovery and citations
 
-The [extension](extension.ts) recognizes common inventory questions and supplies a directory page before the first model call. Only `memory_overview` is available on those turns. The page contains the library configuration flag, active totals and counts for scopes, immediate directories and indexed files. Titles use the first heading, capped at 64 characters. Empty files have no records. The default page contains up to ten entries. Pass the returned next offset for another page. The maximum page size is twenty. File names and titles can themselves disclose sensitive information. A digest of the active revisions invalidates answers based on an outdated directory.
+The [extension](extension.ts) selects instructions and available memory tools from the latest user message. Each new submission resets its search allowance, directory pages and evidence. Tool follow-ups share that state. Ordinary chat keeps valid conversation history and uses no memory tools, automatic excerpts or citation checks. The [intent rules](discovery.ts) recognize common personal questions, explicit searches, edits and short topic requests. Unfamiliar wording can miss a lookup. Ask a specific question such as `我的职业经历是什么？` in the same chat.
+
+Personal questions expose only read tools. Exhausting the search allowance removes those tools too. The extension checks the requested operation again before execution. Only a recognized command at the start of the message enables its corresponding write tool. Examples include `请记住…`, `更正…` and `忘记…`. This is a wording heuristic. It cannot verify that the model chose the intended record or values. A short self-introduction gets a conversational reply without saving a note. Identity queries search for name and alias terms. A profile without those terms may still be missed.
+
+Resume through the launcher with `experiments/memory/run.sh --model opencode-go/deepseek-v4.1-flash --session SESSION_ID` when using that provider. Pi's printed resume command alone can omit the extension and isolation settings. Rebuilding the index preserves managed notes, including unintended writes.
+
+For an inventory question the extension supplies a directory page before the first model call. It offers `memory_overview` only when another page exists. The page contains the library configuration flag, active totals and counts for scopes, immediate directories and indexed files. Titles use the first heading, capped at 64 characters. Empty files have no records. The default page contains up to ten entries. Pass the returned next offset for another page. The maximum page size is twenty. File names and titles can themselves disclose sensitive information. A digest of the active revisions invalidates answers based on an outdated directory.
 
 `memory_read` accepts a current ID or an indexed filename and a zero-based passage offset. It returns one excerpt. The model cannot open a path on disk. `recall` accepts an optional scope. The store uses FTS5 trigrams and substring lookup for short terms. It verifies hits against the current files. [Query processing](discovery.ts) uses Intl.Segmenter, stop words and a small bilingual synonym list. Exact words score above alternatives. A query with at least three terms can miss one term if the Latin keywords still match. Directory names, index headings and Markdown links lower the rank of navigation entries. This is lexical matching. An alias written in a passage is searchable without inferring that two names refer to the same person.
 
 [Context selection](context.ts) supplies up to two automatic passages and five distinct records overall per turn. Three discovery tool calls are allowed. A repeated passage consumes no new record slot. A miss and an already supplied passage produce different messages. Automatic context has a 1,024-byte allowance within a combined 2,048-byte allowance for serialized retrieval data. One UTF-8 byte per token conservatively estimates byte-level BPE usage. Pi framing, status notices, tool definitions, ordinary conversation and model output are separate. Each additional provider call can resend the selected evidence.
 
-The extension checks finalized answers against current revisions and the excerpts supplied in this turn. It recognizes common Markdown paths and line suffixes, double quotes, Chinese quotation marks and ISO dates. Use backticks around a path containing spaces. An unsupported reference can replace the finalized message with a verification warning. Pi may already have streamed the original text. The checks cannot establish whether a paraphrase is true, bind every claim to a particular passage, recognize every citation format or detect every personal question. A directory entry alone provides no evidence of a personal fact.
+The extension checks revisions again when Pi finishes a reply. An overview can use quotation marks around categories. If the answer lacks the record or file total or names an unknown Markdown file, the extension summarizes the directory itself. Checking that both numbers appear cannot prove that the model assigns each count correctly.
+
+For personal answers, the extension checks common Markdown references, quotations and ISO dates on cited lines against the current excerpts. Explicit claims of verbatim text also trigger a quote check. Ordinary quotation marks and dates alone require no source. Use backticks around a path containing spaces. The extension omits lines with unsupported citations and adds a warning. It cannot verify uncited statements, infer whether an assertion follows from a passage or reliably associate a separate source line with the preceding paragraph.
+
+Pi can finish a tool exchange with an empty final answer. The extension handles that once without another inference. It uses a directory summary, a retrieved excerpt with its source, a request for clarification after a miss or a short acknowledgement during chat. A lookup error, a changed revision and an internal verification failure have separate messages. Pi retains diagnostics in the session file. The extension excludes standalone fallback diagnostics and old fixed rejection messages from later prompts. It also strips DeepSeek tool markup emitted as plain text. Pi may stream text before the extension checks the final message. Provider failures and cancellations retain Pi's own status.
 
 ## What forgetting covers
 
@@ -77,11 +87,28 @@ The [RPC harness](pi.ts) uses temporary profiles and a scripted HTTP endpoint on
 
 ## Acceptance results
 
-The working tree based on `2b5b2d7` uses Node 26.15.1 and Pi 1.11.0. Nine tests pass. Six deterministic checks cover storage, discovery, revision changes, stale indexes, bilingual ranking, budgets, file access and citation validation. Three loopback tests inspect Pi requests, including the original 45-request mutation and session test, fork and compaction, and [discovery regressions](discovery.test.ts). The scripted endpoint produces no inference or token measurements.
+The working tree based on `1b3ba1d` uses Node 26.15.1 and Pi 1.11.0. Eleven tests pass. Six deterministic checks cover storage, discovery, revision changes, stale indexes, bilingual ranking, budgets, file access and citations. Five loopback tests cover the 45-request mutation and session trial, fork and compaction, discovery and [continuous conversation](discovery.test.ts). The conversation test compares Pi RPC messages with the session file after every prompt. It exercises quoted topics, invalid citations, blank text after tools, a malformed note, failed searches, plain-text tool markup and a corrected fact after resume. The identity test forces an unadvertised write after three lookups and verifies that Pi blocks it, the file is absent and the active count stays unchanged. The scripted endpoint produces no inference or token measurements.
 
-### Live model check
+### Continuous conversation with a live model
 
-The live run uses `opencode-go/deepseek-v4.1-flash`, an isolated profile and the [fictional collection and prompts](sample.ts). The normal tests never contact a provider. To reproduce with an authorized profile, create a fresh temporary directory and run the following from the repository root before using the launcher.
+The live results cover conversation handling before the operation-specific write checks and identity query changes. Those changes have loopback coverage only. The check uses `opencode-go/deepseek-v4.1-flash` with the isolated fictional profile described below. A temporary observer checks provider payloads, including the presence of synthetic privacy markers and old values. Each final Pi RPC message matches the last saved session message. Neither unrelated marker appears in any inspected request.
+
+| Message in the same session | Model calls | Tool calls | Total tokens | Saved reply |
+|---|---:|---:|---:|---|
+| 你有什么记忆？ | 1 | 0 | 1249 | 9 records in 8 files, including two project entries |
+| 不是兄弟，你不是搜索到了吗？ | 1 | 0 | 1016 | Acknowledges the directory and distinguishes it from passage text |
+| 在吗？ | 1 | 0 | 830 | Answers directly |
+| 为什么不回复我？ | 1 | 0 | 974 | Refers to the preceding reply and confirms availability |
+
+The final four-turn check uses 4,069 tokens. Only the first request includes an injected directory. All follow-ups retain prior conversation. No reply is blank or contains tool markup. The last reply speculates about a display issue that the test cannot establish.
+
+A seven-turn run before the final chat wording change uses 9,780 tokens in seven requests with zero tool calls. After the same four prompts, asking `我的 MBTI 是什么？` in that session and in a new session returns INFP. Replacing INFP with ESTJ in the fictional bio and reopening the original session returns ESTJ. The resumed request excludes INFP. All three answers cite `topics/bio.md#L2` correctly. The second chat reply unnecessarily suggests opening a new session. The four-turn check above covers the revised instruction. The cross-session checks after that change use loopback only.
+
+An initial seven-turn attempt uses eight requests and 12,015 tokens. Three chat replies contain raw tool markup despite the absence of advertised tools. No command executes. The resumed fact question uses one recall. The loopback tests force empty replies and invalid citations because the live model does not reliably produce those failures.
+
+### Separate discovery baseline
+
+The discovery baseline on `1b3ba1d` uses `opencode-go/deepseek-v4.1-flash`, an isolated profile and the [fictional collection and prompts](sample.ts). The normal tests never contact a provider. To reproduce with an authorized profile, create a fresh temporary directory and run the following from the repository root before using the launcher.
 
 ```sh
 export RILL_HOME="$(mktemp -d)"

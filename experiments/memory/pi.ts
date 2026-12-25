@@ -17,6 +17,7 @@ export async function endpoint(root: string) {
   const requests: Payload[] = [];
   let script: Call[] = [];
   let reply: string | undefined;
+  let unsolicited: Call | undefined;
   const server = createServer(async (req, res) => {
     if (req.url !== "/v1/chat/completions") return res.writeHead(404).end();
     let body = "";
@@ -26,7 +27,8 @@ export async function endpoint(root: string) {
     requests.push(payload);
     const last = payload.messages.at(-1);
     const next = script.shift();
-    const call = payload.tools?.some(t => t.function.name === next?.name) ? next : undefined;
+    const call = next ? (payload.tools?.some(t => t.function.name === next.name) ? next : undefined) : unsolicited;
+    if (!next) unsolicited = undefined;
     if (call && ["update", "forget"].includes(call.name) && last?.role === "tool") {
       // The second step uses the revision from this prompt's recall result.
       try {
@@ -42,7 +44,7 @@ export async function endpoint(root: string) {
         function: { name: call.name, arguments: JSON.stringify(call.args) },
       }],
     } : { role: "assistant", content: reply ?? (last?.role === "tool" ? last.content : "No result") };
-    reply = undefined;
+    if (!call) reply = undefined;
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const choice of [
       { index: 0, delta, finish_reason: null },
@@ -68,6 +70,7 @@ export async function endpoint(root: string) {
   }));
   return {
     requests,
+    force(call: Call) { unsolicited = call; },
     answer(text: string) { reply = text; },
     schedule(...calls: (Call | undefined)[]) { script = calls.filter((c): c is Call => !!c); },
     close() { server.close(); server.closeAllConnections(); },

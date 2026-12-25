@@ -8,7 +8,7 @@ import { Store, type Memory } from "./store.ts";
 
 const question = "Atlas 项目简历用什么样式，导出测试结果如何？请注明来源。";
 const recall = { name: "recall", args: { scope: "Atlas", query: "Atlas 简历" } };
-const tools = ["forget", "memory_overview", "memory_read", "recall", "remember", "update"];
+const searches = ["memory_overview", "memory_read", "recall"];
 
 test("installed Pi CLI with a loopback model and disposable sessions", async t => {
   const { root, dir, cleanup } = sandbox();
@@ -39,6 +39,8 @@ test("installed Pi CLI with a loopback model and disposable sessions", async t =
     for (const payload of sent) {
       const body = JSON.stringify(payload);
       assert.ok(forbidden.every(word => !body.includes(word)), "unexpected data in provider request");
+      const action = mutation ?? call;
+      const tools = action && !searches.includes(action.name) ? [...searches, action.name].sort() : searches;
       assert.deepEqual((payload.tools ?? []).map(tool => tool.function.name).sort(), call ? tools : []);
       if (!call) {
         assert.ok(["青藤", "ZK745", note.source, episode.source].every(word => !body.includes(word)),
@@ -134,12 +136,12 @@ test("installed Pi CLI with a loopback model and disposable sessions", async t =
   await check(compacted, [updated]);
   const attempt = { date: "2026-04-02", text: "obsolete write", source: "old.md" };
   for (const { id, revision } of [saved, event]) {
-    const rejection = await ask(old, "尝试用旧版本更改记录", {
+    const rejection = await ask(old, "更正记忆，使用旧版本", {
       name: "update", args: { id, revision, ...attempt },
     });
     assert.match(rejection!, /stale/);
   }
-  assert.match((await ask(old, "尝试重新创建删除的记录", {
+  assert.match((await ask(old, "请记住这条已删除的记录", {
     name: "remember", args: { ...attempt, id: event.id, kind: "episode", scope: "Atlas" },
   }))!, /removed/);
   await checkNew([updated]);

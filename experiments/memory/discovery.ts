@@ -1,7 +1,29 @@
 import type { Memory } from "./store.ts";
 
 export const overviewQuestion = /(?:有什么|有哪些|都有哪些|所有|全部).{0,5}(?:记忆|资料|笔记)|记忆概览|what (?:do you (?:remember|know about me)|memories)|memory overview/i;
+export const identityQuestion = /我是谁|我叫什么|我的(?:名字|姓名|昵称)|\bwho am i\b|\bwhat(?:'s| is) my name\b/i;
+
+// Only the current prompt can opt into retrieval. Keep explicit edits and
+// short topic lookups available even when the prompt is not a question.
+export function intent(prompt: string) {
+  if (overviewQuestion.test(prompt)) return "overview";
+  // A question about a write or a quoted command is not permission to act.
+  const command = prompt.trim().replace(/^(?:请(?:帮我)?|帮我|please\s+)\s*/i, "");
+  if (!/[?？]|(?:吗|么)[。！!]*$/u.test(command)) {
+    if (/^(?:记住|保存这条记忆|remember\s|save (?:this|a) (?:note|memory)\b)/i.test(command)) return "remember";
+    if (/^(?:更正|更新记忆|修改记忆|(?:update|correct)\s)/i.test(command)) return "update";
+    if (/^(?:忘记|删除(?:这条|那条|记忆|记录)|forget\s|delete (?:this|the) (?:note|memory)\b)/i.test(command)) return "forget";
+  }
+  if (identityQuestion.test(prompt)) return "fact";
+  if (/^(?:我是|我叫|my name is )[^，。！？?\n]{1,40}[。！!]?$/i.test(command)) return "introduction";
+  const question = /[?？]|什么|哪些|谁|哪儿|哪里|多少|请问|介绍|说说|告诉我|\b(?:what|where|who|which|when|tell|list|describe)\b/i.test(prompt);
+  if (/查阅|查资料|展开.{0,8}(?:项目|主题|记录|资料)|列目录|查询|查一下|搜一下|搜索记忆|回忆|笔记|档案|简历|\b(?:recall|lookup|look up|search my|memory|mbti)\b/i.test(prompt) ||
+      question && /我的|我以前|我有|我曾|我是谁|我叫|我喜欢|我在.+(?:做|工作)|我(?:做过|去过|用过|读过|住过|参加过)|\b(?:my|about me|who am i|(?:did|do|would|was) i)\b/i.test(prompt)) return "fact";
+  return "chat";
+}
+
 const synonyms = [
+  ["姓名", "名字", "我叫", "别名", "昵称", "称呼", "name", "nickname"],
   ["职业", "工作", "任职", "就职", "career", "employment", "work", "job"],
   ["项目", "projects", "project"], ["偏好", "喜欢", "preferences", "prefer"],
   ["上海", "shanghai"], ["简历", "resume"], ["mbti", "人格类型"],
@@ -27,20 +49,24 @@ export function metadata(row: Memory) {
     /\[[^\]]+\]\([^)]*\.md/.test(row.text);
 }
 
-// Reject unsupported Markdown references, verbatim quotations and ISO dates.
-// This checks attribution, not whether an inference follows from the text.
+// Validate a citation against the passages on its line. Quotation marks
+// alone also delimit topic names, examples and ordinary conversation.
 export function supported(answer: string, rows: Memory[], listed = new Set<string>()) {
-  // Protect exact references containing spaces before scanning for extra paths.
   const allowed = [...listed, ...rows.map(row => row.source)];
   const spaced = allowed.filter(p => p.includes(" ") && answer.includes("`" + p + "`"));
   for (const path of spaced) answer = answer.replaceAll("`" + path + "`", "");
   const paths = answer.match(/[\p{L}\d_./-]+\.md(?:#[\w-]+|:\d+)?/giu) ?? [];
   paths.push(...spaced);
-  if (paths.some(p => !listed.has(p) && !rows.some(r => r.source === p))) return false;
-  for (const match of answer.matchAll(/“([^”]+)”|「([^」]+)」|"([^"\n]+)"/g)) {
-    const quote = match[1] ?? match[2] ?? match[3];
-    if (!rows.some(r => r.text.includes(quote) && (!paths.length || paths.includes(r.source)))) return false;
+  if (paths.some(p => !allowed.includes(p))) return false;
+  if (listed.size) return true;
+  const cited = paths.length ? rows.filter(r => paths.includes(r.source)) : rows;
+  const verbatim = /原文|原话|写道|逐字|verbatim|direct quote|\breads\b/i.test(answer);
+  if (!paths.length && !verbatim && !/据记忆|记忆[中里]|记录显示|according to (?:my |the )?(?:memory|records)/i.test(answer)) return true;
+  if (verbatim || paths.length) {
+    for (const match of answer.matchAll(/“([^”]+)”|「([^」]+)」|"([^"\n]+)"/g)) {
+      if (!cited.some(r => r.text.includes(match[1] ?? match[2] ?? match[3]))) return false;
+    }
   }
   return (answer.match(/\d{4}-\d\d-\d\d/g) ?? []).every(d =>
-    rows.some(r => r.text.includes(d) || (!r.file && r.date === d)));
+    cited.some(r => r.text.includes(d) || (!r.file && r.date === d)));
 }

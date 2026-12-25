@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { terms, alternatives, metadata } from "./discovery.ts";
+import { terms, alternatives, identityQuestion, metadata } from "./discovery.ts";
 import { topics } from "./topics.ts";
 
 export interface RecordInput {
@@ -200,6 +200,7 @@ export class Store {
 
   recall(scope: string | undefined, query: string, automatic = false): Memory[] {
     if (!query.trim() || query.length > 160) throw Error("Use short search terms");
+    if (identityQuestion.test(query)) query = "姓名";
     const literal = query.trim().toLowerCase().split(/\s+/);
     const words = automatic || /我的|我以前|我有|[?？]|\b(?:what|where)\b/i.test(query) ? terms(query) : literal;
     if (!words.length || words.length > 12) return [];
