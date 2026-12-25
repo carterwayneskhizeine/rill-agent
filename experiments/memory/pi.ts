@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { skill } from "./integration/sample.ts";
 
 export type Call = { name: string; args: object };
 type Payload = {
@@ -88,20 +89,33 @@ async function* records(stdout: NodeJS.ReadableStream) {
 }
 
 export function startPi(root: string, extension = true, session?: string, launcher = false) {
+  return spawnPi(root, extension ? "memory" : "none", session, launcher);
+}
+
+export function startProject(root: string) {
+  return spawnPi(root, "project");
+}
+
+function spawnPi(root: string, mode: "memory" | "none" | "project", session?: string, launcher = false) {
   const resume = session ? ["--session", session] : [];
+  const project = mode === "project";
+  const entry = project ? "./integration/extension.ts" : "./extension.ts";
   const child = spawn(launcher ? fileURLToPath(new URL("./run.sh", import.meta.url)) : "pi", launcher ? [
     "--mode", "rpc", "--model", "trial/script", ...resume,
   ] : [
     "--mode", "rpc", "--model", "trial/script", "--offline", "--no-approve",
-    "--no-mcp", "--no-builtin-tools", "--no-context-files", "--no-extensions",
+    "--no-mcp", "--no-context-files", "--no-extensions",
     "--no-skills", "--no-themes", "--no-prompt-templates",
+    ...(project ? ["--tools", "read,edit,bash,recall,memory_read,memory_overview,remember,update,forget",
+      "--skill", join(root, "work", skill)] : ["--no-builtin-tools"]),
     "--session-dir", join(root, "sessions"), "--agent-dir", join(root, "config"),
     ...resume,
-    ...(extension ? ["-e", fileURLToPath(new URL("./extension.ts", import.meta.url))] : []),
+    ...(mode === "none" ? [] : ["-e", fileURLToPath(new URL(entry, import.meta.url))]),
   ], {
     cwd: join(root, "work"), env: {
       PATH: process.env.PATH, HOME: root, TMPDIR: root, RILL_TRIAL_DIR: root, RILL_HOME: root,
       PI_CODING_AGENT_DIR: join(root, "config"), PI_OFFLINE: "1",
+      ...(project && { RILL_KNOWLEDGE: join(root, "library"), RILL_DB: join(root, "memory.sqlite") }),
     },
   });
   const events = records(child.stdout);

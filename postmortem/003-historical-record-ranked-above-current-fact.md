@@ -10,13 +10,17 @@ During interactive use, a question about a current personal financial total retu
 
 The inspected session showed one keyword miss, one search returning a historical passage, and one file read returning the opening passage rather than the requested total. The summary was present in the source file. The current lexical ranking and single-passage read interface can miss a summary that uses different words than the question. It is not yet established which combination of ranking, passage boundaries, the model's query choices, and the search allowance explains the whole failure. A failed query is not proof that a source is absent.
 
-## Next step
+## Fix and limits
 
-Create a fictional file with a recent dated balance table, older narrative accounts, and alternative Chinese phrases for the same value. Ask for the current total, a historical value, and an unknown value. Test the retrieval result, the date, the final answer and a follow-up in the same conversation. Compare the existing search with a title or heading-aware approach and passage expansion before considering embeddings or a different database. This is a test proposal, not an approved storage change.
+The [experiment](../experiments/memory/balance.ts) looks for a dated savings total in the line and its enclosing headings. It returns the matching line with the passage revision and uses the requested date or the latest eligible date. The original private case remains open. The experiment covers a limited set of labels and formats.
 
 ## Verification
 
-The miss was verified by reading the saved interaction's returned passages and comparing them with the source file; the private contents are deliberately omitted. Existing automated tests passed, but they did not demonstrate that this case worked. No fix or synthetic replay of this particular case has been run. Follow [memory retrieval evaluation](../docs/evaluation.md#memory-retrieval).
+The original miss was verified by comparing the interaction's returned passages with the source file. The private contents are deliberately omitted.
+
+On the `54a52d5` baseline, all eleven existing tests passed. The [fictional replay](../experiments/memory/balance.test.ts) returned two older exact matches and missed a newer table with a different label. A second wording was classified as ordinary chat. After correcting retrieval, a scripted extra read of the opening passage still let the old answer pass. The final check now limits citations to the rows selected for the question.
+
+Run `node --test experiments/memory/balance.test.ts`. Both tests passed through local storage and the installed Pi launcher with a scripted provider. The checks include current and historical totals, an unknown date, a mismatched citation and conversation after a miss. No live inference or private data replay was performed.
 
 ## Lesson
 

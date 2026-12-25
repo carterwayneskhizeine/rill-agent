@@ -19,6 +19,7 @@ Commit [1b3ba1d](https://github.com/carterwayneskhizeine/rill-agent/commit/1b3ba
 - Reproduce using the synthetic sources and scripted provider in [discovery.test.ts](../experiments/memory/discovery.test.ts). Run `node --test experiments/memory/*.test.ts`.
 - A separate scripted experiment on `1b3ba1d` supplied a correct synthetic career passage while returning a false role paired with that passage's actual source. The false paraphrase passed the source check. A resumed session also carried a prior unsupported answer. The experiment establishes a limitation of the checker, not that a live model will always make this error.
 - The [memory trial report](../experiments/memory/README.md#acceptance-results) records the model checks and their scope. No personal records or original private quotes are reproduced here.
+- On `54a52d5`, a fictional amount taken from an older passage passed with a real citation to a different amount. The [balance tests](../experiments/memory/balance.test.ts) now check the cited yuan amount and date together. The scripted Pi trial rejects the mismatched amount. The limitation for arbitrary paraphrases remains.
 
 ## Lesson
 

@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { openStore } from "./config.ts";
-import { installContext, refs } from "./context.ts";
+import { installContext, refs, type ProjectTools } from "./context.ts";
 import { excerpt, type Memory, type Ref } from "./store.ts";
 
 const fields = {
@@ -19,10 +19,10 @@ function result(data: unknown, records: Ref[] = []) {
   };
 }
 
-export default function memory(pi: ExtensionAPI) {
+export default function memory(pi: ExtensionAPI, project?: ProjectTools) {
   const store = openStore();
   pi.on("session_shutdown", () => store.close());
-  const context = installContext(pi, store);
+  const context = installContext(pi, store, project);
 
   pi.registerTool({
     name: "remember", label: "Remember", executionMode: "sequential",

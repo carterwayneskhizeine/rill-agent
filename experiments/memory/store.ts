@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { terms, alternatives, identityQuestion, metadata } from "./discovery.ts";
 import { topics } from "./topics.ts";
+import { balanceQuery, balances } from "./balance.ts";
 
 export interface RecordInput {
   file?: string;
   title?: string;
+  headingLines?: number;
   id: string;
   kind: "note" | "episode" | "metric";
   scope: string;
@@ -200,11 +202,17 @@ export class Store {
 
   recall(scope: string | undefined, query: string, automatic = false): Memory[] {
     if (!query.trim() || query.length > 160) throw Error("Use short search terms");
+    const balance = balanceQuery(query);
     if (identityQuestion.test(query)) query = "姓名";
     const literal = query.trim().toLowerCase().split(/\s+/);
     const words = automatic || /我的|我以前|我有|[?？]|\b(?:what|where)\b/i.test(query) ? terms(query) : literal;
-    if (!words.length || words.length > 12) return [];
     return this.transaction(active => {
+      if (balance) {
+        const rows = balances(active.values(), scope, balance.day);
+        // A literal tool search can still find an undated note for editing.
+        if (rows.length || automatic || balance.day) return rows;
+      }
+      if (!words.length || words.length > 12) return [];
       const candidates = new Set<string>();
       for (const word of new Set(words.flatMap(alternatives))) {
         const long = [...word].length >= 3;

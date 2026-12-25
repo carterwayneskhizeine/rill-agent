@@ -1,20 +1,26 @@
 import type { Memory } from "./store.ts";
+import { amounts, balanceQuery } from "./balance.ts";
 
 export const overviewQuestion = /(?:有什么|有哪些|都有哪些|所有|全部).{0,5}(?:记忆|资料|笔记)|记忆概览|what (?:do you (?:remember|know about me)|memories)|memory overview/i;
 export const identityQuestion = /我是谁|我叫什么|我的(?:名字|姓名|昵称)|\bwho am i\b|\bwhat(?:'s| is) my name\b/i;
 
 // Only the current prompt can opt into retrieval. Keep explicit edits and
 // short topic lookups available even when the prompt is not a question.
-export function intent(prompt: string) {
+export function intent(prompt: string, project = false) {
   if (overviewQuestion.test(prompt)) return "overview";
   // A question about a write or a quoted command is not permission to act.
   const command = prompt.trim().replace(/^(?:请(?:帮我)?|帮我|please\s+)\s*/i, "");
   if (!/[?？]|(?:吗|么)[。！!]*$/u.test(command)) {
     if (/^(?:记住|保存这条记忆|remember\s|save (?:this|a) (?:note|memory)\b)/i.test(command)) return "remember";
-    if (/^(?:更正|更新记忆|修改记忆|(?:update|correct)\s)/i.test(command)) return "update";
+    if (/^(?:更正|更新记忆|修改记忆)/.test(command)) return "update";
+    if (/^(?:update|correct)\s/i.test(command)) {
+      // In a project, "Update resume.txt" is an ordinary Pi request.
+      if (!project || /^(?:update|correct)\s+(?:(?:the|my|this)\s+)?(?:memory|note)(?:\s|$)/i.test(command)) return "update";
+      return "chat";
+    }
     if (/^(?:忘记|删除(?:这条|那条|记忆|记录)|forget\s|delete (?:this|the) (?:note|memory)\b)/i.test(command)) return "forget";
   }
-  if (identityQuestion.test(prompt)) return "fact";
+  if (identityQuestion.test(prompt) || balanceQuery(prompt)) return "fact";
   if (/^(?:我是|我叫|my name is )[^，。！？?\n]{1,40}[。！!]?$/i.test(command)) return "introduction";
   const question = /[?？]|什么|哪些|谁|哪儿|哪里|多少|请问|介绍|说说|告诉我|\b(?:what|where|who|which|when|tell|list|describe)\b/i.test(prompt);
   if (/查阅|查资料|展开.{0,8}(?:项目|主题|记录|资料)|列目录|查询|查一下|搜一下|搜索记忆|回忆|笔记|档案|简历|\b(?:recall|lookup|look up|search my|memory|mbti)\b/i.test(prompt) ||
@@ -67,6 +73,10 @@ export function supported(answer: string, rows: Memory[], listed = new Set<strin
       if (!cited.some(r => r.text.includes(match[1] ?? match[2] ?? match[3]))) return false;
     }
   }
-  return (answer.match(/\d{4}-\d\d-\d\d/g) ?? []).every(d =>
-    cited.some(r => r.text.includes(d) || (!r.file && r.date === d)));
+  const dates = answer.match(/\d{4}-\d\d-\d\d/g) ?? [];
+  const hasDate = (r: Memory, d: string) => r.text.includes(d) || (!r.file && r.date === d);
+  if (!dates.every(d => cited.some(r => hasDate(r, d)))) return false;
+  // A date in one record and an amount in another cannot establish a dated total.
+  return !paths.length || amounts(answer).every(amount =>
+    cited.some(r => amounts(r.text).includes(amount) && dates.every(d => hasDate(r, d))));
 }

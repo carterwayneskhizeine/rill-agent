@@ -1,5 +1,6 @@
 import type { ContextEvent, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { intent, supported } from "./discovery.ts";
+import { amounts, balanceQuery } from "./balance.ts";
 import type { Memory, Ref, Store } from "./store.ts";
 
 type Message = ContextEvent["messages"][number];
@@ -30,12 +31,15 @@ function identity(m: Message) {
   return m;
 }
 
-export function installContext(pi: ExtensionAPI, store: Store) {
+export type ProjectTools = Map<string, (input: Record<string, unknown>) => boolean>;
+
+export function installContext(pi: ExtensionAPI, store: Store, project?: ProjectTools) {
   let dependencies: Ref[] = [];
   let user: Message | undefined;
   let remaining = 2048;
   let count = 5;
   let evidence: Memory[] = [];
+  let direct: Memory[] | undefined;
   let automatic = "";
   let links: Ref[] = [];
   let calls = 0;
@@ -49,8 +53,9 @@ export function installContext(pi: ExtensionAPI, store: Store) {
   const listed = new Set<string>();
   const searches = ["recall", "memory_read", "memory_overview"];
   function allowed(name: string) {
-    if (!searches.includes(name) && !["remember", "update", "forget"].includes(name)) return true;
-    if (failed || changed || mode === "chat" || mode === "introduction") return false;
+    if (failed || changed) return false;
+    if (project?.has(name)) return mode === "chat";
+    if (mode === "chat" || mode === "introduction") return false;
     if (!searches.includes(name)) return name === mode;
     if (mode === "overview" && (name !== "memory_overview" || catalog?.next == null)) return false;
     return calls < 3 && remaining > 100 && count > 0;
@@ -61,7 +66,11 @@ export function installContext(pi: ExtensionAPI, store: Store) {
   }));
   pi.on("tool_call", event => {
     if (!allowed(event.toolName)) {
-      return { block: true, reason: "Memory lookup unavailable for this turn.", terminate: true };
+      return { block: true, reason: "Tool unavailable for this turn.", terminate: true };
+    }
+    const permit = project?.get(event.toolName);
+    if (permit && !permit(event.input)) {
+      return { block: true, reason: "Outside the sample project permissions.", terminate: true };
     }
     if (searches.includes(event.toolName)) calls++;
   });
@@ -77,7 +86,9 @@ export function installContext(pi: ExtensionAPI, store: Store) {
   pi.on("cache_warming_decision", () => ({ action: "stop" as const }));
   pi.on("before_agent_start", event => {
     user = undefined;
-    const task = intent(event.messageType === "user" ? event.prompt : "");
+    const task = intent(event.messageType === "user" ? event.prompt : "", !!project);
+    // Pi supplies its own work instructions and Skill catalogue.
+    if (project && task === "chat") return;
     const instruction = task === "introduction"
       ? "Acknowledge the introduction naturally in the user's language. Do not call tools or claim to have saved anything."
       : task === "chat"
@@ -115,11 +126,12 @@ export function installContext(pi: ExtensionAPI, store: Store) {
       if (!numbers.has(String(catalog.total)) || !numbers.has(String(catalog.files)) ||
           !supported(answer, [], listed)) return summary(catalog);
     }
+    const sources = direct ?? evidence;
     if (!answer.trim()) {
       if (mode === "introduction") return chinese ? "你好，很高兴认识你！" : "Hi, nice to meet you!";
       if (toolError) return chinese ? "刚才查询记忆时出错了，没能完成查询。" : "The memory lookup failed before I could finish.";
-      if (evidence.length) {
-        const row = evidence[0];
+      if (sources.length) {
+        const row = sources[0];
         return (chinese ? "我查到了这段记录：" : "I found this passage: ") + row.text + " (`" + row.source + "`)";
       }
       if (mode === "fact") return chinese ? "这次没查到相关记录，能再给我一点线索吗？" : "I found no matching records. Could you give me another clue?";
@@ -127,7 +139,10 @@ export function installContext(pi: ExtensionAPI, store: Store) {
     }
     if (mode === "fact" || evidence.length) {
       const lines = answer.split("\n");
-      const valid = lines.filter(line => supported(line, evidence));
+      const valid = lines.filter(line => {
+        if (direct && amounts(line).length && !direct.some(r => line.includes(r.source))) return false;
+        return supported(line, sources);
+      });
       if (valid.length !== lines.length) {
         valid.push(chinese ? "有一处记忆引用无法核实，已省略相关内容。" : "I omitted a passage because I could not verify its citation.");
         return valid.join("\n").trim();
@@ -218,7 +233,7 @@ export function installContext(pi: ExtensionAPI, store: Store) {
       if (fresh) {
         const prompt = user?.role !== "user" ? "" : typeof user.content === "string" ? user.content :
           user.content.map(c => c.type === "text" ? c.text : "").join(" ");
-        mode = intent(prompt);
+        mode = intent(prompt, !!project);
         chinese = /\p{Script=Han}/u.test(prompt);
         failed = changed = toolError = false;
         calls = 0;
@@ -226,12 +241,16 @@ export function installContext(pi: ExtensionAPI, store: Store) {
         listed.clear();
         catalog = undefined;
         evidence = [];
+        direct = undefined;
         links = [];
         automatic = "";
         remaining = 2048;
         count = 5;
         if (mode === "fact") {
           evidence = fit(store.automatic(prompt), 1024 - Buffer.byteLength(prefix));
+          // An additional file read can expose older totals. It cannot change
+          // which dated rows answer the original question.
+          if (balanceQuery(prompt)) direct = evidence.slice();
           links = refs(evidence);
           automatic = evidence.length ? prefix + JSON.stringify(evidence) : "";
         } else if (mode === "overview") {

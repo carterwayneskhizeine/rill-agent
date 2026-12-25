@@ -2,6 +2,20 @@
 
 [Trial 1](../../docs/phase.md#trial-1-memory-in-the-existing-pi-cli) uses Pi's terminal, agent loop, tools, session files and compaction. The [extension](extension.ts) adds personal memory. Use a disposable copy of fictional material while testing. Every indexed paragraph is eligible for retrieval. A remote provider receives the selected text and conversation.
 
+## Run the offline project demo
+
+From the repository root, run the following command with Bash, grep, Pi and Node on PATH. Node needs native TypeScript, Intl.Segmenter and SQLite with FTS5 trigrams. No account, model download or configuration is required.
+
+```sh
+node --test experiments/memory/integration/demo.test.ts
+```
+
+The [demo](integration/demo.test.ts) creates a fresh temporary profile and project. The first Pi process saves a fictional preference with `remember`. A second process starts a new session, chats and retrieves the preference from `layout.md`. The script extracts the style from Pi's saved reply. Pi advertises the supplied `resume-style` Skill, reads its instructions and the sample résumé with `read`, changes `style=default` to `style=青藤` with `edit` and checks the result with `bash`. The test compares the file with the expected contents and compares RPC replies with the saved transcript. It cleans up on normal exit.
+
+Only the [project entry point](pi.ts) requests the native tools and one explicit Skill. Automatic discovery, project configuration, MCP and other extensions stay off. Ordinary turns keep Pi's own instructions. Personal lookups expose only memory reads. In this mode an English update command must name a memory or note to enable a memory correction. The [tool checks](integration/extension.ts) allow reads of the two sample files, edits to the résumé and one fixed grep command. The demo checks five denials, including a symlink and an unsolicited edit on a lookup. It then starts the [isolated launcher](run.sh) with the same profile and checks that an ordinary chat has no tools or Skills.
+
+The demo passed on Node 26.15.1 and installed Pi 1.11.0 using 16 loopback requests. Pi ran the tools. A script chose the calls and supplied the conversation. An empty scripted lookup reply exercised the extension's excerpt fallback. This checks data flow across turns and sessions. It does not measure model reasoning, autonomous Skill selection or token costs. The tool checks assume a trusted script and a disposable directory without concurrent writers. They provide no OS sandbox. Do not attach an outside RPC client or a live provider to the demo.
+
 ## Start a separate Pi profile
 
 Use Linux with Bash, GNU realpath, Pi on PATH and Node with native TypeScript, Intl.Segmenter and node:sqlite with FTS5 trigrams. Pi supplies TypeBox. Run from the repository root. Choose a fresh profile outside the checkout and keep the knowledge directory separate from the profile's data, sessions and configuration.
@@ -64,6 +78,8 @@ For an inventory question the extension supplies a directory page before the fir
 The extension checks revisions again when Pi finishes a reply. An overview can use quotation marks around categories. If the answer lacks the record or file total or names an unknown Markdown file, the extension summarizes the directory itself. Checking that both numbers appear cannot prove that the model assigns each count correctly.
 
 For personal answers, the extension checks common Markdown references, quotations and ISO dates on cited lines against the current excerpts. Explicit claims of verbatim text also trigger a quote check. Ordinary quotation marks and dates alone require no source. Use backticks around a path containing spaces. The extension omits lines with unsupported citations and adds a warning. It cannot verify uncited statements, infer whether an assertion follows from a passage or reliably associate a separate source line with the preceding paragraph.
+
+The [dated balance check](balance.ts) handles a small set of Chinese savings questions such as `我目前有多少存款？` and `我在 2023-02-01 的存款总额是多少？`. It compares labelled lines with one amount in yuan and an ISO date in the line, its heading or a managed record. It selects the requested day or the latest observed day through today. A table citation points to the matching row. For these questions a yuan amount needs a source on the same line. Reading older passages cannot make them evidence for a later total. The [regression](balance.test.ts) covers a dated table, older narratives, a missing day, incorrect amounts and ordinary follow-ups. The check cannot reconcile conflicting accounts, calculate a ledger total or validate arbitrary paraphrases.
 
 Pi can finish a tool exchange with an empty final answer. The extension handles that once without another inference. It uses a directory summary, a retrieved excerpt with its source, a request for clarification after a miss or a short acknowledgement during chat. A lookup error, a changed revision and an internal verification failure have separate messages. Pi retains diagnostics in the session file. The extension excludes standalone fallback diagnostics and old fixed rejection messages from later prompts. It also strips DeepSeek tool markup emitted as plain text. Pi may stream text before the extension checks the final message. Provider failures and cancellations retain Pi's own status.
 
