@@ -1,11 +1,10 @@
 import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
-import { obj, str } from "@earendil-works/pi-schema";
+import { compile, equal, obj, str } from "@earendil-works/pi-schema";
 import type { ModelAdapter, ModelRequest, ModelResult, TokenUsage } from "../../ai/src/model.ts";
 import { runAgentLoop } from "./agent-loop.ts";
-import type { AgentTool } from "./types.ts";
+import type { AgentTool, AgentToolCall } from "./types.ts";
 
 const parameters = obj({ value: str() });
-const maxCalls = 4;
 
 function addUsage(previous: TokenUsage | undefined, usage: Usage): TokenUsage {
   const sum = {
@@ -20,12 +19,15 @@ function addUsage(previous: TokenUsage | undefined, usage: Usage): TokenUsage {
   return sum;
 }
 
-export async function runTurn(adapter: ModelAdapter, request: ModelRequest, onText: (text: string) => void) {
+export async function runTurn(adapter: ModelAdapter, request: ModelRequest, onText: (text: string) => void,
+    workspaceTools: AgentTool<any>[] = []) {
   const { signal, prompt } = request;
+  const maxCalls = workspaceTools.length ? 8 : 4;
   const counts = { modelCalls: 0, toolCalls: 0 };
+  const toolResults: { name: string; status: "ok" | "error" | "blocked"; exitCode?: number }[] = [];
   let usage: TokenUsage | undefined;
   function finish(reason: ModelResult["reason"], error?: string) {
-    return { ...counts, usage, reason, error };
+    return { ...counts, toolResults, usage, reason, error };
   }
 
   const echo: AgentTool<typeof parameters> = {
@@ -33,28 +35,39 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest, onTe
     parameters,
     async execute(_id, { value }) {
       signal.throwIfAborted();
-      counts.toolCalls++;
       return { content: [{ type: "text", text: value }], details: {} };
     },
   };
 
+  const tools: AgentTool<any>[] = [echo, ...workspaceTools];
+  const validators = new Map(tools.map(tool => [tool.name, compile(tool.parameters)]));
   const ids = new Set<string>();
-  const values = new Set<string>();
+  let previous: AgentToolCall[] = [];
+  let blocked: string | undefined;
   // Check the complete batch before Pi dispatches its first call.
   function checkBatch(message: AssistantMessage) {
     const calls = message.content.filter(c => c.type === "toolCall");
     if (!calls.length && message.stopReason !== "toolUse") return;
     if (!calls.length || message.stopReason !== "toolUse") return "Incomplete tool request.";
     if (counts.modelCalls >= maxCalls || ids.size + calls.length > maxCalls) return "Call limit reached.";
+    blocked = undefined;
     for (const call of calls) {
-      const value = call.arguments.value;
-      if (!call.id || call.argumentsError || call.name !== echo.name ||
-          typeof value !== "string" || Object.keys(call.arguments).length !== 1) {
-        return "Invalid echo request.";
-      }
-      if (ids.has(call.id) || values.has(value)) return "Repeated tool request.";
+      if (!call.id || call.argumentsError) return "Invalid tool request.";
+      if (ids.has(call.id)) return "Repeated tool request.";
       ids.add(call.id);
-      values.add(value);
+      // Validate raw JSON before Pi's provider-friendly coercion. Refuse the whole
+      // batch if any member is unavailable or malformed, including a later call.
+      const validator = validators.get(call.name);
+      if (!validator) blocked = "Denied. Tool not enabled for this turn.";
+      else if (!validator.check(call.arguments)) blocked = "Invalid tool arguments. Check the tool schema.";
+      if (previous.some(c => c.name === call.name && equal(c.arguments, call.arguments))) {
+        return "Repeated tool request.";
+      }
+      if (call.name === "write" || call.name === "edit") {
+        // A mutation can change the output of a subsequent read or check.
+        previous = previous.filter(c => c.name !== "read" && c.name !== "bash");
+      }
+      previous.push(call);
     }
   }
 
@@ -66,19 +79,23 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest, onTe
     if ("error" in connection) return finish("error", connection.error);
     await runAgentLoop(
       [{ role: "user", content: prompt, timestamp: Date.now() }],
-      { messages: [], tools: [echo] },
+      { messages: [], tools },
       {
         model: connection.selected, convertToLlm: messages => messages,
         toolExecution: "sequential",
-        finishTurn: async ({ toolResults }) => {
-          if (toolResults.some(r => r.isError)) {
-            result = { reason: "error", error: "Tool execution failed." };
-            return { action: "end" };
-          }
-        },
+        missingToolError: () => "Denied. Tool not enabled for this turn.",
+        beforeToolCall: async () => blocked ? { block: true, reason: blocked } : undefined,
       },
       event => {
         signal.throwIfAborted();
+        if (event.type === "tool_execution_end") {
+          const status = !event.isError ? "ok" : event.durationMs === undefined ? "blocked" : "error";
+          const name = validators.has(event.toolName) ? event.toolName : "unknown";
+          const exitCode = name === "bash" ? event.result.details?.exitCode : undefined;
+          toolResults.push({ name, status, exitCode });
+          if (event.isError) blocked ??= "Skipped because a previous tool in this batch failed.";
+          else counts.toolCalls++;
+        }
         if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
           onText(event.assistantMessageEvent.delta);
         }
@@ -105,6 +122,9 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest, onTe
     // Provider exceptions can include credentials and private request bodies.
     if (signal.aborted) return finish("aborted");
     return finish("error", result.error ?? failure);
+  }
+  if (result.reason === "stop" && toolResults.some(r => r.status !== "ok")) {
+    return finish("error", "A tool failed or was denied. Check the tool results.");
   }
   return finish(result.reason, result.error);
 }

@@ -1,5 +1,27 @@
 // Loaded only in the test child. Exercise the real provider SDK without network access.
 let requests = 0;
+const path = "sample.txt";
+const write = { name: "write", args: { path, content: "blue" }, result: /Successfully wrote/ };
+const scripts: Record<string, { name: string; args: object; result: RegExp }[][]> = {
+  workspace: [
+    [write],
+    [{ name: "read", args: { path }, result: /^blue$/ }],
+    [{ name: "edit", args: { path, edits: [{ oldText: "blue", newText: "green" }] }, result: /Successfully replaced/ }],
+    [{ name: "read", args: { path }, result: /^green$/ }],
+    [{ name: "bash", args: { command: "grep -x green sample.txt" }, result: /^green\s*$/ }],
+  ],
+  partialWrite: [[write]],
+  denied: [[{ ...write, result: /Denied/ }]],
+  traversal: [[{ ...write, args: { ...write.args, path: "../escape" }, result: /Denied/ }]],
+  malformed: [[
+    { ...write, result: /Invalid/ },
+    { name: "read", args: { path, offset: "2" }, result: /Invalid/ },
+  ]],
+  failed: [[
+    { name: "bash", args: { command: "exit 7" }, result: /exited with code 7/ },
+    { ...write, result: /Skipped/ },
+  ]],
+};
 globalThis.fetch = async (url, init) => {
   const request = new Request(url, init);
   const body = await request.json();
@@ -14,8 +36,19 @@ globalThis.fetch = async (url, init) => {
     return new Response("first-key private prompt", { status: 401 });
   }
   const scenario = process.env.SCENARIO;
+  const script = scripts[scenario ?? ""];
   requests++;
-  if (requests > 1) {
+  if (script && requests > 1) {
+    const batch = script[requests - 2];
+    const calls = body.messages.at(-1 - batch.length).tool_calls;
+    for (const [index, expected] of batch.entries()) {
+      const result = body.messages.at(index - batch.length);
+      if (result.role !== "tool" || result.tool_call_id !== calls[index].id ||
+          calls[index].function.name !== expected.name || !expected.result.test(result.content)) {
+        throw new Error("Mismatched workspace result");
+      }
+    }
+  } else if (requests > 1) {
     const result = body.messages.at(-1);
     const call = body.messages.at(-2).tool_calls[0];
     if (result.role !== "tool" || result.tool_call_id !== call.id ||
@@ -33,16 +66,22 @@ globalThis.fetch = async (url, init) => {
         };
         controller.enqueue(Buffer.from("data: " + JSON.stringify(data) + "\n\n"));
       }
-      if (scenario && ["echo", "repeat", "truncated", "invalid", "limit", "interrupt"].includes(scenario)
-          && (requests === 1 || scenario === "repeat" || scenario === "limit")) {
+      const batch = script?.[requests - 1];
+      if (batch || (scenario && ["echo", "repeat", "truncated", "invalid", "limit", "interrupt"].includes(scenario)
+          && (requests === 1 || scenario === "repeat" || scenario === "limit"))) {
         if (body.tools[0].function.name !== "echo") throw new Error("Missing echo");
+        if (scenario === "denied" && body.tools.length !== 2) throw new Error("Unexpected write access");
         const value = "value-" + (scenario === "repeat" ? 1 : requests);
         const args = scenario === "invalid" ? '{"value":"partial"' : JSON.stringify({ value });
         const call = { index: 0, type: "function", id: "id-" + requests,
           function: { name: "echo", arguments: args } };
+        const tool_calls = batch?.map(({ name, args }, index) => ({
+          index, type: "function", id: "call-" + requests + "-" + index,
+          function: { name, arguments: JSON.stringify(args) },
+        })) ?? [call];
         const data = { id: "response", model: body.model, choices: [{
-          index: 0, delta: { role: "assistant", tool_calls: [call] },
-          finish_reason: scenario === "truncated" ? "length" : scenario === "interrupt" ? null : "tool_calls",
+          index: 0, delta: { role: "assistant", tool_calls },
+          finish_reason: scenario === "truncated" || scenario === "partialWrite" ? "length" : scenario === "interrupt" ? null : "tool_calls",
         }], usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } };
         controller.enqueue(Buffer.from("data: " + JSON.stringify(data) + "\n\ndata: [DONE]\n\n"));
         controller.close();

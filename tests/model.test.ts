@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,8 @@ async function run(scenario: string, ...args: string[]) {
   const home = mkdtempSync(join(tmpdir(), "rill-model-"));
   try {
     symlinkSync(process.execPath, join(home, "node"));
+    const workspace = join(home, "work");
+    if (args.includes("--workspace")) mkdirSync(workspace);
     const child = spawn(fileURLToPath(new URL("../rill", import.meta.url)), ["model", ...args], {
       cwd: home, timeout: 10000,
       env: {
@@ -28,7 +30,14 @@ async function run(scenario: string, ...args: string[]) {
     child.stdin.end("private prompt");
     const code = await new Promise(resolve => child.on("close", resolve));
     assert.doesNotMatch(err + out, /first-key|second-key|private prompt/);
-    assert.deepEqual(readdirSync(home), ["node"]);
+    if (args.includes("--workspace")) {
+      assert.deepEqual(readdirSync(home), ["node", "work"]);
+      assert.deepEqual(readdirSync(workspace), scenario === "workspace" ? ["sample.txt"] : []);
+      if (scenario === "workspace") assert.equal(readFileSync(join(workspace, "sample.txt"), "utf8"), "green");
+      assert.doesNotMatch(err, /sample.txt|blue|green/);
+    } else {
+      assert.deepEqual(readdirSync(home), ["node"]);
+    }
     return { code, out, err };
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -101,3 +110,48 @@ for (const [scenario, modelCalls, toolCalls, diagnostic] of [
     assert.match(report.error, diagnostic);
   });
 }
+
+test("a truncated response cannot write even when its final JSON looks complete", async () => {
+  const { code, err } = await run("partialWrite", "--workspace", "work", "--allow-write");
+  assert.equal(code, 1, err);
+  const report = JSON.parse(err);
+  assert.equal(report.toolCalls, 0);
+  assert.deepEqual(report.toolResults, []);
+  assert.match(report.error, /Incomplete/);
+});
+
+const sandbox = { skip: !existsSync("/usr/bin/bwrap") && "Bubblewrap unavailable" };
+test("the terminal pairs write, read, edit, read again and bash with verified results", sandbox, async () => {
+  const { code, err, out } = await run("workspace", "--workspace", "work", "--allow-write",
+    "--allow-bash", "grep -x green sample.txt");
+  assert.equal(code, 0, err);
+  assert.equal(out, "first second");
+  const report = JSON.parse(err);
+  assert.equal(report.modelCalls, 6);
+  assert.equal(report.toolCalls, 5);
+  assert.deepEqual(report.toolResults.at(-1), { name: "bash", status: "ok", exitCode: 0 });
+});
+
+for (const [scenario, statuses, args] of [
+  ["denied", ["blocked"], []],
+  ["traversal", ["error"], ["--allow-write"]],
+  ["malformed", ["blocked", "blocked"], ["--allow-write"]],
+  ["failed", ["error", "blocked"], ["--allow-write", "--allow-bash", "exit 7"]],
+] as const) {
+  test(scenario + " returns paired errors without a successful write", scenario === "failed" ? sandbox : {}, async () => {
+    const { code, err, out } = await run(scenario, "--workspace", "work", ...args);
+    assert.equal(code, 1, err);
+    assert.equal(out, "first second", err);
+    const report = JSON.parse(err);
+    assert.equal(report.reason, "error");
+    assert.equal(report.modelCalls, 2);
+    assert.equal(report.toolCalls, 0);
+    assert.deepEqual(report.toolResults.map((r: { status: string }) => r.status), statuses);
+    if (scenario === "failed") assert.equal(report.toolResults[0].exitCode, 7);
+  });
+}
+
+test("write or bash grants without a workspace are rejected before contacting a model", async () => {
+  assert.equal((await run("ok", "--allow-write")).code, 2);
+  assert.equal((await run("ok", "--allow-bash", "echo ok")).code, 2);
+});

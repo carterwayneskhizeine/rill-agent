@@ -8,7 +8,7 @@ Personal memory is not part of Phase 1. Do not add a memory database, automatic 
 
 ### Implementation status
 
-The [independent terminal](cli.md#independent-terminal) implements Steps 1 and 2. Steps 3–6 await owner approval under [AGENTS.md](../AGENTS.md).
+The [independent terminal](cli.md#independent-terminal) implements Steps 1–3. Steps 4–6 await owner approval under [AGENTS.md](../AGENTS.md).
 
 ### Proposed build order
 
