@@ -30,7 +30,12 @@ The [Skills guide](https://docs.pi.dev/latest/skills) describes how Pi presents 
 
 Pi loads extension code inside its own process. The [extension guide](https://docs.pi.dev/latest/extensions) explains why the developer needs to trust that code. The [package guide](https://docs.pi.dev/latest/packages) covers project trust and how to try a package for one invocation.
 
-Read on 2026-12-28: Pi's `packages/coding-agent/src/core/resource-loader.ts` discovers project context files; `core/skills.ts` exports `loadSkillsFromDir`, `loadSkills` and `formatSkillsForPrompt`. The exported formatter renders an XML catalog with name, description and location and directs the model to load matching files. Rill reuses the public `parseFrontmatter` export but does not use these discovery or formatter APIs: its own loader enforces approved scopes, bounded reads and link checks, and exposes a separate Skill tool rather than granting general file access to the user's Skill directories. See [Rill's resource policy](../../cli.md#project-instructions-and-skills).
+The local Pi source and the installed npm package agree on the public exports below. See the [Rill harness](../../architecture.md#implementation-boundaries) for the APIs Rill uses.
+
+- [Frontmatter parsing](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/utils/frontmatter.ts) splits YAML and body text. The generic type describes the expected fields. A YAML number can still reach the caller as a name.
+- [Skill discovery](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/skills.ts) keeps the name and description validators private. Pi can use a directory name for a missing name and accept invalid names or long descriptions with warnings. Even with defaults disabled, `loadSkills` and `loadSkillsFromDir` can follow links and read whole files, including standalone Markdown files in a scan root.
+- `formatSkillsForPrompt` puts the file location in the catalog and asks for absolute paths even in indirect mode. Rill accepts a Skill name and an optional relative resource path.
+- [Project context loading](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/resource-loader.ts) through `loadProjectContextFiles` checks the agent directory, ancestor directories and additional filenames such as `AGENTS.override.md`. `DefaultResourceLoader` also manages settings, extensions and other resources outside [Rill’s approved scope](../../cli.md#project-instructions-and-skills).
 
 ## Skill management candidates
 

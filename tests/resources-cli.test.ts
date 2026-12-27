@@ -448,3 +448,19 @@ test("compaction sends no earlier Skill body or resource result to the summary m
   assert.match(sessionText(run), /BODY_ALPHA/);
   assert.match(sessionText(run), /NOTE_ALPHA/);
 });
+
+test("discovery and each skill call open SKILL.md once", { skip: spawnSync("strace", ["-V"]).status !== 0 }, t => {
+  const run = tree(t);
+  addSkill(join(run.workspace, ".agents", "skills", "alpha"), {
+    name: "alpha", body: "BODY_ALPHA", files: { "references/note.md": "NOTE_ALPHA" },
+  });
+  const trace = join(run.home, "opens.log");
+  const result = spawnSync("strace", [
+    "-f", "-e", "trace=open,openat", "-o", trace, rill, "model", "--model", "deepseek/deepseek-flash",
+    "--workspace", run.workspace, "--trust-project", "RESOURCE",
+  ], { cwd: run.home, env: baseEnv(run), encoding: "utf8", timeout: 15000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /RESOURCE_DONE HAS_NOTE/);
+  const opens = readFileSync(trace, "utf8").split("\n").filter(line => line.includes('/SKILL.md"'));
+  assert.equal(opens.length, 3, opens.join("\n"));
+});

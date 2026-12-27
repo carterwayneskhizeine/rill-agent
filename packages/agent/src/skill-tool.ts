@@ -1,6 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { obj, opt, str } from "@earendil-works/pi-schema";
-import { listSkillResources, loadSkillBody, loadSkillResource, verifySkill, type DiscoveredSkill } from "./resources.ts";
+import { listSkillResources, loadSkillBody, loadSkillResource, type DiscoveredSkill } from "./resources.ts";
 
 const parameters = obj({
   name: str({
@@ -33,36 +33,29 @@ export function createSkillTool(options: { skills: readonly DiscoveredSkill[]; p
         if (!loaded.has(name)) {
           throw new Error(`Load Skill "${name}" once before reading its bundled files.`);
         }
-        verifySkill(skill);
         const text = await loadSkillResource(skill, resource, signal);
         return {
           content: [{ type: "text", text: `Skill resource: ${skill.name}/${resource}\n\n${text}` }],
           details: { skill: skill.name, source: skill.source, resource },
         };
       }
-      verifySkill(skill);
+      const body = loadSkillBody(skill);
       const resourcesList = listSkillResources(skill);
-      if (loaded.has(name) || options.preloaded === name) {
+      const lines: string[] = [];
+      const alreadyLoaded = loaded.has(name);
+      if (alreadyLoaded) {
         const notice = options.preloaded === name
           ? `Skill "${name}" is selected for this turn; its instructions are already in the system prompt. Do not load it again.`
           : `Skill "${name}" was already loaded in this turn.`;
-        const lines = [notice];
-        if (resourcesList.length) {
-          lines.push("", "Bundled resources (read only the files you need with the skill tool's resource field):");
-          for (const item of resourcesList) lines.push(`- ${item}`);
-        }
-        return {
-          content: [{ type: "text", text: lines.join("\n") }],
-          details: { skill: skill.name, source: skill.source },
-        };
+        lines.push(notice);
+      } else {
+        loaded.add(name);
+        lines.push(`Skill: ${skill.name}`, `Source: ${skill.source}`, "", body);
       }
-      const body = loadSkillBody(skill);
-      loaded.add(name);
-      const lines = [`Skill: ${skill.name}`, `Source: ${skill.source}`, "", body];
       if (resourcesList.length) {
         lines.push("", "Bundled resources (read only the files you need with the skill tool's resource field):");
         for (const item of resourcesList) lines.push(`- ${item}`);
-      } else {
+      } else if (!alreadyLoaded) {
         lines.push("", "Bundled resources: none.");
       }
       return {

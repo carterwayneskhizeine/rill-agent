@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import type { FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { parseFrontmatter, type Skill, type SkillFrontmatter } from "@earendil-works/pi-coding-agent";
 
 export const PROJECT_INSTRUCTIONS_MAX_BYTES = 32 * 1024;
 export const SKILL_MAX_BYTES = 32 * 1024;
@@ -19,14 +19,8 @@ const DIAGNOSTIC_MAX_COUNT = 100;
 
 export type SkillSource = "project" | "user" | "extra";
 
-export interface DiscoveredSkill {
-  name: string;
-  description: string;
+export interface DiscoveredSkill extends Pick<Skill, "name" | "description" | "baseDir" | "filePath"> {
   source: SkillSource;
-  /** Directory used to read the skill and its resources. */
-  baseDir: string;
-  /** Path to the skill's SKILL.md, used for reads. */
-  filePath: string;
   /** Short, readable path for the terminal and diagnostics. */
   displayPath: string;
 }
@@ -125,8 +119,9 @@ function readRegularFile(filePath: string, maxBytes: number, truncate: boolean):
       if (!read) break;
       offset += read;
     }
-    if (!truncate && offset > maxBytes) return { ok: false, reason: `File exceeds the ${formatLimit(maxBytes)} limit.` };
-    if (!truncate && stat.size > maxBytes) return { ok: false, reason: `File exceeds the ${formatLimit(maxBytes)} limit.` };
+    if (!truncate && (offset > maxBytes || stat.size > maxBytes)) {
+      return { ok: false, reason: `File exceeds the ${formatLimit(maxBytes)} limit.` };
+    }
     let data = buffer.subarray(0, Math.min(offset, maxBytes));
     const truncated = truncate && (offset > maxBytes || stat.size > maxBytes);
     if (data.includes(0)) return { ok: false, reason: "Expected a UTF-8 text file." };
@@ -183,7 +178,8 @@ function openSkillDirectory(path: string): number {
 function readDirectoryEntries(path: string) {
   const fd = openSkillDirectory(path);
   try {
-    return readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true });
+    return readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true })
+      .sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
   } finally {
     closeSync(fd);
   }
@@ -207,26 +203,21 @@ function readSkillFile(baseDir: string, relative: string, maxBytes: number): Bou
   }
 }
 
-interface SkillFrontmatter {
-  name: string;
-  description: string;
-  body: string;
-}
+type ParsedSkill = Pick<Skill, "name" | "description"> & { body: string };
 
 function cleanText(value: string) {
   return value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function parseSkill(text: string): { ok: true; value: SkillFrontmatter } | { ok: false; reason: string } {
-  let frontmatter: Record<string, unknown>;
-  let body: string;
+function parseSkill(text: string): { ok: true; value: ParsedSkill } | { ok: false; reason: string } {
+  let parsed;
   try {
-    const parsed = parseFrontmatter<Record<string, unknown>>(text);
-    frontmatter = parsed.frontmatter;
-    body = parsed.body;
+    parsed = parseFrontmatter<SkillFrontmatter>(text);
   } catch {
     return { ok: false, reason: "Invalid YAML frontmatter." };
   }
+  // Pi parses YAML but does not check the runtime types of its fields.
+  const { frontmatter, body } = parsed;
   if (typeof frontmatter !== "object" || frontmatter === null || Array.isArray(frontmatter)) {
     return { ok: false, reason: "Invalid YAML frontmatter." };
   }
@@ -249,12 +240,11 @@ function parseSkill(text: string): { ok: true; value: SkillFrontmatter } | { ok:
   return { ok: true, value: { name, description: cleanText(rawDescription), body } };
 }
 
-function existsWithoutFollowing(path: string) {
+function tryLstat(path: string) {
   try {
-    lstatSync(path);
-    return true;
+    return lstatSync(path);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -265,7 +255,7 @@ function loadProjectInstructions(workspace: { root: FileHandle; path: string } |
   const display = (file: string) => join(workspace.path, file);
   const pinned = (file: string) => `/proc/self/fd/${workspace.root.fd}/${file}`;
   if (!trustProject) {
-    const file = candidates.find(candidate => existsWithoutFollowing(pinned(candidate)));
+    const file = candidates.find(candidate => tryLstat(pinned(candidate)));
     return file ? { state: "untrusted", file, path: display(file) } : { state: "none" };
   }
   for (const file of candidates) {
@@ -300,21 +290,10 @@ type LocatedScope =
 function locateScope(scope: SkillScope): LocatedScope {
   let path = scope.root;
   let display = scope.displayBase;
-  for (const segment of scope.segments) {
-    const next = join(path, segment);
-    const nextDisplay = join(display, segment);
-    let info;
-    try {
-      info = lstatSync(next);
-    } catch (error) {
-      return { ok: false, reason: errorCode(error) === "ENOENT" ? "missing" : "invalid", path: nextDisplay };
-    }
-    if (info.isSymbolicLink()) return { ok: false, reason: "symlink", path: nextDisplay };
-    if (!info.isDirectory()) return { ok: false, reason: "invalid", path: nextDisplay };
-    path = next;
-    display = nextDisplay;
-  }
-  if (!scope.segments.length) {
+  // An explicit directory has no child segments. Check the directory itself.
+  for (const segment of scope.segments.length ? scope.segments : [""]) {
+    path = join(path, segment);
+    display = join(display, segment);
     let info;
     try {
       info = lstatSync(path);
@@ -408,7 +387,6 @@ function scanSkillContainer(directory: string, displayDirectory: string, source:
     addDiagnostic(context, "skipped", "Cannot read skills directory.", displayDirectory);
     return;
   }
-  entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
   for (const entry of entries) {
     if (context.limitReached) return;
     if (++context.visited > SKILL_SCAN_MAX_ENTRIES) {
@@ -462,22 +440,14 @@ function scanScope(scope: SkillScope, context: DiscoveryContext) {
     return;
   }
   // A scope root may itself be a single skill directory.
-  const rootSkill = join(located.rootPath, "SKILL.md");
-  if (existsWithoutFollowing(rootSkill)) {
-    let info;
-    try {
-      info = lstatSync(rootSkill);
-    } catch {
-      info = undefined;
-    }
-    if (info?.isSymbolicLink()) {
-      addDiagnostic(context, "symlink", "Ignored symbolic link SKILL.md.", join(located.displayPath, "SKILL.md"));
-      return;
-    }
-    if (info?.isFile()) {
-      loadSkillCandidate({ baseDir: located.rootPath, displayDir: located.displayPath }, scope.source, context);
-      return;
-    }
+  const info = tryLstat(join(located.rootPath, "SKILL.md"));
+  if (info?.isSymbolicLink()) {
+    addDiagnostic(context, "symlink", "Ignored symbolic link SKILL.md.", join(located.displayPath, "SKILL.md"));
+    return;
+  }
+  if (info?.isFile()) {
+    loadSkillCandidate({ baseDir: located.rootPath, displayDir: located.displayPath }, scope.source, context);
+    return;
   }
   scanSkillContainer(located.rootPath, located.displayPath, scope.source, 0, context);
 }
@@ -607,7 +577,6 @@ export function listSkillResources(skill: DiscoveredSkill): string[] {
     } catch {
       return;
     }
-    entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
     for (const entry of entries) {
       if (results.length >= SKILL_RESOURCE_LIST_MAX || ++visited > SKILL_RESOURCE_SCAN_MAX_ENTRIES) return;
       if (entry.name.startsWith(".") || entry.name === "node_modules") continue;

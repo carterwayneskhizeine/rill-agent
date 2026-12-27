@@ -44,7 +44,6 @@ test("OpenCode Go live acceptance follows project rules, selects a Skill, edits 
 
 - Follow these rules for every reply.
 - Include the exact rule token ${token} in your final reply.
-- When the user asks for a status report, use the status-report Skill and write report.txt with the write tool.
 - Do not modify files unless the user asks.
 `;
   writeFileSync(join(workspace, "AGENTS.md"), rule("RULE_ALPHA_111"));
@@ -99,7 +98,7 @@ test("OpenCode Go live acceptance follows project rules, selects a Skill, edits 
   const started = performance.now();
 
   const first = runModel([...common, "--allow-write", "--new-session"],
-    "Create a status report in report.txt using the status-report Skill. Follow the project rules and include the exact rule token in your final reply.",
+    "Create a status report in report.txt. Follow the project rules and include the exact rule token in your final reply.",
     "first.trace");
   assert.match(first.stdout, /RULE_ALPHA_111/);
   assert.ok(existsSync(reportPath), "Expected report.txt to be created");
@@ -112,6 +111,8 @@ test("OpenCode Go live acceptance follows project rules, selects a Skill, edits 
   assert.ok(first.report.toolResults.some((result: any) =>
     result.name === "skill" && result.status === "ok" && result.detail === "status-report (project)"),
     "Expected the model to load the status-report Skill");
+  assert.ok(first.report.toolResults.some((result: any) =>
+    result.name === "skill" && result.status === "ok" && result.detail === "status-report/references/format.md"));
   assert.ok(first.report.toolResults.some((result: any) => result.name === "write" && result.status === "ok"));
   const id = first.report.sessionId;
   assert.ok(id, "Expected a saved session ID");
@@ -123,7 +124,7 @@ test("OpenCode Go live acceptance follows project rules, selects a Skill, edits 
     assert.match(firstTurn[0].system, new RegExp(`<name>${name}</name>`), name);
   }
   for (const marker of ["SKILL_BODY_ONLY_MARK", "REFERENCE_MARKER_88", "MEETING_BODY_ONLY_MARK", "USER_SKILL_BODY_MARK", "DECOY_PI_BODY_MARK"]) {
-    assert.doesNotMatch(firstTurn[0].system, new RegExp(marker), marker);
+    assert.doesNotMatch(JSON.stringify(firstTurn[0]), new RegExp(marker), marker);
   }
   assert.ok(firstTurn.some(request => JSON.stringify(request.messages).includes("SKILL_BODY_ONLY_MARK")));
   assert.ok(firstTurn.some(request => JSON.stringify(request.messages).includes("REFERENCE_MARKER_88")));
@@ -141,6 +142,10 @@ test("OpenCode Go live acceptance follows project rules, selects a Skill, edits 
   assert.equal(second.report.resources.projectInstructions.bytes, rule("RULE_BETA_222").length);
   logged = requests().slice(beforeSecond);
   assert.equal(logged.length, second.report.modelCalls);
+  for (const request of logged) {
+    assert.doesNotMatch(JSON.stringify(request.messages.filter((message: { role: string }) => message.role === "tool")),
+      /SKILL_BODY_ONLY_MARK|REFERENCE_MARKER_88/);
+  }
   const secondSystem = logged.at(-1).system;
   assert.match(secondSystem, /RULE_BETA_222/);
   assert.doesNotMatch(secondSystem, /RULE_ALPHA_111/);

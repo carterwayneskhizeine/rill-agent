@@ -310,6 +310,8 @@ test("skill bodies, resources, metadata, tool execution and stale files stay bou
   writeFileSync(join(skillDir, "SKILL.md"), `---\nname: renamed\ndescription: Use alpha\n---\n\nBODY_NEW\n`);
   assert.throws(() => loadSkillBody(skill), /changed/);
   assert.throws(() => verifySkill(skill), /changed/);
+  await assert.rejects(tool.execute("renamed", { name: "alpha", resource: "references/note.md" }), /changed/);
+  await assert.rejects(preloaded.execute("renamed", { name: "alpha" }), /changed/);
   rmSync(skillDir, { recursive: true, force: true });
   assert.throws(() => loadSkillBody(skill), /does not exist/);
   await assert.rejects(tool.execute("id8", { name: "alpha" }, new AbortController().signal), /does not exist/);
@@ -361,4 +363,17 @@ test("a discovered Skill cannot follow a replaced ancestor outside its allowed d
   assert.deepEqual(listSkillResources(skill), []);
   const linkedExtra = join(scope, "group", "alpha");
   assert.equal(loadTurnResources({ home, extraDirs: [linkedExtra] }).skills.skills.length, 0);
+});
+
+test("Pi frontmatter parsing still requires explicit string fields for Rill Skills", async t => {
+  const { home } = await tempTree(t);
+  const dir = join(home, ".agents", "skills");
+  addSkill(join(dir, "missing"), { frontmatter: "description: No name" });
+  addSkill(join(dir, "numeric"), { frontmatter: "name: 123\ndescription: Numeric name" });
+  addSkill(join(dir, "list"), { frontmatter: "name: list\ndescription: [invalid]" });
+  addSkill(join(dir, "valid"), { frontmatter: "name: valid\ndescription: >-\n  Two\n  lines" });
+  const { skills, diagnostics } = loadTurnResources({ home, extraDirs: [] }).skills;
+  assert.deepEqual(skills.map(skill => skill.description), ["Two lines"]);
+  assert.deepEqual(diagnostics.map(item => item.message),
+    ["description is required.", "name is required.", "name is required."]);
 });
