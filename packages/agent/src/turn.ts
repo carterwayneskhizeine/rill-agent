@@ -43,6 +43,7 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest & { s
   const validators = new Map(tools.map(tool => [tool.name, compile(tool.parameters)]));
   const ids = new Set<string>();
   let previous: AgentToolCall[] = [];
+  const refusals = new Map<string, string>();
   let blocked: string | undefined;
   // Check the complete batch before Pi dispatches its first call.
   function checkBatch(message: AssistantMessage) {
@@ -84,7 +85,17 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest & { s
       ],
       { messages: [], tools },
       {
-        model: connection.selected, convertToLlm: messages => messages,
+        model: connection.selected,
+        // pi-coding-agent also declares CLI-only messages. Never send them.
+        convertToLlm: messages => messages.filter(m =>
+          m.role === "system" || m.role === "user" || m.role === "assistant" || m.role === "toolResult")
+          .map(message => {
+            // Pi can reject a schema before beforeToolCall and echo the raw
+            // arguments in its error. Send only Rill's refusal for that ID.
+            if (message.role !== "toolResult") return message;
+            const text = refusals.get(message.toolCallId);
+            return text ? { ...message, content: [{ type: "text" as const, text }] } : message;
+          }),
         identity: { client: "rill" }, sessionId: request.sessionId,
         toolExecution: "sequential",
         // Let Pi pair every call in a cancelled batch before stopping the loop.
@@ -98,6 +109,7 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest & { s
           const name = validators.has(event.toolName) ? event.toolName : "unknown";
           const exitCode = name === "bash" ? event.result.details?.exitCode : undefined;
           toolResults.push({ name, status, exitCode });
+          if (status === "blocked") refusals.set(event.toolCallId, blocked ?? "Invalid tool arguments.");
           if (event.isError) blocked ??= "Skipped because a previous tool in this batch failed.";
           else counts.toolCalls++;
         }

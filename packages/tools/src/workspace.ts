@@ -2,9 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
 import { isAbsolute, dirname } from "node:path";
-import { str } from "@earendil-works/pi-schema";
 
-export const filePath = str({ minLength: 1, description: "Relative file path inside the workspace without links or parent traversal." });
 const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const maxBytes = 8 * 1024 * 1024;
 
@@ -19,7 +17,8 @@ export async function withFile<T>(root: FileHandle, path: string, createParents:
     signal: AbortSignal | undefined, use: (file: string) => Promise<T>): Promise<T> {
   const parts = path.split("/");
   const leaf = parts.pop();
-  if (!path.isWellFormed() || isAbsolute(path) || path.includes("\0") || !leaf || leaf === "." || leaf === ".." || parts.includes("..")) {
+  if (!path.isWellFormed() || isAbsolute(path) || path.startsWith("file://") || path.startsWith("~/") || path === "~" ||
+       path.includes("\0") || !leaf || leaf === "." || leaf === ".." || parts.includes("..")) {
     throw new Error("Denied. Use a file path relative to the workspace without '..'.");
   }
   let dir = root;
@@ -50,8 +49,8 @@ export async function withFile<T>(root: FileHandle, path: string, createParents:
   }
 }
 
-function checkFile(info: { isFile(): boolean; nlink: number }) {
-  if (!info.isFile() || info.nlink !== 1) throw new Error("Denied. Use a regular file without links.");
+function checkFile(info: { isFile(): boolean; nlink: number | bigint }) {
+  if (!info.isFile() || Number(info.nlink) !== 1) throw new Error("Denied. Use a regular file without links.");
 }
 
 export async function readFile<T>(file: string, use: (handle: FileHandle, size: number) => Promise<T>) {
@@ -81,25 +80,34 @@ export function checkText(content: string) {
   }
 }
 
-// Replace only after a complete write. Check the actual file before reporting success.
-export async function writeText(file: string, content: string, signal?: AbortSignal, original?: string) {
-  checkText(content);
-  const info = await lstat(file).catch(error => {
+async function fileState(file: string) {
+  const info = await lstat(file, { bigint: true }).catch(error => {
     if (error.code !== "ENOENT") throw error;
   });
   if (info) checkFile(info);
+  return info;
+}
+
+// Replace only after a complete write. Check the actual file before reporting success.
+export async function writeText(file: string, content: string, signal?: AbortSignal, original?: string) {
+  checkText(content);
+  const info = await fileState(file);
   const temp = dirname(file) + "/.rill-" + randomUUID();
   signal?.throwIfAborted();
   const handle = await open(temp, "wx", 0o600);
   try {
     try {
       await handle.writeFile(content, { signal });
-      if (info) await handle.chmod(info.mode & 0o777);
+      if (info) await handle.chmod(Number(info.mode) & 0o777);
     } finally {
       await handle.close();
     }
     if (original !== undefined && await readText(file, signal) !== original) {
       throw new Error("File changed during edit. Read it again.");
+    }
+    const current = await fileState(file);
+    if (info?.ino !== current?.ino || info?.ctimeNs !== current?.ctimeNs) {
+      throw new Error("File changed during write. Read it again.");
     }
     signal?.throwIfAborted();
     await rename(temp, file);

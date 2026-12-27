@@ -8,7 +8,7 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 ## Pi and candidate extensions
 
-[Pi](pi/README.md) provides npm packages for the [Rill harness](../architecture.md#implementation-boundaries).
+The [Rill harness](../architecture.md#implementation-boundaries) uses the public npm exports of [Pi AI](https://www.npmjs.com/package/@earendil-works/pi-ai), [Pi agent-core](https://www.npmjs.com/package/@earendil-works/pi-agent-core), [Pi Schema](https://www.npmjs.com/package/@earendil-works/pi-schema) and [Pi coding-agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent).
 
 | Notes | Public source | Read | What to investigate |
 |---|---|---|---|

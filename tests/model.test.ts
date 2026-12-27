@@ -176,6 +176,10 @@ for (const [scenario, statuses, args] of [
   ["denied", ["blocked"], []],
   ["traversal", ["error"], ["--allow-write"]],
   ["malformed", ["blocked", "blocked"], ["--allow-write"]],
+  ["invalidTimeout", ["blocked", "blocked"], ["--allow-write", "--allow-bash", "echo ok"]],
+  ["invalidEdit", ["blocked", "blocked"], ["--allow-write"]],
+  ["invalidRange", ["blocked", "blocked"], ["--allow-write"]],
+  ["unauthorized", ["error", "blocked"], ["--allow-write", "--allow-bash", "echo ok"]],
   ["failed", ["error", "blocked"], ["--allow-write", "--allow-bash", "exit 7"]],
 ] as const) {
   test(scenario + " returns paired errors without a successful write", scenario === "failed" ? sandbox : {}, async () => {

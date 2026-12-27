@@ -1,12 +1,14 @@
 # Workspace tools
 
-The [terminal](../cli/src/terminal.ts) opens one workspace and selects tools for one turn. The [agent loop](../agent/src/turn.ts) checks the batch and dispatches tools sequentially. The [terminal guide](../../docs/cli.md#workspace-tools) describes grants, platform requirements, limits and a runnable example.
+The [terminal](../cli/src/terminal.ts) loads the [tool set](src/index.ts) only for a workspace turn. Rill selects four individual factories from `@earendil-works/pi-coding-agent` so a grant cannot enable unrelated tools. See the [terminal guide](../../docs/cli.md#workspace-tools) for permissions, platform requirements and an example.
+
+## What the adapters enforce
+
+- [File tools](src/files.ts) use Pi's descriptions and schemas with narrower workspace constraints. Pi reads ranges, truncates text, queues mutations, computes edits and preserves the BOM and line endings. Rill requires a unique literal match before Pi can try a fuzzy match. Rill validates UTF-8 and rejects binary data even outside the requested range.
+- [Workspace operations](src/workspace.ts) check the original relative path before Pi can expand or normalize it. Each invocation binds Pi's operations to the checked file under an open directory. Pi resolves mutation queue keys with `realpath`, so Rill supplies a virtual path below a non-directory. Resolving a queue key cannot follow a user link. Rill checks the target before replacing it, compares the original text for edits and verifies the saved bytes. These checks detect changes before rename but cannot lock out another process between the last check and rename.
+- [Bash operations](src/bash.ts) start Bubblewrap with a descriptor for the workspace. Pi's default output handler persists oversized output on the host. Rill therefore sends only the tail selected by Pi's `truncateTail` to that handler. Pi formats the command result and returns a structured exit code.
+- The [turn](../agent/src/turn.ts) checks uncoerced arguments with Pi Schema. The [optional argument regression](../../postmortem/002-optional-tool-arguments.md) explains why read and Bash disable strict sampling at the provider.
 
 ## Source and license
 
-Rill adapts [Pi coding-agent tools](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/src/core/tools) under the [MIT license](LICENSE). The [reference index](../../docs/reference/README.md#pi-and-candidate-extensions) records the reading date. Rill uses Pi Schema and the agent's tool interface directly and omits the extension host and UI renderers.
-
-- [read.ts](src/read.ts) retains Pi's streaming text range selection. [truncate.ts](src/truncate.ts) retains the head and tail limits for text and shell output.
-- [write.ts](src/write.ts) and [edit.ts](src/edit.ts) use [workspace.ts](src/workspace.ts) for directory traversal, temporary files, replacement and verification. [edit-diff.ts](src/edit-diff.ts) adapts Pi's multi-edit and line ending logic with exact matches only.
-- [bash.ts](src/bash.ts) adapts Pi's shell execution, cancellation, deadline and exit handling. Rill supplies the command grants, Bubblewrap invocation and bounded in-memory output.
-- [tools.test.ts](test/tools.test.ts) adapts [Pi's tool tests](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/test/tools.test.ts) to Node's test runner and exercises Rill's permission checks.
+The runtime imports [Pi's published tools](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) through the package root. The [tests](test/tools.test.ts) include adaptations of [Pi's tool tests](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/test/tools.test.ts) under the [MIT license](LICENSE). The [reference index](../../docs/reference/README.md#pi-and-candidate-extensions) records the reading date.

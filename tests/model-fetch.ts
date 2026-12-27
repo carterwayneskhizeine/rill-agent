@@ -10,6 +10,22 @@ const scripts: Record<string, { name: string; args: object; result: RegExp }[][]
     [{ name: "read", args: { path }, result: /^green$/ }],
     [{ name: "bash", args: { command: "grep -x green sample.txt" }, result: /^green\s*$/ }],
   ],
+  invalidTimeout: [[
+    { ...write, result: /Invalid/ },
+    { name: "bash", args: { command: "echo ok", timeout: 61 }, result: /Invalid/ },
+  ]],
+  invalidEdit: [[
+    { ...write, result: /Invalid/ },
+    { name: "edit", args: { path, edits: [{ oldText: "", newText: "x" }] }, result: /Invalid/ },
+  ]],
+  invalidRange: [[
+    { ...write, result: /Invalid/ },
+    { name: "read", args: { path, offset: 1.5 }, result: /Invalid/ },
+  ]],
+  unauthorized: [[
+    { name: "bash", args: { command: "echo ok; echo more" }, result: /Denied/ },
+    { ...write, result: /Skipped/ },
+  ]],
   partialWrite: [[write]],
   denied: [[{ ...write, result: /Denied/ }]],
   traversal: [[{ ...write, args: { ...write.args, path: "../escape" }, result: /Denied/ }]],
@@ -25,6 +41,15 @@ const scripts: Record<string, { name: string; args: object; result: RegExp }[][]
 globalThis.fetch = async (url, init) => {
   const request = new Request(url, init);
   const body = await request.json();
+  if (process.env.SCENARIO === "workspace") {
+    for (const { function: tool } of body.tools) {
+      // Pi strict sampling can turn omitted numbers into required nulls.
+      if (tool.name !== "read" && tool.name !== "bash") continue;
+      const expected = tool.name === "read" ? "path" : "command";
+      const required = tool.parameters.required;
+      if (required.length !== 1 || required[0] !== expected) throw new Error("Optional tool fields became required");
+    }
+  }
   const openCode = body.model === "deepseek-v4.1-flash";
   const key = openCode ? "second-key" : "first-key";
   if (request.headers.get("authorization") !== "Bearer " + key ||
@@ -46,7 +71,8 @@ globalThis.fetch = async (url, init) => {
     for (const [index, expected] of batch.entries()) {
       const result = body.messages.at(index - batch.length);
       if (result.role !== "tool" || result.tool_call_id !== calls[index].id ||
-          calls[index].function.name !== expected.name || !expected.result.test(result.content)) {
+          calls[index].function.name !== expected.name || /Received arguments:/.test(result.content) ||
+          !expected.result.test(result.content)) {
         throw new Error("Mismatched workspace result");
       }
     }

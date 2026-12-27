@@ -1,15 +1,13 @@
 // Adapted from Pi coding-agent's test/tools.test.ts. See ../LICENSE.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { link, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync, writeFileSync } from "node:fs";
+import { open, link, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openWorkspace } from "../src/index.ts";
 import { createBashTool } from "../src/bash.ts";
-import { createReadTool } from "../src/read.ts";
-import { createWriteTool } from "../src/write.ts";
-import { createEditTool } from "../src/edit.ts";
+import { createReadTool, createWriteTool, createEditTool } from "../src/files.ts";
 
 function getTextOutput(result: { content: { type: string; text?: string }[] }) {
   const block = result.content[0];
@@ -78,6 +76,7 @@ test("missing, overlapping, ambiguous or unchanged replacements leave the file u
   for (const edits of [
     [first, { oldText: "ALPHA", newText: "omega" }],
     [first, { oldText: "ha beta", newText: "omega" }],
+    [{ oldText: "alpha beta aaa ", newText: "fuzzy" }],
     [{ oldText: "aa", newText: "b" }],
     [{ oldText: "beta", newText: "beta" }],
   ]) {
@@ -94,7 +93,8 @@ test("absolute paths, traversal, directory links, file links and hard links gran
   await symlink(dir, join(workspace, "escape"));
   await symlink(outside, join(workspace, "link"));
   await link(outside, join(workspace, "hard"));
-  for (const path of [outside, "../outside", "new/../../outside", "escape/outside", "link", "hard"]) {
+  await mkdir(join(workspace, "directory"));
+  for (const path of ["directory", "file://" + outside, "~/outside", outside, "../outside", "new/../../outside", "escape/outside", "link", "hard"]) {
     await assert.rejects(read.execute("1", { path }), /Denied/);
     await assert.rejects(write.execute("2", { path, content: "changed" }), /Denied/);
     await assert.rejects(edit.execute("3", { path, edits: [{ oldText: "unchanged", newText: "changed" }] }), /Denied/);
@@ -108,6 +108,9 @@ test("absolute paths, traversal, directory links, file links and hard links gran
 test("only an exact authorized command can run", async t => {
   const { root } = await setup(t);
   const bash = createBashTool(root, ["echo ok"]);
+  for (const timeout of [0, -1, 61, NaN]) {
+    await assert.rejects(bash.execute("0", { command: "echo ok", timeout }), /timeout/);
+  }
   await assert.rejects(bash.execute("1", { command: "echo ok && echo more" }), /Denied/);
 });
 
@@ -127,6 +130,15 @@ test("bash has read-only workspace access, no host home, no parent secrets and b
   const long = await run("seq 1 4000");
   assert.match(getTextOutput(long), /Earlier output omitted/);
   assert.match(getTextOutput(long), /4000$/);
+  assert.equal(long.structuredContent.truncated, true);
+  assert.ok(!("full_output_path" in long.structuredContent));
+  const bytes = await run("printf '%0150000d' 42");
+  assert.equal(bytes.structuredContent.truncated, true);
+  assert.ok(!("full_output_path" in bytes.structuredContent));
+  assert.match(getTextOutput(bytes), /42$/);
+  assert.ok(Buffer.byteLength(getTextOutput(bytes)) <= 50 * 1024 + 32);
+  assert.equal((await run("touch /tmp/rill-private")).isError, false);
+  assert.equal((await run("test ! -e /tmp/rill-private")).isError, false);
 });
 
 test("timeout and cancellation stop bash even when a background process holds a pipe", sandbox, async t => {
@@ -137,3 +149,48 @@ test("timeout and cancellation stop bash even when a background process holds a 
   setTimeout(() => controller.abort(), 100);
   await assert.rejects(pending, { name: "AbortError" });
 });
+
+test("read rejects binary and invalid UTF-8 even beyond the selected range", async t => {
+  const { workspace, read } = await setup(t);
+  for (const byte of [0, 0xff]) {
+    await writeFile(join(workspace, "sample"), Buffer.from([65, 10, byte]));
+    await assert.rejects(read.execute("1", { path: "sample", limit: 1 }));
+  }
+});
+
+test("atomic replacement leaves an open reader on the original file", async t => {
+  const { workspace, write } = await setup(t);
+  const file = join(workspace, "sample");
+  await writeFile(file, "original");
+  const reader = await open(file);
+  try {
+    await write.execute("1", { path: "sample", content: "replacement" });
+    assert.equal(await reader.readFile("utf8"), "original");
+    assert.equal(await readFile(file, "utf8"), "replacement");
+  } finally {
+    await reader.close();
+  }
+});
+
+for (const action of ["write", "edit"]) {
+  test(action + " preserves a concurrent change and removes the temporary file", async t => {
+    const { workspace, write, edit } = await setup(t);
+    const path = "sample";
+    const file = join(workspace, path);
+    await writeFile(file, "original");
+    // Simulate another writer after the temporary file is filled, before rename.
+    const handle = await open(file);
+    const prototype = Object.getPrototypeOf(handle) as typeof handle;
+    await handle.close();
+    const fill = prototype.writeFile;
+    t.mock.method(prototype, "writeFile", async function (this: typeof handle, ...args: Parameters<typeof fill>) {
+      await fill.apply(this, args);
+      writeFileSync(file, "independent change");
+    });
+    const pending = action === "write" ? write.execute("1", { path, content: "replacement" })
+      : edit.execute("1", { path, edits: [{ oldText: "original", newText: "replacement" }] });
+    await assert.rejects(pending, /File changed/);
+    assert.equal(await readFile(file, "utf8"), "independent change");
+    assert.deepEqual(await readdir(workspace), [path]);
+  });
+}

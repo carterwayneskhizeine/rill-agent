@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
 import { piAdapter } from "../../ai/src/pi-model.ts";
-import { openWorkspace, workspaceTools } from "../../tools/src/index.ts";
+import { openWorkspace } from "../../tools/src/workspace.ts";
 
 const help = `Usage: rill model --list
        rill model [--model provider/id] [--workspace DIR [--allow-write] [--allow-bash COMMAND]...] [prompt]
@@ -67,8 +67,9 @@ async function main() {
   const cancel = () => controller.abort();
   process.on("SIGINT", cancel);
   try {
+    const tools = root ? (await import("../../tools/src/index.ts")).workspaceTools(root, write, commands) : [];
     const result = await runTurn(adapter, { model, prompt, systemPrompt: process.env.RILL_SYSTEM_PROMPT, sessionId: turn, signal: controller.signal },
-      delta => process.stdout.write(delta), root ? workspaceTools(root, write, commands) : []);
+      delta => process.stdout.write(delta), tools);
     console.error(JSON.stringify({ turn, model, elapsedMs: Math.round(performance.now() - start), ...result }));
     return result.reason === "stop" ? 0 : result.reason === "aborted" ? 130 : 1;
   } finally {

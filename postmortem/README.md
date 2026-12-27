@@ -27,3 +27,4 @@ Use these headings; omit a field only when it does not apply.
 | ID | Incident | Area | Status |
 |---|---|---|---|
 | [001](001-model-access.md) | Missing provider routing ID and a misdirected test credential | Model access | Routing resolved, credential rotation unconfirmed |
+| [002](002-optional-tool-arguments.md) | Optional tool arguments became required in model requests | Workspace tools | Resolved for the tested DeepSeek request |
