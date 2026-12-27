@@ -4,11 +4,11 @@
 
 The first release is a TypeScript terminal assistant that can talk to a model, execute tools, maintain a conversation, and stop or recover from ordinary failures. Rill owns the agent loop and session. It reuses existing code where that helps the owner understand and build the harness. The [implementation boundaries](architecture.md#implementation-boundaries) define what to bring over from Pi and what to keep in Rill.
 
-Personal memory is not part of Phase 1. Do not connect the existing memory extension or add a memory database, automatic memory extraction, semantic search, Skill learning, background jobs, multi-agent orchestration, or extra clients to complete the harness.
+Personal memory is not part of Phase 1. Do not add a memory database, automatic memory extraction, semantic search, Skill learning, background jobs, multi-agent orchestration, or extra clients to complete the harness.
 
 ### Implementation status
 
-The [independent terminal](cli.md#independent-terminal) implements Steps 1 and 2. Steps 3–6 await owner approval under [AGENTS.md](../AGENTS.md). The [Pi terminal](cli.md#pi-terminal) and earlier experiments remain available for comparison.
+The [independent terminal](cli.md#independent-terminal) implements Steps 1 and 2. Steps 3–6 await owner approval under [AGENTS.md](../AGENTS.md).
 
 ### Proposed build order
 
@@ -21,7 +21,7 @@ Each step extends the same runnable terminal. Use selected Pi source and the mod
 | 3. Tools | Bring over the useful Pi file and shell tools and adapt their execution to Rill's workspace and permissions. | Read, write or edit a disposable file, run a check, and inspect the actual result. Reject malformed arguments and actions outside the granted scope. Do not report execution when a tool fails. |
 | 4. Sessions | Use the relevant Pi session and transcript logic to start, resume and switch conversations through Rill. | Restart the terminal and resume with the right messages, tool results and model selection. A new session receives neither history from another session nor a one-time permission. |
 | 5. Context and compaction | Assemble project instructions, history and tools for each model request. Adapt Pi's context and compaction logic rather than rewriting it indiscriminately. | Force a small context limit. Inspect the actual request, retain the present goal and unresolved tool calls, and stop if the compacted request still does not fit. |
-| 6. Harness acceptance | Run one conversation and one small coding task end to end in the independent terminal, using the basic interface needed to select a model, inspect progress, and cancel. | Pass the scenarios below through the actual entry point with the old Pi terminal and the personal knowledge store disabled. Test a live model as well as scripted failures. |
+| 6. Harness acceptance | Run one conversation and one small coding task end to end in the independent terminal, using the basic interface needed to select a model, inspect progress, and cancel. | Pass the scenarios below through the actual entry point without a personal knowledge store. Test a live model as well as scripted failures. |
 
 ### Acceptance scenarios
 
@@ -34,23 +34,11 @@ Use a disposable workspace and synthetic inputs. The terminal must run without i
 
 Phase 1 is complete when the same Rill-owned harness passes these checks without a personal memory store. It is not measured by retrieval accuracy or the number of integrations.
 
-### Initial engineering trials
-
-These completed experiments provide comparison cases. Run them separately from the harness using temporary profiles and synthetic records. Keep personal data, credentials and raw transcripts outside the repository.
-
-#### Trial 1: Memory in the existing Pi CLI
-
-The [memory report](../experiments/memory/README.md) covers the Pi extension, Markdown and SQLite retrieval, corrections, deletion and stale context. Keep the fixtures and storage checks for later memory work. The independent harness does not load the memory extension.
-
-#### Trial 2: Durable work and scheduling
-
-The [durable work report](../experiments/durable/README.md) covers the experimental Pi durable runtime. Keep its crash, conflicting write, cancellation and deadline cases for later persistent work.
-
 ## Next capabilities
 
 Once the harness passes Phase 1, choose the next work based on its actual use.
 
-- Personal knowledge, cross-session recall, correction, forgetting and automatic memory learning. Revisit the storage and retrieval choices when development of this capability begins; the [memory trials](#initial-engineering-trials) remain available.
+- Personal knowledge, cross-session recall, correction, forgetting and automatic memory learning. Revisit the storage and retrieval choices when development of this capability begins.
 - Skills, MCP integrations and delegated coding work.
 - Planning, independently running tasks, restart recovery and scheduled follow-ups.
 - Additional clients, messaging channels, and device inputs.

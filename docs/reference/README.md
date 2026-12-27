@@ -8,11 +8,11 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 ## Pi and candidate extensions
 
-[Pi](pi/README.md) provides source for the [Rill harness](../architecture.md#implementation-boundaries) and a working terminal comparison. The extension notes describe published capabilities. See the [trial reports](../phase.md#initial-engineering-trials) for the specific tests Rill ran.
+[Pi](pi/README.md) provides source for the [Rill harness](../architecture.md#implementation-boundaries).
 
 | Notes | Public source | Read | What to investigate |
 |---|---|---|---|
-| [Pi](pi/README.md) | [Pi documentation](https://docs.pi.dev/latest) and [source](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) | 2026-12-27 | [Pi AI](https://github.com/earendil-works/pi/tree/main/packages/ai) model discovery and streaming, [agent loop](https://github.com/earendil-works/pi/tree/main/packages/agent), packaging, extension events, Skill discovery, trust, and the [memory trial](../../experiments/memory/README.md). |
+| [Pi](pi/README.md) | [Pi documentation](https://docs.pi.dev/latest) and [source](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) | 2026-12-27 | [Pi AI](https://github.com/earendil-works/pi/tree/main/packages/ai) model discovery and streaming, [agent loop](https://github.com/earendil-works/pi/tree/main/packages/agent), packaging, extension events, Skill discovery and trust. |
 | [pi-hermes-memory](pi-hermes-memory/README.md) | [Package description](https://pi.dev/packages/pi-hermes-memory) | 2026-12-18 | How memory and procedures carry over between tasks and projects. |
 | [@bacnh85/pi-selfskills](pi-selfskills/README.md) | [Package description](https://pi.dev/packages/@bacnh85/pi-selfskills) | 2026-12-18 | How to validate, update, and restore a Skill while protecting unrelated files. |
 | [LazyPi](lazypi/README.md) | [LazyPi repository](https://github.com/robzolkos/LazyPi) | 2026-12-18 | Compare catalog entries against memory, progress, and recovery needs. |
@@ -23,7 +23,7 @@ The detailed source readings of Pi, Hermes Agent, and Orca are included in their
 
 | Notes | Public source | Read | Relevance to Rill |
 |---|---|---|---|
-| [Pi current source reading](pi/README.md#current-source-reading) | [Pi repository](https://github.com/earendil-works/pi) and [pi-durable source and examples](https://github.com/earendil-works/pi/tree/main/packages/durable) | 2026-12-25 | Native MCP, the [durable work trial](../../experiments/durable/README.md), telemetry, evaluation, and extension boundaries. |
+| [Pi current source reading](pi/README.md#current-source-reading) | [Pi repository](https://github.com/earendil-works/pi) and [pi-durable source and examples](https://github.com/earendil-works/pi/tree/main/packages/durable) | 2026-12-25 | Native MCP, durable execution, telemetry, evaluation, and extension boundaries. |
 | [Letta Code local model adapter](https://github.com/letta-ai/letta-code/tree/main/src/backend/dev) | [Letta Code source](https://github.com/letta-ai/letta-code) | 2026-12-27 | Uses Pi AI as a library, translates its own model requests and events, and keeps local agent execution separate from the provider. Apache 2.0. |
 | [OpenClaw runtime](https://github.com/openclaw/openclaw/blob/main/docs/concepts/agent-runtimes.md) | [OpenClaw source](https://github.com/openclaw/openclaw) and [runtime change log](https://github.com/openclaw/openclaw/blob/main/CHANGELOG/2026.5.22.md) | 2026-12-27 | Internalized the former Pi runtime and separates model providers, harnesses and channels. A source reference, not an additional dependency. |
 | [Pi internals](pi/README.md#prior-source-reading) | [Pi repository](https://github.com/earendil-works/pi) | 2026-12-11 | Where the model adapters, agent loop, and coding tools fit. |

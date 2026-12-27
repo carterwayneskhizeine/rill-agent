@@ -13,7 +13,7 @@ Use the [first-release scenarios](phase.md#acceptance-scenarios) to test the ind
 
 ## Harness checks
 
-Run each [roadmap step](phase.md#proposed-build-order) through the independent terminal without the Pi CLI installed or invoked. Reused Pi source and standalone Pi libraries are allowed; verify no memory extension or memory store is loaded. Use a scripted provider to reproduce failures and a live provider to assess model choices. Report the two results separately. For comparisons with the [Pi terminal](cli.md), use the same synthetic task, starting files, model and limits wherever possible. State any differences.
+Run each [roadmap step](phase.md#proposed-build-order) through the independent terminal without the Pi CLI installed or invoked. Reused Pi source and standalone Pi libraries are allowed; verify no memory extension or memory store is loaded. Use a scripted provider to reproduce failures and a live provider to assess model choices. Report the two results separately.
 
 From the first call, record the turn identifier, elapsed time, available usage counts and stop reason. As tools arrive, correlate calls with permissions, results and independently verified effects. Inspect the next request after a failure, cancellation or correction. Keep raw requests confined to disposable synthetic tests. Check that diagnostic output omits credentials and private content.
 
@@ -24,10 +24,6 @@ Record the task, starting data and code, model and runtime, tools, permissions, 
 For a failure, keep the incident and its regression evidence in the [postmortems](../postmortem/README.md). The [engineering guide](engineering.md) defines the checks for changes to shared logic, background work, and persisted state.
 
 A mock-up demonstrates an interaction, not an implemented capability. A successful trial demonstrates only the tested setup. Repeat comparable trials before interpreting differences as improvements.
-
-## Initial engineering trials
-
-Run the two [initial engineering trials](phase.md#initial-engineering-trials) separately. Use the same synthetic inputs for repeated runs, and record the runtime interfaces used, the commands that reproduce the result, the actual pass or failure of each criterion, and any checks not run. For memory, compare original Pi and Pi with the extension in fresh sessions; distinguish tests of the data store from a model's ability to use it. For durable work, verify effects independently of the task transcript and terminate the worker process at a controlled boundary before reopening its storage. A runtime test that only exits normally is not a crash-recovery test.
 
 ## Memory retrieval
 

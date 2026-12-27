@@ -1,10 +1,10 @@
 # Engineering practices
 
-These practices govern development of the planned assistant and its experiments. They do not add features to the [first-release scope](phase.md). Follow [AGENTS.md](../AGENTS.md) for decisions and repository workflow.
+These practices govern development of the planned assistant. They do not add features to the [first-release scope](phase.md). Follow [AGENTS.md](../AGENTS.md) for decisions and repository workflow.
 
 ## Keep the code easy to change
 
-- Start by locating the existing code responsible for the behavior. Check the [implementation boundaries](architecture.md#implementation-boundaries) before adding a library. Use the selected Pi source and standalone Pi libraries described there; keep the old Pi CLI extension separate from the independent harness.
+- Start by locating the existing code responsible for the behavior. Check the [implementation boundaries](architecture.md#implementation-boundaries) before adding a library. Use the selected Pi source and standalone Pi libraries described there.
 - Keep one implementation of a shared rule, particularly task status, memory validity, budgets, and permissions. Different callers can use the same operation instead of each recalculating the result. Avoid introducing a framework just to reuse a few lines.
 - Keep ordinary work in ordinary code. A prompt can help a model choose what to do; it cannot enforce a database transaction, a task deadline, or a spending limit. Use code for operations whose correctness can be checked without inference.
 - Prefer a small, testable CLI command or function for a reusable procedure. A Skill explains when and how to use it; the executable part is independently testable. Use the same permission checks for actions requested through Skills and direct tool calls.
