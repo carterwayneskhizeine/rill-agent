@@ -18,7 +18,7 @@ The default model is `deepseek/deepseek-flash`. Run `./rill model --list` to see
 echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-flash
 ```
 
-Each invocation starts a fresh turn with no Pi profile or personal memory. Rill streams model text to stdout and writes a JSON summary to stderr. Ctrl+C cancels the turn and exits with status 130. Only a normal stop with no failed or blocked tools returns zero.
+Each invocation runs one turn. By default, Rill starts with no conversation history and saves no transcript. Rill streams model text to stdout and writes a JSON summary to stderr. Ctrl+C cancels the turn and exits with status 130. Only a normal stop with no failed or blocked tools returns zero.
 
 Set `RILL_SYSTEM_PROMPT` to supply trusted instructions for the turn. Rill sends these instructions to the provider on each request. Leave the variable unset for an empty system prompt. A prompt cannot grant tool access.
 
@@ -30,9 +30,28 @@ Without a workspace, the model can only call `echo`. Try a synthetic value.
 
 Look for `RILL_42`, `modelCalls: 2`, `toolCalls: 1` and a normal stop.
 
+## Saved sessions
+
+Start a conversation with `--new-session`. Copy the `sessionId` from the JSON summary on stderr. Run the launcher again from the same working directory with `--session ID`. Each invocation gets a new `turn` ID. To switch conversations, pass a different full session ID.
+
+```sh
+./rill model --new-session 'Call echo once with RILL_42. Reply only with DONE.'
+./rill model --list-sessions
+read -r -p 'Session ID: ' id
+./rill model --session "$id" 'What did the echo tool return?'
+```
+
+`--list-sessions` prints a JSON array of IDs, last activity times and message counts for the current directory. Listing needs no API key and omits prompt text. The working directory is where you launch Rill, independent of `--workspace`.
+
+Rill uses `--model` first, then the saved model, then `RILL_MODEL`, then the default. An explicit model change persists when the turn starts. **The selected provider receives the conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. Rill reads the current system prompt and tool grants anew on every turn. Repeat the workspace flags only when you want to grant access again.
+
+Rill saves plaintext JSONL files under `~/.rill/sessions`. Set `RILL_SESSION_DIR` to an absolute path to use a different private directory. Keep the directory outside source control and separate from workspaces. Use mode `700` for the directory and `600` for its files. Keep secrets out of prompts, commands and tool results. A saved session can contain file contents.
+
+Only one process can write a session at a time. If Rill reports a missing turn outcome or damaged history, inspect the file and any workspace changes before starting another session. Rill never automatically retries a previous tool call. Long sessions currently send the full retained history and can exceed the provider’s context limit.
+
 ## Workspace tools
 
-Rill loads the Pi coding-agent tool factories only when you supply `--workspace`. The npm package also includes a Pi executable. Rill does not invoke it, start a Pi session or load settings from `~/.pi`.
+Rill loads the Pi coding-agent tool factories only when you supply `--workspace`. The npm package also includes a Pi executable. Rill does not invoke it or load settings from `~/.pi`.
 
 Each flag grants access for this invocation only. The selected provider receives tool descriptions, including allowed commands, and tool results. Choose a directory whose contents you can share with that provider. Keep secrets out of the directory and command text.
 
@@ -64,4 +83,4 @@ Rill checks a complete batch before dispatch. Invalid arguments or an unavailabl
 
 Rill allows up to eight model requests and eight tool requests with a workspace, or four of each without one. The final model request is reserved for an answer.
 
-Run `npm run typecheck` and `npm test`. The [terminal tests](../tests/model.test.ts) use scripted provider replies. The [tool tests](../packages/tools/test/tools.test.ts) inspect real temporary files and process results. Tests that run sandboxed commands skip when Bubblewrap is absent.
+Run `npm run typecheck` and `npm test`. The [terminal tests](../tests/model.test.ts) use scripted provider replies. The [session tests](../tests/session.test.ts) restart the launcher and inspect the requests sent to scripted providers. The [tool tests](../packages/tools/test/tools.test.ts) inspect real temporary files and process results. Tests that run sandboxed commands skip when Bubblewrap is absent.

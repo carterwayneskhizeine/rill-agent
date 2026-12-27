@@ -1,8 +1,11 @@
 // Loaded only in the test child. Exercise the real provider SDK without network access.
+import { appendFileSync } from "node:fs";
+
 let requests = 0;
 const path = "sample.txt";
 const write = { name: "write", args: { path, content: "blue" }, result: /Successfully wrote/ };
 const scripts: Record<string, { name: string; args: object; result: RegExp }[][]> = {
+  savedWrite: [[write]],
   workspace: [
     [write],
     [{ name: "read", args: { path }, result: /^blue$/ }],
@@ -41,6 +44,12 @@ const scripts: Record<string, { name: string; args: object; result: RegExp }[][]
 globalThis.fetch = async (url, init) => {
   const request = new Request(url, init);
   const body = await request.json();
+  if (process.env.CAPTURE) {
+    appendFileSync(process.env.CAPTURE, JSON.stringify({
+      messages: body.messages, tools: body.tools.map((t: { function: { name: string } }) => t.function.name),
+      session: request.headers.get("x-opencode-session"),
+    }) + "\n");
+  }
   if (process.env.SCENARIO === "workspace") {
     for (const { function: tool } of body.tools) {
       // Pi strict sampling can turn omitted numbers into required nulls.
@@ -56,7 +65,8 @@ globalThis.fetch = async (url, init) => {
       (openCode && !request.headers.get("x-opencode-session")) ||
        (process.env.SCENARIO === "echo" && (body.messages[0].role !== "system" ||
          body.messages[0].content !== "synthetic rules")) ||
-       body.messages.find((message: { role: string }) => message.role === "user")?.content !== "private prompt") {
+       (!process.env.CAPTURE &&
+        body.messages.find((message: { role: string }) => message.role === "user")?.content !== "private prompt")) {
     throw new Error("Unexpected request");
   }
   if (process.env.SCENARIO === "error") {

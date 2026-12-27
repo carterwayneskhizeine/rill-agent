@@ -1,7 +1,14 @@
-import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { compile, equal, obj, str } from "@earendil-works/pi-schema";
 import type { ModelAdapter, ModelRequest, ModelResult, TokenUsage } from "../../ai/src/model.ts";
 import { runAgentLoop, type AgentTool, type AgentToolCall } from "@earendil-works/pi-agent-core";
+import type { ConversationMessage, Session } from "./session.ts";
+
+interface TurnRequest extends ModelRequest {
+  systemPrompt?: string;
+  history?: ConversationMessage[];
+  onMessage?: Session["append"];
+}
 
 const parameters = obj({ value: str() });
 
@@ -18,7 +25,7 @@ function addUsage(previous: TokenUsage | undefined, usage: Usage): TokenUsage {
   return sum;
 }
 
-export async function runTurn(adapter: ModelAdapter, request: ModelRequest & { systemPrompt?: string },
+export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
     onText: (text: string) => void,
     workspaceTools: AgentTool<any>[] = []) {
   const { signal, prompt, systemPrompt = "" } = request;
@@ -72,12 +79,27 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest & { s
     }
   }
 
+  // Pi can include raw arguments in a schema error. Use the same safe
+  // refusal for the live request and for the saved transcript.
+  function toolResult(message: ToolResultMessage): ToolResultMessage {
+    const text = refusals.get(message.toolCallId);
+    return text ? { ...message, content: [{ type: "text", text }] } : message;
+  }
+
+  const saveFailure = new Error("Could not save the session.");
   const failure = "Model request failed. Check credentials, connectivity and provider availability.";
   let result: ModelResult = { reason: "error", error: failure };
   try {
     signal.throwIfAborted();
     const connection = adapter.open(request);
     if ("error" in connection) return finish("error", connection.error);
+    const save = (message: ConversationMessage) => {
+      try {
+        request.onMessage?.(message, connection.selected);
+      } catch {
+        throw saveFailure;
+      }
+    };
     await runAgentLoop(
       [
         { role: "system", content: systemPrompt, timestamp: Date.now() },
@@ -86,16 +108,14 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest & { s
       { messages: [], tools },
       {
         model: connection.selected,
-        // pi-coding-agent also declares CLI-only messages. Never send them.
-        convertToLlm: messages => messages.filter(m =>
-          m.role === "system" || m.role === "user" || m.role === "assistant" || m.role === "toolResult")
-          .map(message => {
-            // Pi can reject a schema before beforeToolCall and echo the raw
-            // arguments in its error. Send only Rill's refusal for that ID.
-            if (message.role !== "toolResult") return message;
-            const text = refusals.get(message.toolCallId);
-            return text ? { ...message, content: [{ type: "text" as const, text }] } : message;
-          }),
+        // Insert history after this turn's system message and tool declarations.
+        // Prior call IDs never participate in this turn's refusal or budget checks.
+        convertToLlm: messages => {
+          const current = messages.filter(m =>
+            m.role === "system" || m.role === "user" || m.role === "assistant" || m.role === "toolResult")
+            .map(m => m.role === "toolResult" ? toolResult(m) : m);
+          return [current[0], ...(request.history ?? []), ...current.slice(1)];
+        },
         identity: { client: "rill" }, sessionId: request.sessionId,
         toolExecution: "sequential",
         // Let Pi pair every call in a cancelled batch before stopping the loop.
@@ -112,6 +132,10 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest & { s
           if (status === "blocked") refusals.set(event.toolCallId, blocked ?? "Invalid tool arguments.");
           if (event.isError) blocked ??= "Skipped because a previous tool in this batch failed.";
           else counts.toolCalls++;
+        }
+        if (event.type === "message_end") {
+          if (event.message.role === "user") save(event.message);
+          if (event.message.role === "toolResult") save(toolResult(event.message));
         }
         if (signal.aborted) return;
         if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
@@ -130,6 +154,10 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest & { s
           result = { reason: "error", error };
           throw new Error(error);
         }
+        if (message.stopReason === "stop" || message.stopReason === "toolUse") {
+          const { diagnostics, errorMessage, ...reply } = message;
+          save(reply);
+        }
         result = { reason: message.stopReason };
       },
       signal,
@@ -140,7 +168,8 @@ export async function runTurn(adapter: ModelAdapter, request: ModelRequest & { s
         return connection.stream(context);
       },
     );
-  } catch {
+  } catch (error) {
+    if (error === saveFailure) throw error;
     // Provider exceptions can include credentials and private request bodies.
     if (signal.aborted) return finish("aborted");
     return finish("error", result.error ?? failure);

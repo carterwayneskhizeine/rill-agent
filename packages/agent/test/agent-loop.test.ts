@@ -343,6 +343,7 @@ for (const scenario of ["cancel", "duplicate ID", "over budget"]) {
 			type: "toolCall" as const, name: tool.name,
 			id: scenario === "duplicate ID" ? "same" : String(i), arguments: { value: String(i) },
 		}));
+		const saved: Message[] = [];
 		const result = await runTurn({
 			list: () => [],
 			open: () => ({
@@ -353,8 +354,14 @@ for (const scenario of ["cancel", "duplicate ID", "over budget"]) {
 					return stream;
 				},
 			}),
-		}, { model: "mock", prompt: "test", sessionId: "test", signal: controller.signal }, () => {}, [tool]);
+		}, {
+			model: "mock", prompt: "test", sessionId: "test", signal: controller.signal,
+			onMessage: message => saved.push(message),
+		}, () => {}, [tool]);
 
+		assert.deepEqual(saved.map(m => m.role), scenario === "cancel"
+			? ["user", "assistant", "toolResult", "toolResult", "toolResult"] : ["user"]);
+		assert.deepEqual(toolResultTexts(saved).map(([id]) => id), scenario === "cancel" ? ["0", "1", "2"] : []);
 		assert.equal(result.modelCalls, 1);
 		assert.equal(result.reason, scenario === "cancel" ? "aborted" : "error");
 		assert.deepEqual(executed, scenario === "cancel" ? ["0"] : []);
