@@ -4,12 +4,14 @@ import type { FileHandle } from "node:fs/promises";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ModelAdapter } from "../../ai/src/model.ts";
 import { openWorkspace } from "../../tools/src/workspace.ts";
-import type { Session, SessionState, SessionView } from "./session.ts";
+import type { Session, SessionView } from "./session.ts";
 import { runTurn, type TurnProgress } from "./turn.ts";
 
-interface TurnWorkspace {
+export interface TurnWorkspace {
   root: FileHandle;
   tools: readonly AgentTool<any>[];
+  write: boolean;
+  commands: readonly string[];
 }
 
 interface ExecuteRequest {
@@ -29,7 +31,7 @@ export type TurnReport = Awaited<ReturnType<typeof runTurn>> & {
 };
 
 type TurnEnd =
-  | { type: "finish"; report: TurnReport; session?: SessionState }
+  | { type: "finish"; report: TurnReport; session?: SessionView }
   | { type: "rejected"; error: string; exitCode: 1 | 2 };
 
 export type TurnEvent = TurnProgress | TurnEnd | { type: "start"; model: string; session?: SessionView };
@@ -61,7 +63,7 @@ export async function prepareWorkspace(path: string, write = false, commands: re
   const root = await openWorkspace(path);
   try {
     const { workspaceTools } = await import("../../tools/src/index.ts");
-    return { root, tools: workspaceTools(root, write, commands) };
+    return { root, tools: workspaceTools(root, write, commands), write, commands };
   } catch (error) {
     await root.close();
     throw error;
@@ -97,10 +99,13 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
       model, prompt: request.prompt, systemPrompt: process.env.RILL_SYSTEM_PROMPT,
       sessionId: session?.view.id ?? turn, signal: request.signal, session, windowLimit: request.windowLimit,
     }, emit, request.workspace?.tools);
-    const saved = session?.finish(turn, result.reason, result.compaction, result.usage);
+    const elapsedMs = Math.round(performance.now() - start);
+    const saved = session?.finish(turn, result.reason, result.compaction, result.usage, {
+      elapsedMs, modelCalls: result.modelCalls, toolCalls: result.toolCalls,
+    });
     return { type: "finish", session: saved, report: {
       turn, sessionId: result.modelCalls ? session?.view.id : undefined, model,
-      elapsedMs: Math.round(performance.now() - start), ...result,
+      elapsedMs, ...result,
     } };
   } finally {
     await session?.close();

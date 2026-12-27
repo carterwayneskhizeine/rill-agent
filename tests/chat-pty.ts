@@ -100,7 +100,7 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
 export type Pane = ReturnType<ReturnType<typeof terminal>["start"]>;
 
 export function sessionId(screen: string) {
-  const id = screen.match(/Session: ([0-9a-f-]{36})/)?.[1];
+  const id = screen.match(/Session:\s+([0-9a-f-]{36})/)?.[1];
   assert.ok(id, screen);
   return id;
 }

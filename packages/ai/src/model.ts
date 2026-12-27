@@ -1,4 +1,4 @@
-import type { Api, AssistantMessageEventStream, Model, TranscriptContext } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessageEventStream, Model, TranscriptContext, Usage } from "@earendil-works/pi-ai";
 
 export interface ModelRequest {
   model: string;
@@ -30,7 +30,26 @@ export interface ModelConnection {
   }): AssistantMessageEventStream;
 }
 
+export interface ModelCapabilities {
+  contextWindow: number;
+  maxTokens: number;
+  reasoning: boolean;
+  thinkingLevels: string[];
+}
+
+export function toTokenUsage(usage: Usage): TokenUsage {
+  return {
+    input: usage.input,
+    output: usage.output,
+    cacheRead: usage.cacheRead,
+    cacheWrite: usage.cacheWrite,
+    ...(usage.reasoning === undefined ? {} : { reasoning: usage.reasoning }),
+    total: usage.totalTokens,
+  };
+}
+
 export interface ModelAdapter {
   list(): string[];
+  capabilities?(model: string): ModelCapabilities | undefined;
   open(request: ModelRequest): { error: string } | ModelConnection;
 }

@@ -1,24 +1,28 @@
 import {
-  CombinedAutocompleteProvider, Container, Editor, Input, Loader, Markdown, SelectList, Text,
-  matchesKey, stripTerminalSequences, type EditorTheme, type MarkdownTheme, type SelectItem, type TUI,
+  CURSOR_MARKER, CombinedAutocompleteProvider, Container, Editor, Input, Loader, Markdown, SelectList, Text,
+  matchesKey, renderFakeCursor, stripTerminalSequences, truncateToWidth, visibleWidth,
+  type Component, type EditorTheme, type MarkdownTheme, type SelectItem, type TUI,
 } from "@earendil-works/pi-tui";
 import type { SessionView } from "../../agent/src/session.ts";
 import { toolOutcome, type ToolStatus, type TurnProgress } from "../../agent/src/turn.ts";
-import type { TokenUsage } from "../../ai/src/model.ts";
+import { Welcome, useColor } from "./brand.ts";
+import { statusLines, type ChatStatus } from "./status.ts";
 
 export const commands = [
   { name: "new", description: "Start a new conversation" },
   { name: "resume", description: "Open a saved conversation" },
   { name: "model", description: "Choose a model from the catalog" },
+  { name: "suggestions", description: "Show or turn suggestions on or off" },
   { name: "help", description: "Show commands and keys" },
   { name: "exit", description: "Leave chat" },
 ];
 
 const plain = (text: string) => stripTerminalSequences(text).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 const identity = (text: string) => text;
-const bold = (text: string) => `\x1b[1m${text}\x1b[22m`;
-const dim = (text: string) => `\x1b[2m${text}\x1b[22m`;
-const accent = (text: string) => `\x1b[36m${text}\x1b[39m`;
+const color = useColor();
+const bold = color ? (text: string) => `\x1b[1m${text}\x1b[22m` : identity;
+const dim = color ? (text: string) => `\x1b[2m${text}\x1b[22m` : identity;
+const accent = color ? (text: string) => `\x1b[36m${text}\x1b[39m` : identity;
 const listTheme = {
   selectedPrefix: accent, selectedText: bold, description: dim, scrollInfo: dim, noMatch: dim,
 };
@@ -26,55 +30,131 @@ const editorTheme: EditorTheme = { borderColor: dim, selectList: listTheme };
 const markdownTheme: MarkdownTheme = {
   heading: bold, link: accent, linkUrl: dim, code: accent, codeBlock: identity, codeBlockBorder: dim,
   quote: dim, quoteBorder: dim, hr: dim, listBullet: accent, bold,
-  italic: text => `\x1b[3m${text}\x1b[23m`, strikethrough: text => `\x1b[9m${text}\x1b[29m`,
-  underline: text => `\x1b[4m${text}\x1b[24m`, resolveLink: () => undefined,
+  italic: color ? (text: string) => `\x1b[3m${text}\x1b[23m` : identity,
+  strikethrough: color ? (text: string) => `\x1b[9m${text}\x1b[29m` : identity,
+  underline: color ? (text: string) => `\x1b[4m${text}\x1b[24m` : identity,
+  resolveLink: () => undefined,
 };
 
 const toolLabels = { checking: "Checking", running: "Running", ok: "Succeeded", error: "Failed", blocked: "Denied" };
 
-function toolLine(name: string, status: ToolStatus | "interrupted", exitCode?: number) {
-  const label = status === "interrupted" ? "Interrupted" : toolLabels[status];
+function toolLine(name: string, status: ToolStatus | "interrupted", exitCode?: number, denied?: boolean) {
+  const label = status === "interrupted" ? "Interrupted" :
+    status === "error" && denied ? "Denied" : toolLabels[status];
   return `Tool ${plain(name).replace(/\s+/g, " ").slice(0, 64)} · ${label}` +
     (Number.isInteger(exitCode) ? ` (exit ${exitCode})` : "");
 }
 
 function messageText(content: string | readonly { type: string; text?: string }[]) {
   if (typeof content === "string") return content;
-  return content.flatMap(part => part.type === "text" ? [part.text] : []).join("");
+  return content.flatMap(part => part.type === "text" ? [part.text ?? ""] : []).join("");
+}
+
+class ComposerEditor extends Editor {
+  suggestion?: string;
+  placeholder = "Send a message…";
+
+  override render(width: number): string[] {
+    const lines = super.render(width);
+    if (!lines.length) return lines;
+    let bottom = -1;
+    for (let index = 1; index < lines.length; index++) {
+      const bare = stripTerminalSequences(lines[index]).trimStart();
+      if (bare.startsWith("─") || bare.startsWith("↑") || bare.startsWith("↓")) {
+        bottom = index;
+        break;
+      }
+    }
+    if (bottom === -1) return lines;
+    const empty = this.getText() === "";
+    const result: string[] = [];
+    if (this.suggestion !== undefined && empty) {
+      result.push(truncateToWidth(dim("Suggested next message · Tab accept"), width, "…"));
+    }
+    result.push(lines[0]);
+    if (empty && bottom === 2) {
+      const text = this.suggestion ?? this.placeholder;
+      result.push(this.emptyLine(width, text, this.suggestion !== undefined));
+    } else {
+      let first = true;
+      for (let index = 1; index < bottom; index++) {
+        let line = lines[index];
+        if (first && line.startsWith("  ")) {
+          line = accent("› ") + line.slice(2);
+          first = false;
+        }
+        result.push(line);
+      }
+    }
+    for (let index = bottom; index < lines.length; index++) result.push(lines[index]);
+    return result;
+  }
+
+  private emptyLine(width: number, text: string, suggestion: boolean) {
+    const available = Math.max(0, width - 2);
+    const fitted = truncateToWidth(text, available, "…");
+    const parts = [...fitted];
+    const first = parts.shift() ?? " ";
+    const style = suggestion ? identity : dim;
+    const cursor = renderFakeCursor(style(first));
+    const rest = style(parts.join(""));
+    const padding = " ".repeat(Math.max(0, available - visibleWidth(fitted)));
+    return accent("› ") + CURSOR_MARKER + cursor + rest + padding;
+  }
+}
+
+class StatusBar implements Component {
+  private status?: ChatStatus;
+
+  setStatus(status: ChatStatus) {
+    this.status = status;
+  }
+
+  invalidate() {}
+
+  render(width: number): string[] {
+    if (!this.status) return [];
+    return statusLines(this.status, width);
+  }
 }
 
 export class ChatView {
   private transcript = new Container();
   private input = new Container();
   private status = new Container();
-  private footer = new Text("", 1, 0);
+  private bar = new StatusBar();
   private reply?: { body: Markdown; text: string };
-  private tools = new Map<string, { row: Text; name: string; status: ToolStatus }>();
+  private tools = new Map<string, { row: Text; name: string; status: ToolStatus; denied?: boolean }>();
   private loader?: Loader;
-  private editor!: Editor;
+  private editor!: ComposerEditor;
   private submitting = true;
+  private choosing = false;
+  private suggestion?: string;
   private autocomplete: CombinedAutocompleteProvider;
   private screen: TUI;
   private workspace: string;
-  private enabled: string[];
   private submit: (text: string) => void;
 
-  constructor(screen: TUI, workspace: string, enabled: string[], submit: (text: string) => void) {
+  constructor(screen: TUI, workspace: string, submit: (text: string) => void) {
     this.screen = screen;
     this.workspace = workspace;
-    this.enabled = enabled;
     this.submit = submit;
     this.autocomplete = new CombinedAutocompleteProvider(commands, workspace);
-    for (const component of [this.transcript, this.status, this.input, this.footer]) screen.addChild(component);
+    for (const component of [this.transcript, this.status, this.input, this.bar]) screen.addChild(component);
   }
 
   showSession(session?: SessionView) {
     this.transcript.clear();
     this.reply = undefined;
     this.tools.clear();
-    this.editor = new Editor(this.screen, editorTheme, { paddingX: 1 });
+    this.suggestion = undefined;
+    this.choosing = false;
+    this.transcript.addChild(new Welcome(
+      session?.summary || session?.messages.length ? "compact" : "full"));
+    this.editor = new ComposerEditor(this.screen, editorTheme, { paddingX: 2 });
     this.editor.onSubmit = this.submit;
     this.editor.disableSubmit = !this.submitting;
+    this.editor.onChange = () => this.refreshComposer();
     this.editor.setAutocompleteProvider({
       getSuggestions: (lines, row, column, options) => {
         if (row !== 0 || !/^\/[a-z]*$/.test(lines[row].slice(0, column))) return Promise.resolve(null);
@@ -87,13 +167,17 @@ export class ChatView {
     if (session?.summary) this.appendMarkdown("Earlier turns compacted", session.summary);
     for (const message of session?.messages ?? []) {
       if (message.role === "toolResult") {
-        this.notice(toolLine(message.toolName, toolOutcome(message.isError, message.durationMs)));
+        const denied = message.isError && /\bDenied\./.test(messageText(message.content));
+        const exitCode = message.toolName === "bash" ? (message.details as { exitCode?: unknown } | undefined)?.exitCode : undefined;
+        this.notice(toolLine(message.toolName, toolOutcome(message.isError, message.durationMs),
+          typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : undefined, denied));
       } else {
         const text = messageText(message.content);
         if (message.role === "user") this.addPrompt(text);
         if (message.role === "assistant" && text) this.appendMarkdown("Rill", text);
       }
     }
+    this.refreshComposer();
     this.screen.requestRender();
   }
 
@@ -117,20 +201,55 @@ export class ChatView {
   setSubmitting(enabled: boolean) {
     this.submitting = enabled;
     this.editor.disableSubmit = !enabled;
+    this.refreshComposer();
   }
 
   restoreDraft(prompt: string) {
     if (!this.editor.getText()) this.editor.setText(prompt);
   }
 
-  private focusEditor() {
-    this.input.clear();
-    this.input.addChild(this.editor);
-    this.screen.setFocus(this.editor);
+  setSuggestion(text?: string) {
+    this.suggestion = text;
+    this.refreshComposer();
+  }
+
+  clearSuggestion() {
+    this.setSuggestion(undefined);
+  }
+
+  canAcceptSuggestion() {
+    return this.suggestion !== undefined && this.suggestionVisible();
+  }
+
+  acceptSuggestion() {
+    if (!this.canAcceptSuggestion() || this.suggestion === undefined) return false;
+    this.editor.setText(this.suggestion);
+    this.refreshComposer();
+    return true;
+  }
+
+  private suggestionVisible() {
+    return this.submitting && !this.choosing && this.editor !== undefined && this.editor.getText() === "";
+  }
+
+  private refreshComposer() {
+    if (!this.editor) return;
+    this.editor.suggestion = this.suggestionVisible() ? this.suggestion : undefined;
+    this.editor.invalidate();
     this.screen.requestRender();
   }
 
+  private focusEditor() {
+    this.choosing = false;
+    this.input.clear();
+    this.input.addChild(this.editor);
+    this.screen.setFocus(this.editor);
+    this.refreshComposer();
+  }
+
   choose(title: string, items: SelectItem[], select: (item: SelectItem) => void, filter?: string) {
+    this.choosing = true;
+    this.refreshComposer();
     const panel = new Container();
     const list = new SelectList(items, 6, listTheme);
     const keys = ["up", "down", "pageUp", "pageDown", "enter", "escape"] as const;
@@ -161,10 +280,8 @@ export class ChatView {
     this.screen.requestRender();
   }
 
-  setFooter(model: string, session?: string, usage?: TokenUsage) {
-    const tokens = usage ? `${usage.total} (in ${usage.input}, out ${usage.output})` : "—";
-    this.footer.setText(plain(`Model: ${model}  │  Session: ${session ?? "new"}\nWorkspace: ${this.workspace}\n` +
-      `Tools: ${this.enabled.join(", ")}  │  Turn tokens: ${tokens}`));
+  setStatus(status: ChatStatus) {
+    this.bar.setStatus(status);
     this.screen.requestRender();
   }
 
@@ -202,10 +319,13 @@ export class ChatView {
         this.reply = undefined;
         break;
       case "tool": {
-        const state = this.tools.get(event.id) ?? { row: new Text("", 1, 0), name: event.name, status: event.status };
+        const state = this.tools.get(event.id) ?? {
+          row: new Text("", 1, 0), name: event.name, status: event.status, denied: event.denied,
+        };
         if (!this.tools.has(event.id)) this.transcript.addChild(state.row);
         state.status = event.status;
-        state.row.setText(toolLine(event.name, event.status, event.exitCode));
+        state.denied = event.denied;
+        state.row.setText(toolLine(event.name, event.status, event.exitCode, event.denied));
         this.tools.set(event.id, state);
         break;
       }

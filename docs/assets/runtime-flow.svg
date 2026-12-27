@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 752" width="960" height="752" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 776" width="960" height="776" role="img" aria-labelledby="title desc">
   <title id="title">A shared turn in the Rill terminal</title>
-  <desc id="desc">The single-turn and interactive clients submit prompts to the same harness. Rill locks a saved session and reads fresh history, checks each request, compacts when needed, and pairs tool calls with results. Rill saves the outcome and releases the lock before either client reports completion.</desc>
+  <desc id="desc">The single-turn and interactive clients submit prompts to the same harness. Rill locks a saved session and reads fresh history, checks each request, compacts when needed, and pairs tool calls with results. Rill saves the outcome and releases the lock before either client reports completion. After a successful chat turn, an optional suggestion uses one separate model request without tools or a saved session entry.</desc>
   <defs>
     <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#46607a"/></marker>
     <style>
@@ -11,7 +11,7 @@
       path.flow { marker-end: url(#arrow) }
     </style>
   </defs>
-  <rect width="960" height="752" rx="16" fill="#f7fafc"/>
+  <rect width="960" height="776" rx="16" fill="#f7fafc"/>
   <text x="480" y="35" class="head">A shared turn in the Rill terminal</text>
 
   <rect x="88" y="56" width="342" height="65" rx="12" fill="#dcecfb"/>
@@ -66,4 +66,5 @@
   <path d="M32 678H928" stroke="#becddd"/>
   <text x="480" y="704" class="head">Both clients receive the same turn events.</text>
   <text x="480" y="729">The single-turn client writes to streams. Chat updates the transcript and footer.</text>
+  <text x="480" y="754">An optional chat suggestion uses one separate request and never changes the saved session.</text>
 </svg>

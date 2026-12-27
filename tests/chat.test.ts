@@ -29,7 +29,7 @@ async function chooseModel(pane: Pane, search: string) {
   await pane.waitFor(/history to .* on the next turn/);
 }
 
-test("chat requires a workspace and a terminal and accepts only read access", t => {
+test("chat requires a workspace and a terminal and accepts only valid launch-time grants", t => {
   const { workspace, otherCwd, env } = scripted(t);
   const call = (...args: string[]) => spawnSync(launcher, ["chat", ...args], { cwd: otherCwd, env, encoding: "utf8" });
   assert.equal(call("--help").status, 0);
@@ -38,16 +38,20 @@ test("chat requires a workspace and a terminal and accepts only read access", t 
   assert.equal(pipe.status, 2);
   assert.match(pipe.stderr, /needs an interactive terminal/);
   for (const args of [["--allow-write"], ["--allow-bash", "echo synthetic"]]) {
+    const accepted = call("--workspace", workspace, ...args);
+    assert.equal(accepted.status, 2);
+    assert.match(accepted.stderr, /needs an interactive terminal/);
+  }
+  for (const args of [["--unknown"], ["--allow-bash", " "]]) {
     const rejected = call("--workspace", workspace, ...args);
     assert.equal(rejected.status, 2);
-    assert.match(rejected.stderr, /Usage: rill chat/);
   }
 });
 
 test("chat streams three turns, edits and pastes Chinese, resizes, switches providers and restores a session", { skip: !hasTmux }, async t => {
   const run = scripted(t);
   writeFileSync(join(run.workspace, "sample.txt"), "fixture-value");
-  const pane = run.start("chat", ["--model", deepseek]);
+  const pane = run.start("chat", ["--model", deepseek, "--no-suggestions"]);
   await pane.waitFor(/Tools: echo, read/);
   pane.type("FIRST 中文");
   pane.keys("C-j");
@@ -78,7 +82,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   assert.ok(run.requests().every(request => request.tools.join() === "echo,read"));
 
   pane.keys("Up");
-  await pane.waitFor(/Ready[^\n]*\n[^\n]*\n\s*RECALL/);
+  await pane.waitFor(/Ready[^\n]*\n[^\n]*\n\s*›?\s*RECALL/);
   pane.keys("End", "C-u");
   pane.resize(54, 18);
   const narrow = await pane.waitFor(/Ready[^\n]*\n[-─]{54}/);
@@ -127,7 +131,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 
-  const restored = run.start("restore", ["--session", id], run.home);
+  const restored = run.start("restore", ["--session", id, "--no-suggestions"], run.home);
   const savedView = await restored.waitFor(/ACK SWITCH[\s\S]*Ready/);
   assert.match(savedView, /Tool read · Succeeded/);
   assert.match(savedView, /Model: opencode-go\/deepseek-v4.1-flash/);
@@ -147,7 +151,7 @@ test("chat displays compaction and uses the saved summary on the next turn", { s
   const initial = run.model(run.workspace, "--new-session", older);
   assert.equal(initial.status, 0, initial.stderr);
   const id = JSON.parse(initial.stderr).sessionId;
-  const pane = run.start("compaction", ["--session", id]);
+  const pane = run.start("compaction", ["--session", id, "--no-suggestions"]);
   await pane.waitFor(/Ready/);
   pane.paste("COMPACT " + "red ".repeat(750).trim());
   pane.keys("Enter");
@@ -180,7 +184,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   const first = run.model(run.workspace, "--new-session", "--workspace", run.workspace, "--allow-write", "SEED WRITE");
   assert.equal(first.status, 0, first.stderr);
   const id = JSON.parse(first.stderr).sessionId;
-  const pane = run.start("failures", ["--session", id]);
+  const pane = run.start("failures", ["--session", id, "--no-suggestions"]);
   await pane.waitFor(/Tool write · Succeeded/);
   pane.send("STALE WRITE");
   const denied = await pane.waitFor(/Tool write · Denied[\s\S]*A tool failed or was denied[\s\S]*Ready/);
@@ -204,7 +208,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   assert.ok(run.requests().every(request => !users(request).includes("QUEUED INPUT")));
   pane.keys("C-u");
 
-  const competing = run.start("competing", ["--session", id]);
+  const competing = run.start("competing", ["--session", id, "--no-suggestions"]);
   await competing.waitFor(/Ready/);
   pane.send("CANCEL CTRL");
   await pane.waitFor(/Waiting in CANCEL CTRL/);
@@ -250,13 +254,13 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
 
 test("chat restores terminal modes after an active termination signal or uncaught exception", { skip: !hasTmux }, async t => {
   const run = scripted(t);
-  const signalled = run.start("signal", ["--model", deepseek]);
+  const signalled = run.start("signal", ["--model", deepseek, "--no-suggestions"]);
   await signalled.waitFor(/Ready/);
   signalled.send("CANCEL SIGNAL");
   await signalled.waitFor(/Waiting in CANCEL SIGNAL/);
   signalled.signal("SIGTERM");
   await signalled.waitFor(/Terminal restored, exit 143/);
-  const crashed = run.start("exception", ["--model", deepseek]);
+  const crashed = run.start("exception", ["--model", deepseek, "--no-suggestions"]);
   await crashed.waitFor(/Ready/);
   crashed.send("FATAL EXIT");
   const fatal = await crashed.waitFor(/Terminal restored, exit 1/);

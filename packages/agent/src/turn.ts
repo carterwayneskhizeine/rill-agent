@@ -1,6 +1,8 @@
 import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
+import { toToolDeclaration } from "@earendil-works/pi-ai";
 import { compile, equal, obj, str } from "@earendil-works/pi-schema";
 import type { ModelAdapter, ModelConnection, ModelRequest, ModelResult, TokenUsage } from "../../ai/src/model.ts";
+import { toTokenUsage } from "../../ai/src/model.ts";
 import { runAgentLoop, type AgentTool, type AgentToolCall } from "@earendil-works/pi-agent-core";
 import { ContextError, createContext, type CompactionReport, type CompactionStatus, type ContextOptions } from "./context.ts";
 import type { ConversationMessage, Session } from "./session.ts";
@@ -19,9 +21,25 @@ export type ToolStatus = "checking" | "running" | ToolOutcome;
 export type TurnProgress =
   | { type: "text"; delta: string }
   | { type: "reply_end" }
-  | { type: "tool"; id: string; name: string; status: ToolStatus; exitCode?: number }
+  | { type: "tool"; id: string; name: string; status: ToolStatus; exitCode?: number; denied?: boolean }
   | { type: "usage"; usage: TokenUsage }
   | { type: "compaction"; status: CompactionStatus; report: CompactionReport };
+
+export const echoTool: AgentTool<typeof parameters> = {
+  name: echoName, label: "Echo", description: "Return the supplied value unchanged.",
+  parameters,
+  async execute(_id, { value }) {
+    return { content: [{ type: "text", text: value }], details: {} };
+  },
+};
+
+export function turnTools(workspaceTools: readonly AgentTool<any>[] = []) {
+  return [echoTool, ...workspaceTools];
+}
+
+export function turnToolDeclarations(workspaceTools: readonly AgentTool<any>[] = []) {
+  return turnTools(workspaceTools).map(toToolDeclaration);
+}
 
 export function toolNames(workspaceTools: readonly AgentTool<any>[]) {
   return [echoName, ...workspaceTools.map(tool => tool.name)];
@@ -33,15 +51,16 @@ export function toolOutcome(isError: boolean, durationMs?: number): ToolOutcome 
 }
 
 function addUsage(previous: TokenUsage | undefined, usage: Usage): TokenUsage {
+  const next = toTokenUsage(usage);
   const sum = {
-    input: (previous?.input ?? 0) + usage.input,
-    output: (previous?.output ?? 0) + usage.output,
-    cacheRead: (previous?.cacheRead ?? 0) + usage.cacheRead,
-    cacheWrite: (previous?.cacheWrite ?? 0) + usage.cacheWrite,
-    total: (previous?.total ?? 0) + usage.totalTokens,
+    input: (previous?.input ?? 0) + next.input,
+    output: (previous?.output ?? 0) + next.output,
+    cacheRead: (previous?.cacheRead ?? 0) + next.cacheRead,
+    cacheWrite: (previous?.cacheWrite ?? 0) + next.cacheWrite,
+    total: (previous?.total ?? 0) + next.total,
     reasoning: previous?.reasoning,
   };
-  if (usage.reasoning !== undefined) sum.reasoning = (sum.reasoning ?? 0) + usage.reasoning;
+  if (next.reasoning !== undefined) sum.reasoning = (sum.reasoning ?? 0) + next.reasoning;
   return sum;
 }
 
@@ -59,14 +78,12 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   }
 
   const echo: AgentTool<typeof parameters> = {
-    name: echoName, label: "Echo", description: "Return the supplied value unchanged.",
-    parameters,
-    async execute(_id, { value }) {
+    ...echoTool,
+    async execute(id, input, ...rest) {
       signal.throwIfAborted();
-      return { content: [{ type: "text", text: value }], details: {} };
+      return echoTool.execute(id, input, ...rest);
     },
   };
-
   const tools: AgentTool<any>[] = [echo, ...workspaceTools];
   const validators = new Map(tools.map(tool => [tool.name, compile(tool.parameters)]));
   const executingTools = tools.map(tool => ({
@@ -170,11 +187,15 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
           const status = toolOutcome(event.isError, event.durationMs);
           const name = validators.has(event.toolName) ? event.toolName : "unknown";
           const exitCode = name === "bash" ? event.result.details?.exitCode : undefined;
+          const text = event.result.content.flatMap((part: { type: string; text?: string }) =>
+            part.type === "text" ? [part.text ?? ""] : []).join("");
+          const denied = status !== "ok" && /\bDenied\./.test(text);
           toolResults.push({ name, status, exitCode });
           if (status === "blocked") refusals.set(event.toolCallId, blocked ?? "Invalid tool arguments.");
           if (event.isError) blocked ??= "Skipped because a previous tool in this batch failed.";
           else counts.toolCalls++;
-          emit({ type: "tool", id: event.toolCallId, name: event.toolName, status, exitCode });
+          emit({ type: "tool", id: event.toolCallId, name: event.toolName, status, exitCode,
+            ...(denied ? { denied: true } : {}) });
         }
         if (event.type === "message_end") {
           if (event.message.role === "user") save(event.message);

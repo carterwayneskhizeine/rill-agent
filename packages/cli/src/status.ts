@@ -1,0 +1,122 @@
+import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
+import { sep } from "node:path";
+import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import type { ContextSnapshot } from "../../agent/src/context.ts";
+import type { ModelCapabilities, TokenUsage } from "../../ai/src/model.ts";
+
+export interface TurnStatus {
+  usage?: TokenUsage;
+  elapsedMs?: number;
+  reason?: string;
+  modelCalls?: number;
+  toolCalls?: number;
+}
+
+export interface ChatStatus {
+  workspace: string;
+  branch?: string;
+  permissions: string;
+  tools: readonly string[];
+  model: string;
+  capabilities?: ModelCapabilities;
+  context?: ContextSnapshot;
+  session?: string;
+  turn?: TurnStatus;
+  suggestions: boolean;
+}
+
+const control = /[\x00-\x1f\x7f-\x9f]/g;
+
+export function displayPath(workspace: string, home = homedir()) {
+  const clean = workspace.length > 1 ? workspace.replace(/\/+$/, "") : workspace;
+  if (clean === home) return "~";
+  if (home !== sep && clean.startsWith(home + sep)) return "~" + clean.slice(home.length);
+  return clean;
+}
+
+export function readGitBranch(workspace: string): string | undefined {
+  const run = (args: string[]) => spawnSync("git", ["-C", workspace, ...args], {
+    encoding: "utf8", timeout: 500, stdio: ["ignore", "pipe", "ignore"],
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" },
+  });
+  const inside = run(["rev-parse", "--is-inside-work-tree"]);
+  if (inside.status !== 0 || inside.stdout.trim() !== "true") return;
+  const branch = run(["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  if (branch.status === 0 && branch.stdout.trim()) return branch.stdout.trim();
+  const head = run(["rev-parse", "--short", "HEAD"]);
+  if (head.status === 0 && head.stdout.trim()) return `detached @${head.stdout.trim()}`;
+  return;
+}
+
+export function permissionSummary(write: boolean, commands: readonly string[]) {
+  if (!write && !commands.length) return "Read-only";
+  const parts: string[] = [];
+  if (write) parts.push("Write enabled");
+  if (commands.length) {
+    const shown = commands.map(command => command.replace(control, " ").replace(/\s+/g, " ").trim());
+    parts.push(`Bash allowed (${shown.join(", ")})`);
+  }
+  return parts.join(" · ");
+}
+
+export function reasoningSummary(capabilities?: ModelCapabilities) {
+  if (!capabilities) return;
+  if (!capabilities.reasoning) return "Reasoning: unsupported";
+  const levels = capabilities.thinkingLevels.filter(level => level !== "off");
+  return levels.length ? `Reasoning: default (supports ${levels.join(", ")})` : "Reasoning: unsupported";
+}
+
+function formatElapsed(elapsedMs: number) {
+  if (elapsedMs < 1000) return `${elapsedMs}ms`;
+  const seconds = elapsedMs / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${Math.round(seconds - minutes * 60)}s`;
+}
+
+export function formatTurn(turn?: TurnStatus) {
+  const usage = turn?.usage;
+  const tokens = usage ? `${usage.total} (in ${usage.input}, out ${usage.output})` : "—";
+  const parts = [`Turn tokens: ${tokens}`];
+  if (turn?.elapsedMs !== undefined) parts.push(formatElapsed(turn.elapsedMs));
+  if (turn?.reason === "stop" && turn.elapsedMs && turn.elapsedMs > 0 && usage?.output &&
+      turn.modelCalls === 1 && turn.toolCalls === 0) {
+    const speed = usage.output / (turn.elapsedMs / 1000);
+    parts.push(`${speed.toFixed(1)} tok/s`);
+  }
+  return parts.join(" · ");
+}
+
+export function formatContext(snapshot?: ContextSnapshot) {
+  const windowLeft = snapshot?.windowPercentLeft === undefined ? "unknown" : `${snapshot.windowPercentLeft}%`;
+  const inputLeft = snapshot?.inputPercentLeft === undefined ? "unknown" : `${snapshot.inputPercentLeft}%`;
+  return `Context window ${windowLeft} left · input budget ${inputLeft} left`;
+}
+
+export function statusLines(status: ChatStatus, width: number) {
+  const first = [
+    displayPath(status.workspace),
+    ...(status.branch ? [`⎇ ${status.branch}`] : []),
+    status.permissions,
+    `Session: ${status.session ?? "new"}`,
+  ].join(" │ ");
+  const reasoning = reasoningSummary(status.capabilities);
+  const modelLine = `Model: ${status.model}${reasoning ? ` · ${reasoning}` : ""}`;
+  const contextLine = formatContext(status.context);
+  const second = [
+    ...wrapTextWithAnsi(modelLine, Math.max(1, width - 2)).map(part => " " + part),
+    ...wrapTextWithAnsi(contextLine, Math.max(1, width - 2)).map(part => " " + part),
+  ];
+  if (visibleWidth(modelLine + " │ " + contextLine) <= width - 2) {
+    second.splice(0, second.length,
+      ...wrapTextWithAnsi(`${modelLine} │ ${contextLine}`, Math.max(1, width - 2)).map(part => " " + part));
+  }
+  const third = [
+    `Tools: ${status.tools.map(tool => tool.replace(control, " ")).join(", ") || "none"}`,
+    formatTurn(status.turn),
+    `Suggestions: ${status.suggestions ? "on" : "off"}`,
+  ].join(" │ ");
+  const wrap = (line: string) => wrapTextWithAnsi(line, Math.max(1, width - 2)).map(part => " " + part);
+  return [...wrap(first), ...second, ...wrap(third)];
+}

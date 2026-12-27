@@ -37,23 +37,35 @@ Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#inde
 ```sh
 /path/to/rill-agent/rill chat --model opencode-go/deepseek-v4.1-flash --workspace /path/to/project
 /path/to/rill-agent/rill chat --session "$id" --workspace /path/to/project
+/path/to/rill-agent/rill chat --workspace /path/to/project --allow-write --allow-bash 'node check.mjs'
 ```
 
-Chat saves the conversation automatically. The workspace's resolved directory identifies its conversations, even when you launch Rill elsewhere. Chat can also open a `rill model` session created while running from that directory. The footer shows the workspace, session ID, selected model, enabled tools, and token usage for the current or last recorded turn. A saved conversation opens with the active history, including any compaction summary. The session file keeps the original entries.
+Chat saves the conversation automatically. The workspace's resolved directory identifies its conversations, even when you launch Rill elsewhere. Chat can also open a `rill model` session created while running from that directory. The startup screen shows the terminal Rill mark based on [the logo](assets/rill-logo.svg), the package version and common shortcuts. It collapses to a compact line in a narrow terminal and drops color when `NO_COLOR` is set or `TERM=dumb`. A saved conversation opens with the active history, including any compaction summary; the session file keeps the original entries.
 
-Chat grants `echo` and `read` in the directory you explicitly select. For a file change or a Bash check, run [`rill model` with the appropriate grant](#workspace-tools). The session keeps tool results as history, and the current turn's tool list governs every new request.
+Chat grants `echo` and `read` in the directory you explicitly select. `--allow-write` adds `write` and `edit`. Each repeatable `--allow-bash COMMAND` adds one exact command. These are the same tools and [workspace restrictions](#workspace-tools) as `rill model`. Workspace access starts read-only. A launch grants access for that process only: a resumed conversation never restores earlier grants, so supply the flags again when you want them. The footer shows the workspace path with the home directory shortened to `~`, the git branch or `detached @commit` when present (omitted outside a git work tree), the permission scope (`Read-only`, `Write enabled`, `Bash allowed (commands)`), the session ID, the selected model and supported reasoning levels, context remaining, enabled tools, previous-turn tokens and elapsed time, and whether suggestions are on. The context line shows the model's context window and the [input budget](#context-and-compaction) separately and updates after compaction, a model switch and session restore. Rill shows `unknown` when it lacks model metadata. Git status uses a few fixed read-only `git` queries and never adds a tool grant or runs model-requested commands.
 
-Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multiline text as usual, and use Up in the empty editor to recall a prompt from this conversation. Press Esc or Ctrl+C to cancel an active turn. The editor waits until Rill has saved the outcome and released the session lock. Ctrl+C at idle exits chat. Keep an eye on tool outcomes and turn failures as well as the streamed Markdown reply.
+The footer reports a turn's speed only when the turn stopped normally after one model request with no tool calls, so cached or multi-request turns are not misreported as comparable speeds.
+
+Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multiline text as usual, and use Up in the empty editor to recall a prompt from this conversation. Tab accepts a visible suggested next message when the editor is empty; otherwise it completes a slash command or belongs to the focused selector. Press Esc or Ctrl+C to cancel an active turn. The editor waits until Rill has saved the outcome and released the session lock. Ctrl+C at idle exits chat. Keep an eye on tool outcomes and turn failures as well as the streamed Markdown reply.
 
 | Command | Action |
 |---|---|
 | `/new` | Start with an empty conversation and keep the selected model. The next turn saves a new session. |
 | `/resume` | Open the workspace's session list. Filter by ID, then choose with the arrow keys and Enter. |
 | `/model` | Open the model catalog. Filter by `provider/id`, then choose with the arrow keys and Enter. Rill asks for confirmation before changing providers because the next turn sends history to the selected provider. |
+| `/suggestions [on\|off\|status]` | Turn suggested next messages on or off, or show request and token counts for them. |
 | `/help` | Show commands and editing keys. |
 | `/exit` | Exit chat and restore terminal modes. |
 
-Type `/` for command suggestions. Tab applies a suggestion. Use Esc to close a selector. If another process holds the session lock, wait for its turn to finish and submit your draft again. If another process changed the saved provider, use `/resume` to inspect that conversation and its model before sending again.
+Type `/` for command suggestions. Use Esc to close a selector. If another process holds the session lock, wait for its turn to finish and submit your draft again. If another process changed the saved provider, use `/resume` to inspect that conversation and its model before sending again.
+
+### Suggested next messages
+
+Suggested next messages are on by default. After a turn that ends normally with no failed or denied tools, chat may make one additional request with the selected model. It sends the last three turns of user and assistant text only: no system prompt, file contents, tools or tool output. The request is bounded to about 1,800 input tokens and 1,024 output tokens, and stops after 6 seconds or when the turn, session, model or process changes. It starts only after the turn has saved its outcome and released the session lock, so it does not block typing or the next turn.
+
+A suggestion appears only while the session is idle with an empty editor and no selector open. The header reads `Suggested next message · Tab accept`. Tab fills the editor with the text and does not send it; edit or clear it as usual. Typing hides the suggestion. A new turn, session change, model change, cancellation or exit discards it, and responses for an older session or turn are ignored. Empty, overlong, malformed or failed answers and timeouts show nothing. Rill strips terminal control characters from a suggestion before display. The text is not saved in the session unless you send it as part of a prompt.
+
+Each suggestion is charged by the provider separately from turn usage. `/suggestions status` shows its request count, total/input/output tokens and last elapsed time. These counts are not included in a saved turn's usage, and Rill does not save the suggestion text or send telemetry. `--no-suggestions` or `/suggestions off` disables future requests. Reasoning models may spend part or all of the output allowance on internal reasoning, so they can take longer or return no suggestion; the request still counts and is reported separately.
 
 ## Saved sessions
 
@@ -68,7 +80,7 @@ read -r -p 'Session ID: ' id
 
 `--list-sessions` prints a JSON array of IDs, last activity times and message counts for the current directory. Listing needs no API key and omits prompt text. The working directory is where you launch Rill, independent of `--workspace`.
 
-Rill uses the model you select first, then the saved model, then `RILL_MODEL`, then the default. A model change is recorded with the next saved prompt. **The selected provider receives conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. Rill reads the current system prompt and tool grants anew on every turn. Repeat the workspace flags only when you want to grant access again.
+Rill uses the model you select first, then the saved model, then `RILL_MODEL`, then the default. A model change is recorded with the next saved prompt. **The selected provider receives conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. Rill reads the current system prompt and tool grants anew on every turn. A saved session keeps history, not grants: supply the workspace flags again on a later `rill model` invocation or chat launch to grant access.
 
 Rill saves plaintext JSONL files under `~/.rill/sessions`. Set `RILL_SESSION_DIR` to an absolute path to use a different private directory. Keep the directory outside source control and separate from workspaces. Use mode `700` for the directory and `600` for its files. Keep secrets out of prompts, commands and tool results. A saved session can contain file contents.
 
@@ -94,7 +106,7 @@ RILL_CONTEXT_WINDOW=8192 ./rill model --session "$id" 'What did we verify?'
 
 ## Workspace tools
 
-Rill loads the Pi coding-agent tool factories only when you supply `--workspace`. The npm package also includes a Pi executable. Rill does not invoke it or load settings from `~/.pi`.
+Rill loads the Pi coding-agent tool factories only when you supply `--workspace`. The npm package also includes a Pi executable. Rill does not invoke it or load settings from `~/.pi`. `rill model` and `rill chat` accept these workspace flags; chat requires `--workspace` and applies its launch flags to every turn in the process without saving them.
 
 Each flag grants access for this invocation only. The selected provider receives tool descriptions, including allowed commands, and tool results. Choose a directory whose contents you can share with that provider. Keep secrets out of the directory and command text.
 

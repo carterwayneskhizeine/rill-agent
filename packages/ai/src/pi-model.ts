@@ -1,15 +1,29 @@
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ModelAdapter } from "./model.ts";
+
+function findModel(models: ReturnType<typeof builtinModels>, model: string) {
+  const slash = model.indexOf("/");
+  if (slash <= 0) return;
+  return models.getModel(model.slice(0, slash), model.slice(slash + 1));
+}
 
 export function piAdapter(): ModelAdapter {
   const models = builtinModels();
   return {
     list: () => models.getModels().map(m => m.provider + "/" + m.id).sort(),
+    capabilities(model) {
+      const selected = findModel(models, model);
+      if (!selected) return;
+      return {
+        contextWindow: selected.contextWindow, maxTokens: selected.maxTokens,
+        reasoning: selected.reasoning, thinkingLevels: getSupportedThinkingLevels(selected),
+      };
+    },
     open({ model, sessionId, signal }) {
-      const slash = model.indexOf("/");
-      const provider = model.slice(0, slash);
-      const selected = slash > 0 && models.getModel(provider, model.slice(slash + 1));
+      const selected = findModel(models, model);
       if (!selected) return { error: "Unknown model. Use --list." };
+      const provider = model.slice(0, model.indexOf("/"));
 
       const variable = provider.toUpperCase().replace(/-/g, "_") + "_API_KEY";
       const apiKey = process.env[variable]?.trim();

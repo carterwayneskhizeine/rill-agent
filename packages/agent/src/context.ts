@@ -26,6 +26,40 @@ function estimate(messages: Message[], liveStart = messages.length) {
   return Math.max(content, live.lastUsageIndex === null ? 0 : live.tokens);
 }
 
+export interface ContextLimits {
+  window: number;
+  outputLimit: number;
+  margin: number;
+  inputLimit: number;
+}
+
+export function contextLimits(contextWindow: number, maxTokens: number, windowLimit?: number): ContextLimits {
+  const window = Math.min(contextWindow, windowLimit ?? Infinity);
+  const outputLimit = Math.min(maxTokens, Math.floor(window / 4));
+  const margin = Math.ceil(window / 10);
+  return { window, outputLimit, margin, inputLimit: window - outputLimit - margin };
+}
+
+export interface ContextSnapshot {
+  limits: ContextLimits;
+  tokens: number;
+  windowPercentLeft?: number;
+  inputPercentLeft?: number;
+}
+
+export function contextSnapshot(messages: Message[], contextWindow: number, maxTokens: number,
+    windowLimit?: number): ContextSnapshot {
+  const limits = contextLimits(contextWindow, maxTokens, windowLimit);
+  const tokens = estimate(messages);
+  const percentLeft = (total: number) =>
+    total > 0 ? Math.max(0, Math.floor(((total - tokens) / total) * 100)) : undefined;
+  return {
+    limits, tokens,
+    windowPercentLeft: percentLeft(limits.window),
+    inputPercentLeft: percentLeft(limits.inputLimit),
+  };
+}
+
 export interface ContextOptions {
   session?: Session;
   windowLimit?: number;
@@ -36,10 +70,8 @@ export function createContext(connection: ModelConnection, { session, windowLimi
     onSummaryUsage: (usage: Usage) => TokenUsage,
     onCompaction: (status: CompactionStatus, report: CompactionReport) => void) {
   const model = connection.selected;
-  const window = Math.min(model.contextWindow, windowLimit ?? Infinity);
-  const outputLimit = Math.min(model.maxTokens, Math.floor(window / 4));
-  const margin = Math.ceil(window / 10);
-  const inputLimit = window - outputLimit - margin;
+  const { window, inputLimit, outputLimit, margin } = contextLimits(
+    model.contextWindow, model.maxTokens, windowLimit);
   let history = session?.history ?? [];
   let compaction: CompactionReport | undefined;
   const report = { window, inputLimit, outputLimit, estimates: [] as number[] };

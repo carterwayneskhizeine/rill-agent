@@ -26,9 +26,26 @@ export interface SessionView extends SessionState {
   messages: ConversationMessage[];
   summary?: string;
   usage?: TokenUsage;
+  reason?: string;
+  elapsedMs?: number;
+  modelCalls?: number;
+  toolCalls?: number;
+}
+
+export interface TurnMetrics {
+  elapsedMs?: number;
+  modelCalls?: number;
+  toolCalls?: number;
 }
 
 export class SessionError extends Error {}
+
+export function sessionHistory(view: Pick<SessionView, "messages" | "summary">): Message[] {
+  const summary = view.summary === undefined ? undefined : {
+    role: "compactionSummary" as const, summary: view.summary, tokensBefore: 0, timestamp: 0,
+  };
+  return convertToLlm(summary ? [summary, ...view.messages] : [...view.messages]);
+}
 
 const turnEntry = "rill.turn";
 const sessionId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -129,28 +146,37 @@ export async function openSession(id?: string, { cwd = process.cwd(), workspace 
     const manager = created ?? resume(file, dir, id!);
     // Snapshot only the projected history before the loop appends this turn.
     // Keep entry IDs for the cut without reviving omitted or replaced content.
-    const { entries, messages, model } = manager.buildSessionProjection();
-    const previous = messages.find(m => m.role === "compactionSummary");
-    const history: (SessionMessageEntry & { message: ConversationMessage })[] = [];
-    for (const { sourceEntry, messages } of entries) {
-      if (sourceEntry.type !== "message") continue;
-      for (const message of messages) {
-        if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
-          history.push({ ...sourceEntry, message });
+    const build = () => {
+      const { entries, messages, model } = manager.buildSessionProjection();
+      const previous = messages.find(m => m.role === "compactionSummary");
+      const history: (SessionMessageEntry & { message: ConversationMessage })[] = [];
+      for (const { sourceEntry, messages } of entries) {
+        if (sourceEntry.type !== "message") continue;
+        for (const message of messages) {
+          if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
+            history.push({ ...sourceEntry, message });
+          }
         }
       }
-    }
-    const active = history.map(entry => entry.message);
-    const savedModel = model ? model.provider + "/" + model.modelId : undefined;
-    const last = manager.getLeafEntry();
-    const view: SessionView = {
-      id: manager.getSessionId(), revision: manager.getLeafId(), savedModel,
-      messages: active, summary: previous?.summary,
-      usage: last?.type === "custom" && last.customType === turnEntry
-        ? (last.data as { usage?: TokenUsage } | undefined)?.usage : undefined,
+      const active = history.map(entry => entry.message);
+      const savedModel = model ? model.provider + "/" + model.modelId : undefined;
+      const last = manager.getLeafEntry();
+      const turn = last?.type === "custom" && last.customType === turnEntry
+        ? last.data as { usage?: TokenUsage; reason?: string; elapsedMs?: number;
+          modelCalls?: number; toolCalls?: number } | undefined : undefined;
+      const view: SessionView = {
+        id: manager.getSessionId(), revision: manager.getLeafId(), savedModel,
+        messages: active, summary: previous?.summary, usage: turn?.usage,
+        ...(turn?.reason === undefined ? {} : { reason: turn.reason }),
+        ...(turn?.elapsedMs === undefined ? {} : { elapsedMs: turn.elapsedMs }),
+        ...(turn?.modelCalls === undefined ? {} : { modelCalls: turn.modelCalls }),
+        ...(turn?.toolCalls === undefined ? {} : { toolCalls: turn.toolCalls }),
+      };
+      return { view, history, previous, active, model };
     };
+    const initial = build();
+    const { view, history, previous, active, model } = initial;
     let userId: string | undefined;
-    let turnModel: string | undefined;
     let answered = false;
     return {
       view, close,
@@ -181,19 +207,18 @@ export async function openSession(id?: string, { cwd = process.cwd(), workspace 
             manager.appendModelChange(selected.provider, selected.id);
           }
           userId = manager.appendMessage(message);
-          turnModel = selected.provider + "/" + selected.id;
         } else {
           manager.appendMessage(message);
           answered = true;
         }
       },
       finish(turn: string, reason: ModelResult["reason"], compaction?: CompactionReport,
-          usage?: TokenUsage): SessionState | undefined {
+          usage?: TokenUsage, metrics: TurnMetrics = {}): SessionView | undefined {
         if (!userId) return;
         // An unanswered request must not become a new instruction on resume.
         if (!answered) manager.appendContextEdit(userId, null);
-        const revision = manager.appendCustomEntry(turnEntry, { turn, reason, compaction, usage });
-        return { id: view.id, revision, savedModel: turnModel };
+        manager.appendCustomEntry(turnEntry, { turn, reason, compaction, usage, ...metrics });
+        return build().view;
       },
     };
   } catch (error) {

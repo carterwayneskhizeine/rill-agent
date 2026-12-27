@@ -1,43 +1,117 @@
 import { parseArgs } from "node:util";
+import { createInitialSystemMessage } from "@earendil-works/pi-ai";
 import { ProcessTerminal, TuiMainScreen, isKeyRelease, matchesKey } from "@earendil-works/pi-tui";
+import { contextSnapshot } from "../../agent/src/context.ts";
 import {
   contextWindowLimit, executeTurn, modelProvider, modelSelectionError, prepareWorkspace, selectModel, workspacePath,
 } from "../../agent/src/execute.ts";
-import { listSessions, readSession, sessionErrorMessage, type SessionState, type SessionView } from "../../agent/src/session.ts";
-import { toolNames } from "../../agent/src/turn.ts";
+import {
+  listSessions, readSession, sessionErrorMessage, sessionHistory,
+  type SessionView, type TurnMetrics,
+} from "../../agent/src/session.ts";
+import { suggestNextMessage } from "../../agent/src/suggestion.ts";
+import { toolNames, turnToolDeclarations } from "../../agent/src/turn.ts";
 import type { ModelAdapter, TokenUsage } from "../../ai/src/model.ts";
 import { piAdapter } from "../../ai/src/pi-model.ts";
 import { ChatView, commands } from "./chat-view.ts";
+import { permissionSummary, readGitBranch, type ChatStatus, type TurnStatus } from "./status.ts";
 
-const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID]
+const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
 
 Chat associates saved conversations with the workspace. Set <PROVIDER>_API_KEY for the selected model.
-Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt.
+Workspace access starts read-only. --allow-write enables write and edit. Repeat --allow-bash for each exact command.
+Grants apply only to this launch and are never restored from a saved conversation.
+Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message.
 Esc or Ctrl+C cancels a turn. Ctrl+C while idle exits chat.
+Suggested next messages are on by default. --no-suggestions or /suggestions off turns them off.
+They use the selected model once after a successful turn and are never saved unless entered.
 
 ${commands.map(command => `/${command.name}  ${command.description}`).join("\n")}`;
 
+interface SuggestionSeed {
+  sessionId: string;
+  turnId: string;
+  model: string;
+  messages: SessionView["messages"];
+}
+
+interface SuggestionStats {
+  requests: number;
+  tokens: number;
+  input: number;
+  output: number;
+  lastElapsedMs?: number;
+}
+
+function suggestionTurn(turn?: TurnMetrics, usage?: TokenUsage, reason?: string): TurnStatus | undefined {
+  if (!turn && !usage && reason === undefined) return undefined;
+  return {
+    usage, elapsedMs: turn?.elapsedMs, reason, modelCalls: turn?.modelCalls, toolCalls: turn?.toolCalls,
+  };
+}
+
 async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof prepareWorkspace>>, path: string,
-    model: string | undefined, initial: SessionView | undefined, windowLimit?: number) {
+    model: string | undefined, initial: SessionView | undefined, windowLimit: number | undefined,
+    suggestionsEnabledInitially: boolean) {
   const terminal = new ProcessTerminal();
   const screen = new TuiMainScreen(terminal, true);
-  const view = new ChatView(screen, path, toolNames(access.tools), submit);
+  const view = new ChatView(screen, path, submit);
   const location = () => ({ cwd: path, workspace: workspacePath(access.root) });
-  let session: SessionState | undefined = initial;
+  let session: SessionView | undefined = initial;
   let override = model;
-  let usage: TokenUsage | undefined = initial?.usage;
+  let turn: TurnStatus | undefined = initial
+    ? suggestionTurn({ elapsedMs: initial.elapsedMs, modelCalls: initial.modelCalls, toolCalls: initial.toolCalls },
+      initial.usage, initial.reason)
+    : undefined;
+  let branch = readGitBranch(path);
   let controller: AbortController | undefined;
   let pending: Promise<void> | undefined;
   let closing = false;
+  let suggestionsEnabled = suggestionsEnabledInitially;
+  let suggestionSeed: SuggestionSeed | undefined;
+  let suggestionScope: { sessionId: string; turnId: string; model: string } | undefined;
+  let suggestionController: AbortController | undefined;
+  let suggestionTask: Promise<void> | undefined;
+  let latestTurnId: string | undefined;
+  const suggestionStats: SuggestionStats = { requests: 0, tokens: 0, input: 0, output: 0 };
   const exit = Promise.withResolvers<number>();
   const shutdown = new AbortController();
 
   const selectedModel = () => selectModel(override, session?.savedModel);
-  const updateFooter = () => view.setFooter(selectedModel(), session?.id, usage);
+
+  function updateStatus() {
+    const current = selectedModel();
+    const capabilities = adapter.capabilities?.(current);
+    const system = createInitialSystemMessage(process.env.RILL_SYSTEM_PROMPT ?? "", turnToolDeclarations(access.tools));
+    const history = sessionHistory({
+      messages: session?.messages ?? [], ...(session?.summary === undefined ? {} : { summary: session.summary }),
+    });
+    const context = capabilities ? contextSnapshot(
+      system ? [system, ...history] : history, capabilities.contextWindow, capabilities.maxTokens, windowLimit,
+    ) : undefined;
+    const status: ChatStatus = {
+      workspace: path, ...(branch === undefined ? {} : { branch }),
+      permissions: permissionSummary(access.write, access.commands),
+      tools: toolNames(access.tools), model: current, ...(capabilities ? { capabilities } : {}),
+      ...(context ? { context } : {}), ...(session ? { session: session.id } : {}),
+      ...(turn ? { turn } : {}), suggestions: suggestionsEnabled,
+    };
+    view.setStatus(status);
+  }
+
+  function invalidateSuggestion() {
+    suggestionScope = undefined;
+    latestTurnId = undefined;
+    suggestionSeed = undefined;
+    suggestionController?.abort();
+    suggestionController = undefined;
+    view.clearSuggestion();
+  }
 
   function stop(code: number) {
     if (closing) return;
     closing = true;
+    invalidateSuggestion();
     shutdown.abort();
     controller?.abort();
     exit.resolve(code);
@@ -54,27 +128,36 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
   function perform(message: string, action: () => Promise<void>) {
     view.setSubmitting(false);
     view.busy(message);
-    pending = Promise.resolve().then(action).catch(() => stop(1)).finally(() => {
+    pending = Promise.resolve().then(action).catch(() => stop(1)).finally(async () => {
       pending = undefined;
       controller = undefined;
       if (!closing) {
         view.setSubmitting(true);
         view.ready();
+        updateStatus();
+        const seed = suggestionSeed;
+        suggestionSeed = undefined;
+        if (seed) startSuggestion(seed);
       }
     });
   }
 
   function showSession(next?: SessionView) {
+    invalidateSuggestion();
     session = next;
-    usage = next?.usage;
+    turn = next
+      ? suggestionTurn({ elapsedMs: next.elapsedMs, modelCalls: next.modelCalls, toolCalls: next.toolCalls },
+        next.usage, next.reason)
+      : undefined;
+    branch = readGitBranch(path);
     view.showSession(next);
-    updateFooter();
+    updateStatus();
     screen.requestRender(true);
   }
 
   function chooseModel(filter: string) {
     view.choose("Choose a model · filter by provider/id", adapter.list().map(id => ({ value: id, label: id })), item => {
-      const choose = () => { override = item.value; updateFooter(); };
+      const choose = () => { override = item.value; invalidateSuggestion(); updateStatus(); };
       const provider = modelProvider(item.value);
       if (provider === modelProvider(selectedModel())) choose();
       else view.choose(`Rill will send this session’s history to ${provider} on the next turn. Switch provider?`, [
@@ -112,6 +195,45 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     });
   }
 
+  function suggestionStatus() {
+    const last = suggestionStats.lastElapsedMs === undefined ? "" : ` · last ${suggestionStats.lastElapsedMs}ms`;
+    return `Suggestions: ${suggestionsEnabled ? "on" : "off"} · requests ${suggestionStats.requests} · ` +
+      `tokens ${suggestionStats.tokens} (in ${suggestionStats.input}, out ${suggestionStats.output})${last} · ` +
+      "tracked separately, never saved unless you send them.";
+  }
+
+  function startSuggestion(seed: SuggestionSeed) {
+    if (!suggestionsEnabled || closing) return;
+    invalidateSuggestion();
+    const scope = { sessionId: seed.sessionId, turnId: seed.turnId, model: seed.model };
+    suggestionScope = scope;
+    latestTurnId = seed.turnId;
+    const suggestionAbort = new AbortController();
+    suggestionController = suggestionAbort;
+    suggestionStats.requests++;
+    const task = (async () => {
+      const result = await suggestNextMessage({
+        adapter, model: seed.model, sessionId: seed.sessionId, turnId: seed.turnId,
+        messages: seed.messages, signal: suggestionAbort.signal,
+      });
+      suggestionStats.lastElapsedMs = result.elapsedMs;
+      if (result.usage) {
+        suggestionStats.tokens += result.usage.total;
+        suggestionStats.input += result.usage.input;
+        suggestionStats.output += result.usage.output;
+      }
+      if (suggestionController === suggestionAbort) suggestionController = undefined;
+      if (closing || !suggestionsEnabled || !result.text) return;
+      if (suggestionScope !== scope || suggestionAbort.signal.aborted) return;
+      if (session?.id !== scope.sessionId || latestTurnId !== scope.turnId) return;
+      view.setSuggestion(result.text);
+    })().catch(() => {}).finally(() => {
+      if (suggestionController === suggestionAbort) suggestionController = undefined;
+      if (suggestionTask === task) suggestionTask = undefined;
+    });
+    suggestionTask = task;
+  }
+
   async function send(prompt: string, signal: AbortSignal) {
     let started = false;
     await executeTurn(adapter, {
@@ -123,18 +245,19 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
         case "start":
           started = true;
           if (event.session?.revision && event.session.revision !== session?.revision) showSession(event.session);
-          usage = undefined;
+          turn = undefined;
           view.addPrompt(prompt);
-          view.setFooter(event.model, session?.id, usage);
+          updateStatus();
           break;
         case "usage":
-          usage = event.usage;
-          updateFooter();
+          turn = { ...turn, usage: event.usage };
+          updateStatus();
           break;
         case "rejected":
           if (!started) view.restoreDraft(prompt);
           view.settle();
           view.notice(event.error);
+          updateStatus();
           break;
         case "finish": {
           view.settle();
@@ -142,8 +265,22 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
             session = event.session;
             override = undefined;
           }
-          usage = event.report.usage;
-          updateFooter();
+          turn = {
+            usage: event.report.usage ?? event.session?.usage,
+            elapsedMs: event.report.elapsedMs,
+            reason: event.report.reason,
+            modelCalls: event.report.modelCalls,
+            toolCalls: event.report.toolCalls,
+          };
+          branch = readGitBranch(path);
+          updateStatus();
+          if (event.report.reason === "stop" && suggestionsEnabled && event.session) {
+            latestTurnId = event.report.turn;
+            suggestionSeed = {
+              sessionId: event.session.id, turnId: event.report.turn,
+              model: event.report.model, messages: event.session.messages,
+            };
+          }
           const { reason, error } = event.report;
           if (reason === "aborted") view.notice("Turn cancelled.");
           else if (reason !== "stop") view.notice(error ?? "Turn ended before the model completed its answer.");
@@ -157,6 +294,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
 
   function submit(text: string) {
     if (!text || pending || closing) return;
+    invalidateSuggestion();
     if (!text.startsWith("/")) {
       controller = new AbortController();
       const signal = controller.signal;
@@ -169,6 +307,22 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     else if (command === "/new" && !args.length) {
       override = selectedModel();
       showSession();
+    } else if (command === "/suggestions") {
+      const action = args[0];
+      if (args.length > 1 || (action !== undefined && !["on", "off", "status"].includes(action))) {
+        view.notice("Use /suggestions [on|off|status].");
+      } else if (action === "off") {
+        suggestionsEnabled = false;
+        invalidateSuggestion();
+        updateStatus();
+        view.notice("Suggested next messages are off.");
+      } else if (action === "on") {
+        suggestionsEnabled = true;
+        updateStatus();
+        view.notice("Suggested next messages are on.");
+      } else {
+        view.notice(suggestionStatus());
+      }
     } else if (command === "/help" && !args.length) view.notice(help);
     else if (command === "/exit" && !args.length) stop(0);
     else view.notice("Unknown command. Use /help to see the available commands.");
@@ -176,7 +330,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
 
   view.showSession(initial);
   view.ready();
-  updateFooter();
+  updateStatus();
   screen.addInputListener(key => {
     if (closing || isKeyRelease(key)) return { consume: true };
     if (matchesKey(key, "ctrl+c")) {
@@ -185,6 +339,10 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     }
     if (controller && matchesKey(key, "escape")) {
       interrupt(0);
+      return { consume: true };
+    }
+    if (matchesKey(key, "tab") && view.canAcceptSuggestion()) {
+      view.acceptSuggestion();
       return { consume: true };
     }
   });
@@ -206,6 +364,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     code = await exit.promise;
   } finally {
     view.stopProgress();
+    invalidateSuggestion();
     try {
       try {
         await terminal.drainInput(250);
@@ -215,6 +374,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     } finally {
       if (process.stdin.isRaw !== wasRaw) process.stdin.setRawMode(wasRaw);
       await pending?.catch(() => {});
+      await suggestionTask?.catch(() => {});
       process.off("SIGINT", onInterrupt);
       process.off("SIGHUP", onHangup);
       process.off("SIGTERM", onTerminate);
@@ -231,7 +391,8 @@ async function main() {
   try {
     ({ values } = parseArgs({ options: {
       model: { type: "string" }, session: { type: "string" }, workspace: { type: "string" },
-      help: { type: "boolean", short: "h" },
+      "allow-write": { type: "boolean" }, "allow-bash": { type: "string", multiple: true },
+      "no-suggestions": { type: "boolean" }, help: { type: "boolean", short: "h" },
     } }));
   } catch {
     console.error(help);
@@ -240,6 +401,11 @@ async function main() {
   if (values.help) { console.log(help); return 0; }
   if (!values.workspace || (values.model !== undefined && values.session !== undefined)) {
     console.error(help);
+    return 2;
+  }
+  const commands = values["allow-bash"] ?? [];
+  if (commands.some(command => !command.trim())) {
+    console.error("Supply a nonempty command for each --allow-bash.");
     return 2;
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
@@ -260,7 +426,7 @@ async function main() {
   }
   let access;
   try {
-    access = await prepareWorkspace(values.workspace);
+    access = await prepareWorkspace(values.workspace, values["allow-write"] ?? false, commands);
   } catch {
     console.error("Cannot open workspace. Use an existing Linux directory.");
     return 2;
@@ -274,7 +440,7 @@ async function main() {
       console.error(sessionErrorMessage(error));
       return 2;
     }
-    return await chat(adapter, access, path, values.model, initial, limit);
+    return await chat(adapter, access, path, values.model, initial, limit, !values["no-suggestions"]);
   } catch {
     console.error("Interactive terminal stopped unexpectedly.");
     return 1;
