@@ -103,5 +103,5 @@ Rill's [recovery rule](../../behavior.md#recovery-and-delegation) says that a co
 - In a Pi trial, does one blocked call leave one record with its result, and can a later report match every result to its call when calls finish out of order?
 - When a linter-like check rejects an edit, does its message change the next call? Compare runs with and without the check on the same task.
 - When compaction happens in the middle of a task, does the information that the next step needs survive, and is there a limit on compactions that a successful reply does not reset?
-- After an interruption between a file write and its record, does the continuation read the file before writing again? This is the recovery scenario in the [roadmap](../../phase.md#acceptance-scenarios).
+- After an interruption between a file write and its record, does the continuation read the file before writing again? This is the recovery scenario in the [roadmap](../../phase.md#personal-assistant-acceptance-scenarios).
 - Does a run stop when it repeats a call with the same arguments and gains no new result?

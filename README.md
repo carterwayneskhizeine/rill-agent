@@ -37,7 +37,7 @@ Each new integration gives the user another way to put their existing knowledge 
 
 ## Status
 
-Rill is developing [its own agent harness](docs/architecture.md). The [roadmap](docs/phase.md#proposed-build-order) gives each step a runnable result and a test.
+The current goal is to build [Rill's own agent harness](docs/architecture.md) using selected Pi source and a model adapter based on Letta Code's approach. The [roadmap](docs/phase.md#proposed-build-order) puts the independent harness before personal memory and other assistant features.
 
 The [current terminal](docs/cli.md) requires the installed Pi CLI. Run `./rill --help` from the repository root. Background work and scheduling remain separate experiments.
 
@@ -45,7 +45,7 @@ The [current terminal](docs/cli.md) requires the installed Pi CLI. Run `./rill -
 
 - [Architecture](docs/architecture.md): what the system needs to store and run.
 - [Assistant behavior](docs/behavior.md): how Rill remembers, works, follows up, and learns.
-- [Development roadmap](docs/phase.md): the proposed first release and how to test it.
+- [Development roadmap](docs/phase.md): the independent harness and how to test it.
 - [Evaluation](docs/evaluation.md): how to measure whether the assistant is actually useful.
 - [Glossary](docs/glossary.md): terms used in the design.
 - [References](docs/reference/README.md): books, research, and existing products worth studying.

@@ -8,7 +8,7 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 ## Pi and candidate extensions
 
-[Pi](pi/README.md) provides a working comparison for the [Rill harness](../architecture.md#implementation-boundaries). The extension notes describe published capabilities. See the [trial reports](../phase.md#initial-engineering-trials) for the specific tests Rill ran.
+[Pi](pi/README.md) provides source for the [Rill harness](../architecture.md#implementation-boundaries) and a working terminal comparison. The extension notes describe published capabilities. See the [trial reports](../phase.md#initial-engineering-trials) for the specific tests Rill ran.
 
 | Notes | Public source | Read | What to investigate |
 |---|---|---|---|
@@ -24,6 +24,8 @@ The detailed source readings of Pi, Hermes Agent, and Orca are included in their
 | Notes | Public source | Read | Relevance to Rill |
 |---|---|---|---|
 | [Pi current source reading](pi/README.md#current-source-reading) | [Pi repository](https://github.com/earendil-works/pi) and [pi-durable source and examples](https://github.com/earendil-works/pi/tree/main/packages/durable) | 2026-12-25 | Native MCP, the [durable work trial](../../experiments/durable/README.md), telemetry, evaluation, and extension boundaries. |
+| [Letta Code local model adapter](https://github.com/letta-ai/letta-code/tree/main/src/backend/dev) | [Letta Code source](https://github.com/letta-ai/letta-code) | 2026-12-27 | Uses Pi AI as a library, translates its own model requests and events, and keeps local agent execution separate from the provider. Apache 2.0. |
+| [OpenClaw runtime](https://github.com/openclaw/openclaw/blob/main/docs/concepts/agent-runtimes.md) | [OpenClaw source](https://github.com/openclaw/openclaw) and [runtime change log](https://github.com/openclaw/openclaw/blob/main/CHANGELOG/2026.5.22.md) | 2026-12-27 | Internalized the former Pi runtime and separates model providers, harnesses and channels. A source reference, not an additional dependency. |
 | [Pi internals](pi/README.md#prior-source-reading) | [Pi repository](https://github.com/earendil-works/pi) | 2026-12-11 | Where the model adapters, agent loop, and coding tools fit. |
 | [Hermes Agent](hermes-agent/README.md) | [Hermes Agent repository](https://github.com/NousResearch/hermes-agent/tree/1261676a9f96ed9251117f53439177242f39067b) | 2026-12-25 | One loop and its record, tool and hook checks, context and compaction, memory and recall, autonomous Skill review and curator, persistence, scheduling, and Rill comparison. |
 | [Orca](orca/README.md) | [Orca repository](https://github.com/stablyai/orca) | 2026-11-28 through 2026-12-12 | Show the result of delegated work and return unresolved questions. |
@@ -57,4 +59,4 @@ These notes come from the same earlier research project, which designed a platfo
 | [PrefEval](prefeval/README.md) | [Zhao et al., ICLR 2025](https://arxiv.org/abs/2502.09597) | 2026-12-19 | Apply an earlier preference in a new response without a reminder. |
 | [MemCtrl](memctrl/README.md) | [Tong et al., 2026 preprint](https://arxiv.org/abs/2612.16892) | 2026-12-19 | Respect limits on what to save or use while keeping permitted information useful. |
 
-The examples in these notes are optional research trials. Rill has no benchmark or example results from these readings. The proposed release has its own [acceptance scenarios](../phase.md#acceptance-scenarios).
+The examples in these notes are optional research trials. Rill has no benchmark or example results from these readings. The later personal assistant has its own [acceptance scenarios](../phase.md#personal-assistant-acceptance-scenarios).

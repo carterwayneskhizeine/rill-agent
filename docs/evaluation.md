@@ -1,6 +1,6 @@
 # Evaluating Rill
 
-Use the [first-release scenarios](phase.md#acceptance-scenarios) to test the proposed assistant. The main question is whether Rill can use what it knows to do useful work with less explanation and supervision, while keeping the user in control of the data.
+Use the [first-release scenarios](phase.md#acceptance-scenarios) to test the independent harness. The first question is whether Rill can consistently execute a model-and-tool loop, preserve a session, and handle failure without the Pi executable. The table below also covers the [later personal assistant](phase.md#personal-assistant-acceptance-scenarios); memory quality and background work are not Phase 1 release checks.
 
 | Measure | How to check it |
 |---|---|
@@ -13,7 +13,7 @@ Use the [first-release scenarios](phase.md#acceptance-scenarios) to test the pro
 
 ## Harness checks
 
-Run each [roadmap step](phase.md#proposed-build-order) through the independent terminal with Pi absent. Use a scripted provider to reproduce failures and a live provider to assess model choices. Report the two results separately. For comparisons with the [Pi terminal](cli.md), use the same synthetic task, starting files, model and limits wherever possible. State any differences.
+Run each [roadmap step](phase.md#proposed-build-order) through the independent terminal without the Pi CLI installed or invoked. Reused Pi source and standalone Pi libraries are allowed; verify no memory extension or memory store is loaded. Use a scripted provider to reproduce failures and a live provider to assess model choices. Report the two results separately. For comparisons with the [Pi terminal](cli.md), use the same synthetic task, starting files, model and limits wherever possible. State any differences.
 
 From the first call, record the turn identifier, elapsed time, available usage counts and stop reason. As tools arrive, correlate calls with permissions, results and independently verified effects. Inspect the next request after a failure, cancellation or correction. Keep raw requests confined to disposable synthetic tests. Check that diagnostic output omits credentials and private content.
 
@@ -31,7 +31,7 @@ Run the two [initial engineering trials](phase.md#initial-engineering-trials) se
 
 ## Memory retrieval
 
-Use a fixed sample knowledge base with dated facts, changed preferences, similar project names, relevant past experiences, and unrelated private records. Include Chinese and mixed-language names, paraphrases, exact dates and identifiers, and questions for which the archive has no answer. Label the expected sources and allowed scope before running the queries.
+These checks apply when the later memory system is developed. Use a fixed sample knowledge base with dated facts, changed preferences, similar project names, relevant past experiences, and unrelated private records. Include Chinese and mixed-language names, paraphrases, exact dates and identifiers, and questions for which the archive has no answer. Label the expected sources and allowed scope before running the queries.
 
 - Measure how often the relevant record appears among the first results, how many irrelevant records are opened, and whether the final answer uses the correct source. Check false matches, missed records, latency, and the tokens used for retrieval and the answer. A valid source reference is not proof of the claim: compare the answer with the passage itself. Test a question about a dated current value separately from one about its earlier history.
 - Include two-character Chinese terms and longer Chinese phrases; compare the baseline tokenizer with substring or segmented search. Confirm exact terms and structured values can be found even if semantic search is off.

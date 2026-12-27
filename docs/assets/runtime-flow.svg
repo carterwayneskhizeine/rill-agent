@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 630" width="840" height="630" role="img" aria-labelledby="title desc">
   <title id="title">One turn in the Rill harness</title>
-  <desc id="desc">Rill selects context and calls the model. Tool requests pass through permission checks. Results and refusals return to context selection. Rill verifies the outcome before saving a reply. Persistent tasks can remain open.</desc>
+  <desc id="desc">Rill selects context and calls the model. Tool requests pass through permission checks. Results and refusals return to context selection. Rill verifies the outcome before saving a reply. Session history remains available for the next turn.</desc>
   <defs>
     <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#46607a"/></marker>
     <style>
@@ -20,12 +20,12 @@
   <g transform="translate(240 178)">
     <rect width="360" height="80" rx="12" fill="#e1edfc"/>
     <text x="180" y="32" class="head">Build context</text>
-    <text x="180" y="58">Select messages, memory and tools.</text>
+    <text x="180" y="58">Select instructions, messages and tools.</text>
   </g>
   <g transform="translate(240 292)">
     <rect width="360" height="80" rx="12" fill="#e1edfc"/>
     <text x="180" y="32" class="head">Call the model</text>
-    <text x="180" y="58">Collect text and complete tool requests.</text>
+    <text x="180" y="58">Stream through the Pi AI adapter.</text>
   </g>
   <g transform="translate(30 436)">
     <rect width="360" height="80" rx="12" fill="#d2f3ee"/>
@@ -46,6 +46,6 @@
   <text x="520" y="417" class="label">ANSWER OR STOP</text>
   <text x="154" y="249" class="label">NEXT CALL</text>
   <path d="M32 546H808" stroke="#becddd"/>
-  <text x="420" y="578" class="head">Work can continue across turns</text>
-  <text x="420" y="605">The task record keeps verified progress, pending actions and scheduled follow-ups.</text>
+  <text x="420" y="578" class="head">The session preserves conversation history</text>
+  <text x="420" y="605">Resume the same session with its messages and tool results.</text>
 </svg>

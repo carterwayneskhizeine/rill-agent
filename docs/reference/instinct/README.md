@@ -51,7 +51,7 @@ Rill's [portable files](../../architecture.md#portable-memory-files) leave crede
 
 ## Questions to test
 
-- A follow-up watches a sample source, and the source changes while Rill is stopped. After a restart, does Rill report the change once, stay quiet while the source is unchanged, and end at the stop condition ([scenario 5](../../phase.md#acceptance-scenarios))?
+- A follow-up watches a sample source, and the source changes while Rill is stopped. After a restart, does Rill report the change once, stay quiet while the source is unchanged, and end at the stop condition ([scenario 5](../../phase.md#personal-assistant-acceptance-scenarios))?
 - Before a purchase or another action that spends money, does the confirmation name the item, the seller and the total? After a broad instruction to act without per-step review, what does the record still require the user to confirm?
 - When another participant is involved in a task, can that participant read only what the user approved, and what happens to pending messages when its access or membership changes?
 - Location access for a place-triggered reminder is revoked. Does Rill report the missing access rather than estimate the location ([authorization](../../behavior.md#authorization))?

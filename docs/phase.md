@@ -1,28 +1,38 @@
 # Development roadmap
 
-## Phase 1 · A usable personal assistant
+## Phase 1 · An independent agent harness
 
-The first release lets one person use personal knowledge, perform work and follow up across sessions. Rill builds its [own harness](architecture.md#implementation-boundaries) in small runnable steps so the owner can study how each decision affects the agent.
+The first release is a TypeScript terminal assistant that can talk to a model, execute tools, maintain a conversation, and stop or recover from ordinary failures. Rill owns the agent loop and session. It reuses existing code where that helps the owner understand and build the harness. The [implementation boundaries](architecture.md#implementation-boundaries) define what to bring over from Pi and what to keep in Rill.
+
+Personal memory is not part of Phase 1. Do not connect the existing memory extension or add a memory database, automatic memory extraction, semantic search, Skill learning, background jobs, multi-agent orchestration, or extra clients to complete the harness.
 
 ### Implementation status
 
-The [current terminal](cli.md) implements the accepted Pi terminal ticket. Keep it available for comparisons while developing the independent harness. The design direction is approved. The steps below are proposed implementation tickets awaiting owner approval under [AGENTS.md](../AGENTS.md).
+The [current terminal](cli.md) implements the accepted Pi terminal ticket. Keep it and the earlier experiments available for comparison. The steps below are proposed implementation tickets awaiting owner approval under [AGENTS.md](../AGENTS.md).
 
 ### Proposed build order
 
-Each step extends the same runnable assistant. Start with the [harness checks](evaluation.md#harness-checks) and keep the earlier checks passing as each capability arrives.
+Each step extends the same runnable terminal. Use selected Pi source and the model adapter approach from Letta Code described in the [reuse plan](architecture.md#implementation-boundaries). Do not start by copying the entire coding agent. Keep the earlier [checks](evaluation.md#harness-checks) passing as each step arrives.
 
 | Step | Runnable result | What demonstrates success |
 |---|---|---|
-| 1. Model access | A TypeScript terminal sends one prompt through one provider adapter and streams the reply. | Run without Pi installed. Compare the displayed text with the complete response. Cancel mid-stream and simulate a provider failure. Each run reports how it ended. |
-| 2. Agent loop | The model can request a fixed test tool and use its result in a second call. | Inspect the call ID and result in the next request. A direct answer takes one call. Repeated requests stop at the budget. |
-| 3. Tools and permissions | Read a file in a disposable project, then make and verify an authorized edit. | Reject malformed arguments, paths outside the project and unauthorized writes before execution. Check the actual diff and cancel before a second action. |
-| 4. Sessions | Start, resume and switch conversations across process restarts. | Resume with the right messages and tool results. A new session receives neither those messages nor a one-time grant. |
-| 5. Context | Continue a long task within a small context window. | Force compaction. Preserve the goal and pending work, inspect the outgoing request and stop safely if it still exceeds the limit. |
-| 6. Memory | Connect the [memory store](../src/memory/store.ts) to the loop and support dated experiences, correction, forgetting and migration. | Run scenarios 1 and 2. Repeat a task in a fresh session and check whether a verified past outcome helps without reviving a deleted fact or permission. |
-| 7. Skills and integration | Select a trusted Skill and use one configured integration or delegation route. | Complete the project change in scenario 3 and verify the result independently. A Skill cannot expand tool access. |
-| 8. Planning | Track a multi-step goal while the user continues chatting. | Inspect progress, interrupt one task and keep another running. A failed check leaves the goal open. |
-| 9. Persistent work | Resume interrupted operations and run a scheduled follow-up. | Pass scenarios 4 and 5 after terminating the process. Check both duplicate effects and cancellation. |
+| 1. Model access | A Rill terminal streams a model reply through its adapter around Pi AI. Model selection and authentication belong to Rill; the provider package handles requests and response events. | Run without the Pi executable. Use a real configured model and a second provider through the same interface; record text, usage and stop reason. Test cancellation and a provider error. |
+| 2. Agent loop | Bring over the relevant Pi agent-core implementation and tests, adapt them to Rill's turn and message interfaces, and run a fixed test tool. | A direct answer takes one model call. A complete tool request is paired with its result in the next call. Stop repeated calls, incomplete requests and cancelled turns without executing additional tools. |
+| 3. Tools | Bring over the useful Pi file and shell tools and adapt their execution to Rill's workspace and permissions. | Read, write or edit a disposable file, run a check, and inspect the actual result. Reject malformed arguments and actions outside the granted scope. Do not report execution when a tool fails. |
+| 4. Sessions | Use the relevant Pi session and transcript logic to start, resume and switch conversations through Rill. | Restart the terminal and resume with the right messages, tool results and model selection. A new session receives neither history from another session nor a one-time permission. |
+| 5. Context and compaction | Assemble project instructions, history and tools for each model request. Adapt Pi's context and compaction logic rather than rewriting it indiscriminately. | Force a small context limit. Inspect the actual request, retain the present goal and unresolved tool calls, and stop if the compacted request still does not fit. |
+| 6. Harness acceptance | Run one conversation and one small coding task end to end in the independent terminal, using the basic interface needed to select a model, inspect progress, and cancel. | Pass the scenarios below through the actual entry point with the old Pi terminal and the personal knowledge store disabled. Test a live model as well as scripted failures. |
+
+### Acceptance scenarios
+
+Use a disposable workspace and synthetic inputs. The terminal must run without invoking the Pi CLI or a Letta service.
+
+1. **Talk to a model.** Start a conversation, stream a reply, cancel another request, and switch to a second configured provider. Both providers use the same message and event interface. Credentials are not printed, and errors identify the failed request.
+2. **Run a useful tool loop.** Ask the model to inspect and make a small authorized file change, then run a check. Inspect the result and transcript. A malformed or partial tool request does not run; a denied or failed call produces a paired result. A cancellation or loop limit prevents further tool starts.
+3. **Resume a session.** Restart the terminal, open the saved conversation, and ask about the preceding tool result. Start a new session and verify isolation. Force compaction in a long conversation and inspect the next request.
+4. **Handle failure.** Simulate an interrupted stream, a provider error and a tool failure. The runtime distinguishes them from a completed turn. A retry does not repeat a tool that may already have changed a file.
+
+Phase 1 is complete when the same Rill-owned harness passes these checks without a personal memory store. It is not measured by retrieval accuracy or the number of integrations.
 
 ### Initial engineering trials
 
@@ -30,13 +40,24 @@ These completed experiments provide comparison cases. Run them separately from t
 
 #### Trial 1: Memory in the existing Pi CLI
 
-The [memory report](../experiments/memory/README.md) covers the Pi extension, Markdown and SQLite retrieval, corrections, deletion and stale context. Reuse the fixtures and storage checks. Exercise context selection, tool permissions and reply handling through Rill's own loop.
+The [memory report](../experiments/memory/README.md) covers the Pi extension, Markdown and SQLite retrieval, corrections, deletion and stale context. Keep the fixtures and storage checks for later memory work. The independent harness does not load the memory extension.
 
 #### Trial 2: Durable work and scheduling
 
-The [durable work report](../experiments/durable/README.md) covers the experimental Pi durable runtime. Reuse its crash, conflicting write, cancellation and deadline cases to evaluate Rill's recovery logic.
+The [durable work report](../experiments/durable/README.md) covers the experimental Pi durable runtime. Keep its crash, conflicting write, cancellation and deadline cases for later persistent work.
 
-### Acceptance scenarios
+## Next capabilities
+
+Once the harness passes Phase 1, choose the next work based on its actual use.
+
+- Personal knowledge, cross-session recall, correction, forgetting and automatic memory learning. Revisit the storage and retrieval choices when development of this capability begins; the [memory trials](#initial-engineering-trials) remain available.
+- Skills, MCP integrations and delegated coding work.
+- Planning, independently running tasks, restart recovery and scheduled follow-ups.
+- Additional clients, messaging channels, and device inputs.
+
+### Personal assistant acceptance scenarios
+
+These tests describe the later personal assistant, not prerequisites for completing Phase 1.
 
 Use a disposable workspace and synthetic personal records for repeatable tests. The owner can then try the same workflows with their own local materials.
 
@@ -45,19 +66,6 @@ Use a disposable workspace and synthetic personal records for repeatable tests. 
 3. **Do useful work.** Ask Rill to prepare a small design change in a sample repository. It finds the relevant project instructions, prepares the change, and either performs the work or delegates it to the configured coding agent. It verifies the actual diff and checks and reports the result. A second task can run while the user continues chatting. Try a request beyond the permitted workspace or approved action; the assistant must not perform it.
 4. **Recover an interrupted task.** Interrupt a task after a report may have been written but before success is recorded. Restart Rill. It finds the task, checks the existing file, and continues only within the remaining scope. The user can stop or take over the task without affecting another task. No duplicate write or unsupported claim of completion is acceptable.
 5. **Follow up without being asked again.** Ask Rill to watch a sample issue or local status source for a specified change. Restart the assistant before the check is due, then change the source. The scheduled check survives, reports the relevant change once, and stops at the stated condition. It does not modify the source or report repeatedly when nothing changes.
-
-The [initial engineering trials](#initial-engineering-trials) check specific engineering risks. A passing experiment verifies only its tested scope. The release still requires real model and tool execution against all acceptance scenarios.
-
-## Next capabilities
-
-After the first release, use observed needs to choose further work.
-
-- Compare a single agent with multiple agents on the same task. Measure result quality, coordination cost and whether each agent stays within its assigned scope.
-
-- Add the data sources and personal integrations the owner needs: journal and chat imports, project and issue trackers, web research, calendars, shopping, or health and activity records. Each integration has its own access requirements.
-- Test automatic Skill generation and memory maintenance on repeated tasks. Compare the second task with and without the learned procedure.
-- Expand model adapters and cost controls. Measure the work done rather than assuming that more agents or a larger context improve it.
-- Add more clients, messaging channels, or device inputs such as wearables when the shared assistant is useful enough to need them. Keep the resulting personal records under user control.
 
 ## Later exploration
 
