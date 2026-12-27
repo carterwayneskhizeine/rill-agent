@@ -30,6 +30,8 @@ The [Skills guide](https://docs.pi.dev/latest/skills) describes how Pi presents 
 
 Pi loads extension code inside its own process. The [extension guide](https://docs.pi.dev/latest/extensions) explains why the developer needs to trust that code. The [package guide](https://docs.pi.dev/latest/packages) covers project trust and how to try a package for one invocation.
 
+Read on 2026-12-28: Pi's `packages/coding-agent/src/core/resource-loader.ts` discovers project context files; `core/skills.ts` exports `loadSkillsFromDir`, `loadSkills` and `formatSkillsForPrompt`. The exported formatter renders an XML catalog with name, description and location and directs the model to load matching files. Rill reuses the public `parseFrontmatter` export but does not use these discovery or formatter APIs: its own loader enforces approved scopes, bounded reads and link checks, and exposes a separate Skill tool rather than granting general file access to the user's Skill directories. See [Rill's resource policy](../../cli.md#project-instructions-and-skills).
+
 ## Skill management candidates
 
 [pi-hermes-memory](../pi-hermes-memory/README.md) and [@bacnh85/pi-selfskills](../pi-selfskills/README.md) both document a tool named `skill_manage`. Their arguments and write policies differ. Compare the extensions separately. Before using them together, verify which implementation Pi calls and which files it can change.

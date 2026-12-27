@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -339,4 +339,26 @@ test("skill discovery enforces body size, catalog count and resource listing lim
   const listing = listResources.skills.skills.find(skill => skill.name === "listing");
   assert.ok(listing);
   assert.equal(listSkillResources(listing).length, 50);
+});
+
+test("a discovered Skill cannot follow a replaced ancestor outside its allowed directory", async t => {
+  const { base, home, workspace, root } = await tempTree(t);
+  const scope = join(workspace, ".agents", "skills");
+  addSkill(join(scope, "group", "alpha"), {
+    name: "alpha", body: "ORIGINAL", files: { "references/note.md": "original" },
+  });
+  const options = { workspace: { root, path: workspace }, trustProject: true, home, extraDirs: [] };
+  const skill = loadTurnResources(options).skills.skills[0];
+  assert.equal(loadSkillBody(skill).trim(), "ORIGINAL");
+  const other = join(base, "outside");
+  addSkill(join(other, "alpha"), {
+    name: "alpha", body: "OUTSIDE_SECRET", files: { "references/note.md": "outside-secret" },
+  });
+  renameSync(join(scope, "group"), join(scope, "old"));
+  symlinkSync(other, join(scope, "group"));
+  assert.throws(() => loadSkillBody(skill), /Denied/);
+  await assert.rejects(loadSkillResource(skill, "references/note.md"), /Denied/);
+  assert.deepEqual(listSkillResources(skill), []);
+  const linkedExtra = join(scope, "group", "alpha");
+  assert.equal(loadTurnResources({ home, extraDirs: [linkedExtra] }).skills.skills.length, 0);
 });

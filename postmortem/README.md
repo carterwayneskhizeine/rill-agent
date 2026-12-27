@@ -29,3 +29,4 @@ Use these headings; omit a field only when it does not apply.
 | [001](001-model-access.md) | Missing provider routing ID and a misdirected test credential | Model access | Routing resolved, credential rotation unconfirmed |
 | [002](002-optional-tool-arguments.md) | Optional tool arguments became required in model requests | Workspace tools | Resolved for the tested DeepSeek request |
 | [003](003-historical-tool-permission.md) | A model mistook a previous write for current permission | Session permissions | Write blocked, streamed claim corrected by the model |
+| [004](004-skill-history-and-paths.md) | Skill content survived a turn and a replaced directory escaped the scope | Skill loading and session projection | Resolved for the synthetic reproductions |

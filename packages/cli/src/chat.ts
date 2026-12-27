@@ -329,7 +329,10 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
       }
     });
     } finally {
-      if (selectedSkill !== undefined && pendingSkill?.info.name === selectedSkill) pendingSkill = undefined;
+      if (selectedSkill !== undefined && pendingSkill?.info.name === selectedSkill) {
+        pendingSkill = undefined;
+        if (!closing) updateStatus();
+      }
     }
   }
 

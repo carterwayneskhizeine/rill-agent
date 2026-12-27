@@ -1,9 +1,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { openWorkspace, readFile, withFile } from "../../tools/src/workspace.ts";
 
 export const PROJECT_INSTRUCTIONS_MAX_BYTES = 32 * 1024;
 export const SKILL_MAX_BYTES = 32 * 1024;
@@ -157,19 +156,52 @@ function readRegularFile(filePath: string, maxBytes: number, truncate: boolean):
   }
 }
 
+const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+
+// Walk every directory component from a pinned root. O_NOFOLLOW on the
+// final directory alone still follows a replaced ancestor.
+function openSkillDirectory(path: string): number {
+  const pinned = /^\/proc\/self\/fd\/\d+(?:\/|$)/.exec(path);
+  const root = pinned ? pinned[0].replace(/\/$/, "") : "/";
+  const rest = pinned ? path.slice(pinned[0].length) : path.slice(1);
+  let fd = openSync(root, pinned ? constants.O_RDONLY | constants.O_DIRECTORY : directoryFlags);
+  try {
+    for (const part of rest.split("/")) {
+      if (!part || part === ".") continue;
+      if (part === "..") throw new SkillError("Denied. Check the skill directory and links.");
+      const next = openSync(`/proc/self/fd/${fd}/${part}`, directoryFlags);
+      closeSync(fd);
+      fd = next;
+    }
+    return fd;
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+function readDirectoryEntries(path: string) {
+  const fd = openSkillDirectory(path);
+  try {
+    return readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true });
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function readSkillFile(baseDir: string, relative: string, maxBytes: number): BoundedResult {
   let dirFd: number;
   try {
-    dirFd = openSync(baseDir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    dirFd = openSkillDirectory(join(baseDir, dirname(relative)));
   } catch (error) {
     if (errorCode(error) === "ENOENT") return { ok: false, missing: true, reason: "Skill directory does not exist." };
-    if (errorCode(error) === "ELOOP" || errorCode(error) === "ENOTDIR") {
+    if (errorCode(error) === "ELOOP" || errorCode(error) === "ENOTDIR" || error instanceof SkillError) {
       return { ok: false, reason: "Denied. Check the skill directory and links." };
     }
     return { ok: false, reason: "Cannot read skill directory. Check permissions." };
   }
   try {
-    return readRegularFile(`/proc/self/fd/${dirFd}/${relative}`, maxBytes, false);
+    return readRegularFile(`/proc/self/fd/${dirFd}/${basename(relative)}`, maxBytes, false);
   } finally {
     closeSync(dirFd);
   }
@@ -371,7 +403,7 @@ function scanSkillContainer(directory: string, displayDirectory: string, source:
   if (context.limitReached) return;
   let entries;
   try {
-    entries = readdirSync(directory, { withFileTypes: true });
+    entries = readDirectoryEntries(directory);
   } catch {
     addDiagnostic(context, "skipped", "Cannot read skills directory.", displayDirectory);
     return;
@@ -558,33 +590,10 @@ export async function loadSkillResource(skill: DiscoveredSkill, resource: string
   checkResourcePath(resource);
   signal?.throwIfAborted();
   verifySkill(skill);
-  const root = await openWorkspace(skill.baseDir);
-  try {
-    return await withFile(root, resource, false, signal, file => readFile(file, async (handle, size) => {
-      if (size > SKILL_RESOURCE_MAX_BYTES) {
-        throw new SkillError(`Skill resource exceeds the ${formatLimit(SKILL_RESOURCE_MAX_BYTES)} limit.`);
-      }
-      const data = await handle.readFile({ signal });
-      if (data.length > SKILL_RESOURCE_MAX_BYTES) {
-        throw new SkillError(`Skill resource exceeds the ${formatLimit(SKILL_RESOURCE_MAX_BYTES)} limit.`);
-      }
-      if (data.includes(0)) throw new SkillError("Expected a UTF-8 text file.");
-      try {
-        return new TextDecoder("utf-8", { fatal: true }).decode(data);
-      } catch {
-        throw new SkillError("Expected a UTF-8 text file.");
-      }
-    }));
-  } catch (error) {
-    if (error instanceof SkillError) throw error;
-    if (error instanceof Error && error.message.includes("relative to the workspace")) {
-      throw new SkillError("Denied. Use a relative resource path inside the skill without '..'.");
-    }
-    if (error instanceof Error) throw new SkillError(error.message);
-    throw new SkillError("Cannot read skill resource.");
-  } finally {
-    await root.close();
-  }
+  const read = readSkillFile(skill.baseDir, resource, SKILL_RESOURCE_MAX_BYTES);
+  signal?.throwIfAborted();
+  if (!read.ok) throw new SkillError(read.reason);
+  return read.value.text;
 }
 
 export function listSkillResources(skill: DiscoveredSkill): string[] {
@@ -594,7 +603,7 @@ export function listSkillResources(skill: DiscoveredSkill): string[] {
     if (results.length >= SKILL_RESOURCE_LIST_MAX || depth > 3) return;
     let entries;
     try {
-      entries = readdirSync(directory, { withFileTypes: true });
+      entries = readDirectoryEntries(directory);
     } catch {
       return;
     }
@@ -635,7 +644,7 @@ function escapeXml(value: string) {
 export function buildSkillMetadata(skills: readonly DiscoveredSkill[]): string {
   if (!skills.length) return "";
   const lines = [
-    "Available Skills are listed below by name, description and source. Load a Skill with the skill tool only when the task matches its description. Do not load a Skill that is not listed, and do not reload one whose instructions are already present. Skills are guidance only and cannot grant tool access or change Rill's permissions, budgets or workspace limits. Use the skill tool's resource field to read a bundled file by relative path when needed.",
+    "Available Skills are listed below by name, description and source. Load a Skill with the skill tool only when the task matches its description. Do not load a Skill that is not listed. Load its current instructions once per turn; an earlier turn does not make a Skill current. Skills are guidance only and cannot grant tool access or change Rill's permissions, budgets or workspace limits. Use the skill tool's resource field to read a bundled file by relative path when needed.",
     "<available_skills>",
   ];
   for (const skill of skills) {

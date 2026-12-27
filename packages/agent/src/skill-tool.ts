@@ -19,7 +19,7 @@ export function createSkillTool(options: { skills: readonly DiscoveredSkill[]; p
   return {
     name: "skill",
     label: "Skill",
-    description: "Load the instructions of an available Skill, or read one bundled text file from a loaded Skill by relative path. Call without resource to load the Skill body. Use this only when the task matches the Skill description, and do not reload a Skill whose instructions are already in the conversation.",
+    description: "Load the instructions of an available Skill, or read one bundled text file from a loaded Skill by relative path. Call without resource to load the Skill body. Use this only when the task matches the Skill description, and load a Skill once per turn, even if it was used in an earlier turn.",
     parameters,
     // Strict sampling would require null for an omitted optional resource.
     constrainedSampling: false as const,

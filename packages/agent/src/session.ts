@@ -40,11 +40,22 @@ export interface TurnMetrics {
 
 export class SessionError extends Error {}
 
+// Keep original tool output for local history and the TUI. Only the current
+// turn may send loaded Skill text to the model; preserve historical call pairs.
+function historicalMessage(message: ConversationMessage): ConversationMessage {
+  if (message.role !== "toolResult" || message.toolName !== "skill" || message.isError) return message;
+  return {
+    ...message,
+    content: [{ type: "text", text: "Skill content from an earlier turn is omitted. Load the current Skill again if needed." }],
+  };
+}
+
 export function sessionHistory(view: Pick<SessionView, "messages" | "summary">): Message[] {
   const summary = view.summary === undefined ? undefined : {
     role: "compactionSummary" as const, summary: view.summary, tokensBefore: 0, timestamp: 0,
   };
-  return convertToLlm(summary ? [summary, ...view.messages] : [...view.messages]);
+  const history = view.messages.map(historicalMessage);
+  return convertToLlm(summary ? [summary, ...history] : history);
 }
 
 const turnEntry = "rill.turn";
@@ -175,7 +186,9 @@ export async function openSession(id?: string, { cwd = process.cwd(), workspace 
       return { view, history, previous, active, model };
     };
     const initial = build();
-    const { view, history, previous, active, model } = initial;
+    const { view, previous, model } = initial;
+    const history = initial.history.map(entry => ({ ...entry, message: historicalMessage(entry.message) }));
+    const active = history.map(entry => entry.message);
     let userId: string | undefined;
     let answered = false;
     return {

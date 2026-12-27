@@ -217,7 +217,8 @@ test("chat auto-selects a Skill, replays its loaded detail and loads no body on 
   assert.equal(logged.length, 3);
   assert.doesNotMatch(logged[2].system, /BODY_ALPHA|BODY_BETA/);
   assert.match(logged[2].system, /<name>alpha<\/name>/);
-  assert.match(JSON.stringify(logged[2].messages), /BODY_ALPHA/); // Historical tool result only.
+  assert.doesNotMatch(JSON.stringify(logged[2].messages), /BODY_ALPHA/);
+  assert.match(JSON.stringify(logged[2].messages), /earlier turn/i);
   const saved = run.entries(id);
   const lastTurn = saved.findLast(entry => entry.customType === "rill.turn");
   assert.equal(lastTurn.data.toolCalls, 0);

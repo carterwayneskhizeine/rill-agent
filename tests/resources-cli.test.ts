@@ -263,7 +263,13 @@ test("headless model loads only the requested Skill body and resource on demand,
   assert.doesNotMatch(afterDeleteTurn.system, /<name>alpha<\/name>|BODY_ALPHA/);
   assert.match(afterDeleteTurn.system, /<name>beta<\/name>/);
   const history = JSON.stringify(afterDeleteTurn.messages.filter((message: { role: string }) => message.role !== "system"));
-  assert.match(history, /BODY_ALPHA/); // It remains only as an earlier tool result, not as current instructions.
+  assert.doesNotMatch(history, /BODY_ALPHA/);
+  assert.match(history, /earlier turn/i);
+  assert.match(sessionText(run), /BODY_ALPHA/); // Keep the original transcript locally.
+  const untrustedRestore = await runModel(run, ["--model", "deepseek/deepseek-flash", "--workspace", run.workspace,
+    "--session", resource.report.sessionId], "PLAIN");
+  assert.equal(untrustedRestore.code, 0, untrustedRestore.err);
+  assert.doesNotMatch(JSON.stringify(requests(run).at(-1).messages), /BODY_ALPHA|NOTE_ALPHA/);
 
   const staleAuto = await runModel(run, [...base, "--session", autoId], "AUTO");
   assert.equal(staleAuto.code, 1);
@@ -417,4 +423,28 @@ test("model runs do not open ~/.pi or launch a Pi CLI", { skip: spawnSync("strac
   assert.equal(existsSync(join(run.home, ".pi")), false);
   const contents = readFileSync(trace, "utf8");
   assert.doesNotMatch(contents, /\/\.pi(?:\/|")|\/bin\/pi"/);
+});
+
+test("compaction sends no earlier Skill body or resource result to the summary model", async t => {
+  const run = tree(t);
+  addSkill(join(run.workspace, ".agents", "skills", "alpha"), {
+    name: "alpha", description: "Alpha procedure", body: "BODY_ALPHA",
+    files: { "references/note.md": "NOTE_ALPHA" },
+  });
+  const base = ["--model", "deepseek/deepseek-flash", "--workspace", run.workspace, "--trust-project"];
+  const first = await runModel(run, [...base, "--new-session"], "RESOURCE");
+  assert.equal(first.code, 0, first.err);
+  assert.match(first.out, /RESOURCE_DONE HAS_NOTE/);
+  const second = await runModel(run, [...base, "--session", first.report.sessionId],
+    "FILL " + "a".repeat(1600), { RILL_CONTEXT_WINDOW: "2400" });
+  assert.equal(second.code, 0, second.err);
+  const before = requests(run).length;
+  const third = await runModel(run, [...base, "--session", first.report.sessionId],
+    "FILL " + "b".repeat(1600), { RILL_CONTEXT_WINDOW: "2400" });
+  assert.equal(third.code, 0, third.err);
+  const later = requests(run).slice(before);
+  assert.ok(later.some(request => request.kind === "summary"));
+  for (const request of later) assert.doesNotMatch(JSON.stringify(request.messages), /BODY_ALPHA|NOTE_ALPHA/);
+  assert.match(sessionText(run), /BODY_ALPHA/);
+  assert.match(sessionText(run), /NOTE_ALPHA/);
 });
