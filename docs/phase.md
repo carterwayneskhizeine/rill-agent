@@ -8,7 +8,7 @@ Personal memory is not part of Phase 1. Do not connect the existing memory exten
 
 ### Implementation status
 
-The [independent terminal](cli.md#independent-terminal) implements Step 1. Steps 2–6 await owner approval under [AGENTS.md](../AGENTS.md). The [Pi terminal](cli.md#pi-terminal) and earlier experiments remain available for comparison.
+The [independent terminal](cli.md#independent-terminal) implements Steps 1 and 2. Steps 3–6 await owner approval under [AGENTS.md](../AGENTS.md). The [Pi terminal](cli.md#pi-terminal) and earlier experiments remain available for comparison.
 
 ### Proposed build order
 

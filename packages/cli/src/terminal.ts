@@ -1,3 +1,4 @@
+import { runTurn } from "../../agent/src/turn.ts";
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
@@ -8,7 +9,7 @@ const help = `Usage: rill model --list
 
 Default: deepseek/deepseek-flash. Override with RILL_MODEL. Set <PROVIDER>_API_KEY
 using uppercase letters and underscores, e.g. DEEPSEEK_API_KEY.
-Pipe a prompt on stdin or pass one argument. Ctrl+C cancels the request.
+Use the echo tool to repeat a value. Pipe a prompt on stdin or pass one argument. Ctrl+C cancels the request.
 Reply text goes to stdout and turn details go to stderr.`;
 
 async function main() {
@@ -48,7 +49,7 @@ async function main() {
   const cancel = () => controller.abort();
   process.on("SIGINT", cancel);
   try {
-    const result = await adapter.stream({ model, prompt, sessionId: turn, signal: controller.signal },
+    const result = await runTurn(adapter, { model, prompt, sessionId: turn, signal: controller.signal },
       delta => process.stdout.write(delta));
     console.error(JSON.stringify({ turn, model, elapsedMs: Math.round(performance.now() - start), ...result }));
     return result.reason === "stop" ? 0 : result.reason === "aborted" ? 130 : 1;

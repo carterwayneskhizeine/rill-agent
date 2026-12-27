@@ -1,3 +1,5 @@
+import type { Api, AssistantMessageEventStream, Model, TranscriptContext } from "@earendil-works/pi-ai";
+
 export interface ModelRequest {
   model: string;
   sessionId: string;
@@ -22,5 +24,8 @@ export type ModelResult = {
 
 export interface ModelAdapter {
   list(): string[];
-  stream(request: ModelRequest, onText: (text: string) => void): Promise<ModelResult>;
+  open(request: ModelRequest): { error: string } | {
+    selected: Model<Api>;
+    stream(context: TranscriptContext): AssistantMessageEventStream;
+  };
 }

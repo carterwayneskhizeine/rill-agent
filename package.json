@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/model.test.ts",
-    "typecheck": "tsc --noEmit --strict --skipLibCheck --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts tests/model.test.ts tests/model-fetch.ts"
+    "test": "node --test tests/model.test.ts packages/agent/test/*.test.ts",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts tests/model.test.ts tests/model-fetch.ts packages/agent/test/*.test.ts"
   },
   "dependencies": {
+    "@earendil-works/pi-schema": "*",
     "@earendil-works/pi-ai": "*"
   },
   "devDependencies": {

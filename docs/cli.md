@@ -2,7 +2,7 @@
 
 ## Independent terminal
 
-Run one request with Bash, GNU realpath, npm and Node with native TypeScript support. From the repository root, install the dependencies and supply the DeepSeek key through the environment. The example hides input and keeps the key out of shell history.
+Run one turn with Bash, GNU realpath, npm and Node with native TypeScript support. From the repository root, install the dependencies and supply the DeepSeek key through the environment. The example hides input and keeps the key out of shell history.
 
 ```sh
 npm install --no-package-lock
@@ -18,7 +18,15 @@ The default model is `deepseek/deepseek-flash`. Run `./rill model --list` to see
 echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-flash
 ```
 
-Each invocation sends one prompt with a fresh routing ID. Rill streams the reply to stdout and writes a JSON summary to stderr with the turn ID, model, elapsed milliseconds, stop reason and available token counts. Ctrl+C cancels the request and exits with status 130. Only a normal stop returns zero. The command loads no Pi profile, tools or memory.
+Each invocation starts a fresh turn. Rill streams text to stdout and writes a JSON summary to stderr with the turn ID, model, elapsed milliseconds, stop reason, model and tool call counts, and token usage across requests. Ctrl+C cancels the turn and exits with status 130. Only a normal stop returns zero.
+
+Try the only available tool, `echo`, with a synthetic value.
+
+```sh
+./rill model 'Call the echo tool once with value RILL_42. Reply with only the tool result.'
+```
+
+Look for `RILL_42`, `modelCalls: 2`, `toolCalls: 1` and a normal stop. A reply with zero tool calls means the model answered directly. Rill sends the tool result back with its call ID. Rill rejects incomplete batches, duplicate IDs and repeated echo values before dispatch. The test loop allows up to four model requests and four tool executions per turn. Rill reserves the final model request for an answer. The command loads no Pi profile or personal memory.
 
 Run `npm run typecheck` and `npm test` for the independent terminal. The [tests](../tests/model.test.ts) replace network requests with scripted responses.
 
