@@ -18,7 +18,7 @@ The default model is `deepseek/deepseek-flash`. Run `./rill model --list` to see
 echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-flash
 ```
 
-Each invocation runs one turn. By default, Rill starts with no conversation history and saves no transcript. Rill streams model text to stdout and writes a JSON summary to stderr. Ctrl+C cancels the turn and exits with status 130. Only a normal stop with no failed or blocked tools returns zero.
+Each invocation runs one turn. By default, Rill starts with no conversation history and saves no transcript. Rill streams model text to stdout and writes a JSON summary to stderr. Press Ctrl+C to cancel. See [reading the result](#reading-the-result) for exit codes.
 
 Set `RILL_SYSTEM_PROMPT` to supply trusted instructions for the turn. Rill sends these instructions to the provider on each request. Leave the variable unset for an empty system prompt. A prompt cannot grant tool access.
 
@@ -93,7 +93,32 @@ The [file tools](../packages/tools/README.md) use Linux directory descriptors th
 
 Bash requires `/usr/bin/bwrap` (Bubblewrap) with namespace support and the Linux system directories mounted by the [Bash tool](../packages/tools/src/bash.ts). It runs in `/work` with a private temporary directory, the system commands and libraries, and the current Node executable. It has no host network or inherited credentials. If isolation fails, Rill does not run the command on the host. A command times out after 30 seconds by default, with a maximum of 60 seconds. Only the last 2,000 lines or 50 KiB of combined output reach the model. Rill keeps this output in memory and does not save a full command log on the host. Approving a script also authorizes the code it loads. Use trusted checks, especially when the model can edit those files.
 
+### Continue a coding task after restart
+
+Use a disposable directory for the [acceptance example](harness-acceptance.md#coding-and-compaction). The first invocation can change files and run one exact command. The second invocation can discuss the saved result without accessing the directory.
+
+```sh
+demo=$(mktemp -d)
+printf '%s\n' 'export function cost(count, price) { return count + price; }' > "$demo/cost.mjs"
+cat > "$demo/check.mjs" <<'JS'
+import assert from 'node:assert/strict';
+import { cost } from './cost.mjs';
+assert.equal(cost(3, 7), 21);
+assert.equal(cost(0, 7), 0);
+console.log("base-ok");
+JS
+./rill model --new-session --workspace "$demo" --allow-write --allow-bash 'node check.mjs' \
+  'Read both cost.mjs and check.mjs. Fix only cost.mjs with edit, then run node check.mjs and report the result.'
+read -r -p 'Session ID: ' id
+./rill model --session "$id" 'What did the check print?'
+cat "$demo/cost.mjs" "$demo/check.mjs"
+```
+
+Inspect both files before running any changed code yourself. A workspace write grant covers the entire directory. The request to leave tests alone does not restrict file permissions.
+
 ## Reading the result
+
+Treat streamed text as provisional. The model can [misread an earlier permission](../postmortem/003-historical-tool-permission.md) or start a reply that never finishes. Check the final process status and stderr before acting on the text. A normal stop with no failed or blocked tools exits with 0. A failure exits with 1 and Ctrl+C during a turn exits with 130. Invalid arguments can exit with 2 before a turn starts.
 
 The JSON summary includes the turn ID, model, elapsed milliseconds, stop reason, model request count and total token usage. `toolCalls` counts successful tools. `toolResults` lists each result in order with its name, status (`ok`, `blocked` or `error`) and Bash exit code when available. A failed tool makes the turn unsuccessful even if the model later claims success. Earlier writes may still have taken effect.
 

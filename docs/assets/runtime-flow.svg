@@ -1,51 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 630" width="840" height="630" role="img" aria-labelledby="title desc">
-  <title id="title">One turn in the Rill harness</title>
-  <desc id="desc">Rill selects context and calls the model. Tool requests pass through permission checks. Results and refusals return to context selection. Rill verifies the outcome before saving a reply. Session history remains available for the next turn.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 724" width="960" height="724" role="img" aria-labelledby="title desc">
+  <title id="title">One turn in the Rill terminal</title>
+  <desc id="desc">Each turn starts with fresh grants and optional saved history. Rill checks the budget before each reply, with at most one summary. The loop returns paired tool results to the budget check. The terminal reports a stop, failure or cancellation.</desc>
   <defs>
     <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#46607a"/></marker>
     <style>
-      text { font: 15px sans-serif; fill: #304965; text-anchor: middle }
+      text { font: 16px sans-serif; fill: #304965; text-anchor: middle }
       .head { font: bold 18px sans-serif; fill: #102f49 }
-      .label { font: bold 13px sans-serif; letter-spacing: 1px }
+      .label { font: bold 14px sans-serif }
       path.flow { fill: none; stroke: #46607a; stroke-width: 2; marker-end: url(#arrow) }
     </style>
   </defs>
-  <rect width="840" height="630" rx="16" fill="#f7fafc"/>
-  <text x="420" y="38" class="head">One turn in the Rill harness</text>
-  <g transform="translate(240 64)">
-    <rect width="360" height="80" rx="12" fill="#e1edfc"/>
-    <text x="180" y="32" class="head">Terminal and session</text>
-    <text x="180" y="58">Start a turn and set limits.</text>
-  </g>
-  <g transform="translate(240 178)">
-    <rect width="360" height="80" rx="12" fill="#e1edfc"/>
-    <text x="180" y="32" class="head">Build context</text>
-    <text x="180" y="58">Select instructions, messages and tools.</text>
-  </g>
-  <g transform="translate(240 292)">
-    <rect width="360" height="80" rx="12" fill="#e1edfc"/>
-    <text x="180" y="32" class="head">Call the model</text>
-    <text x="180" y="58">Stream through the Pi AI adapter.</text>
-  </g>
-  <g transform="translate(30 436)">
-    <rect width="360" height="80" rx="12" fill="#d2f3ee"/>
-    <text x="180" y="32" class="head">Check and run the tool</text>
-    <text x="180" y="58">Record the result, refusal or error.</text>
-  </g>
-  <g transform="translate(450 436)">
-    <rect width="360" height="80" rx="12" fill="#fceac9"/>
-    <text x="180" y="32" class="head">Check the outcome</text>
-    <text x="180" y="58">Save the reply and reason for stopping.</text>
-  </g>
-  <path class="flow" d="M420 144V175"/>
-  <path class="flow" d="M420 258V289"/>
-  <path class="flow" d="M330 372V390H210V433"/>
-  <path class="flow" d="M510 372V390H630V433"/>
-  <path class="flow" d="M84 436V218H237"/>
-  <text x="310" y="417" class="label">TOOL CALL</text>
-  <text x="520" y="417" class="label">ANSWER OR STOP</text>
-  <text x="154" y="249" class="label">NEXT CALL</text>
-  <path d="M32 546H808" stroke="#becddd"/>
-  <text x="420" y="578" class="head">The session preserves conversation history</text>
-  <text x="420" y="605">Resume the same session with its messages and tool results.</text>
+  <rect width="960" height="724" rx="16" fill="#f7fafc"/>
+  <text x="480" y="36" class="head">One turn in the Rill terminal</text>
+  <rect x="146" y="60" width="404" height="88" rx="12" fill="#e1edfc"/>
+  <text x="348" y="86" class="head">Read the prompt and flags</text>
+  <text x="348" y="111">Restore optional history. Select the model,</text>
+  <text x="348" y="132">provider key and current tool grants.</text>
+  <rect x="146" y="188" width="404" height="92" rx="12" fill="#e1edfc"/>
+  <text x="348" y="215" class="head">Check the request budget</text>
+  <text x="348" y="241">Count instructions, tools, active history</text>
+  <text x="348" y="263">and the entire current turn.</text>
+  <rect x="660" y="160" width="272" height="148" rx="12" fill="#eee7fc"/>
+  <text x="796" y="189" class="head">Compact once</text>
+  <text x="796" y="216">Summarize earlier turns</text>
+  <text x="796" y="238">within a separate limit.</text>
+  <text x="796" y="263">Save only if the next</text>
+  <text x="796" y="285">request fits.</text>
+  <rect x="146" y="340" width="404" height="86" rx="12" fill="#e1edfc"/>
+  <text x="348" y="373" class="head">Stream the reply through Pi AI</text>
+  <text x="348" y="402">Wait for a complete tool request.</text>
+  <rect x="92" y="506" width="410" height="104" rx="12" fill="#d2f3ee"/>
+  <text x="297" y="536" class="head">Check the batch before dispatch</text>
+  <text x="297" y="565">Run authorized calls in order. Pair each</text>
+  <text x="297" y="588">call with its result, refusal or error.</text>
+  <rect x="546" y="506" width="386" height="104" rx="12" fill="#fceac9"/>
+  <text x="739" y="536" class="head">Report the outcome</text>
+  <text x="739" y="565">Include tool failures in the final status.</text>
+  <text x="739" y="588">Record the outcome for saved sessions.</text>
+  <path class="flow" d="M348 148V185"/>
+  <path class="flow" d="M550 213H657"/>
+  <path class="flow" d="M660 263H553"/>
+  <text x="605" y="202" class="label">Over limit</text>
+  <text x="605" y="253" class="label">Recheck</text>
+  <path class="flow" d="M348 280V337"/>
+  <text x="389" y="316" class="label">Fits</text>
+  <path class="flow" d="M297 426V503"/>
+  <text x="353" y="472" class="label">Tool calls</text>
+  <path class="flow" d="M92 558H42V234H143"/>
+  <text transform="translate(70 382) rotate(-90)" class="label">Paired results</text>
+  <path class="flow" d="M550 384H739V503"/>
+  <text x="637" y="371" class="label">Answer or stop</text>
+  <path d="M32 640H928" stroke="#becddd"/>
+  <text x="480" y="669" class="head">Failure or cancellation can end the turn at any stage.</text>
+  <text x="480" y="696">Check the exit status and workspace before requesting another change.</text>
 </svg>

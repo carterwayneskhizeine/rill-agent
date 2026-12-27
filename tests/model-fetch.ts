@@ -6,6 +6,9 @@ const path = "sample.txt";
 const write = { name: "write", args: { path, content: "blue" }, result: /Successfully wrote/ };
 const scripts: Record<string, { name: string; args: object; result: RegExp }[][]> = {
   savedWrite: [[write]],
+  errorAfterWrite: [[write]],
+  interruptAfterWrite: [[write]],
+  staleWrite: [[{ ...write, result: /Denied\. Tool not enabled for this turn/ }]],
   largeRead: [[{ name: "read", args: { path }, result: /^WORK_RESULT/ }]],
   workspace: [
     [write],
@@ -91,6 +94,9 @@ globalThis.fetch = async (url, init) => {
   }
   const script = scripts[scenario ?? ""];
   if (!summary) requests++;
+  if (scenario === "errorAfterWrite" && requests > 1) {
+    return new Response("first-key private prompt", { status: 503 });
+  }
   if (!summary && script && requests > 1) {
     const batch = script[requests - 2];
     const calls = body.messages.at(-1 - batch.length).tool_calls;
@@ -164,7 +170,7 @@ globalThis.fetch = async (url, init) => {
         return;
       }
       send("first", false);
-      send(" second", true);
+      if (scenario !== "interruptAfterWrite") send(" second", true);
       controller.enqueue(Buffer.from("data: [DONE]\n\n"));
       controller.close();
     },

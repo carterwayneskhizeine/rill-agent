@@ -37,9 +37,9 @@ Each new integration gives the user another way to put their existing knowledge 
 
 ## Status
 
-The current goal is to build [Rill's own agent harness](docs/architecture.md) with published npm packages. The [model adapter](packages/ai/src/pi-model.ts) uses Pi AI for provider access. The [roadmap](docs/phase.md#proposed-build-order) puts the independent harness before personal memory and other assistant features.
+The [Phase 1 harness](docs/phase.md#implementation-status) passed [end-to-end acceptance](docs/harness-acceptance.md). Use the [terminal](docs/cli.md#independent-terminal) to talk to a model, resume a conversation or [change and test a file](docs/cli.md#workspace-tools). Saved conversations support automatic compaction. Personal memory and integrations remain [future work](docs/phase.md#next-capabilities).
 
-The [independent terminal](docs/cli.md#independent-terminal) uses Pi agent-core for [tool dispatch](packages/agent/README.md). Pi coding-agent supplies the [file and Bash tools](packages/tools/README.md) and stores [optional conversations](docs/cli.md#saved-sessions) that you can resume after restarting the terminal. Rill [checks the context budget](docs/cli.md#context-and-compaction) before each request and summarizes earlier turns when needed. Rill controls the system instructions, [workspace grants](docs/cli.md#workspace-tools), call limits and success checks.
+[Rill controls each turn](docs/architecture.md#runtime-flow), including the model, permissions, budgets and final status. The runtime uses published Pi libraries and runs independently of the Pi executable and profile.
 
 ## Documentation
 

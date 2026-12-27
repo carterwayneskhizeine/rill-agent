@@ -4,38 +4,38 @@ Rill runs its own TypeScript agent harness for one person on one machine. The ha
 
 ## Runtime flow
 
-![A Rill turn runs from context selection through a model call to a checked action or an answer. Tool results feed the next call.](assets/runtime-flow.svg)
+![The terminal restores optional history. Rill checks each request, compacts when necessary and feeds paired tool results back into the next request.](assets/runtime-flow.svg)
 
 ### One turn
 
-1. The terminal sends a request to a session. Rill gives the turn an identifier and starts tracking its time and call limits. A new turn gets its own tool permissions.
-2. Rill builds a bounded request from trusted instructions, the current goal, relevant messages and available tools. The provider adapter translates this request and returns text, usage, tool requests and the reason generation stopped. The terminal can display text as it arrives. A partial stream cannot authorize an action.
-3. For each complete tool request, Rill checks the arguments, current permission, target and remaining budget before execution. It pairs the call identifier with a result, refusal or error. A correctable error gives the model enough detail to try a different action. Rill checks cancellation before starting any further work.
-4. Rill includes the result in the next context and repeats the call while useful work remains within limits. When the context fills, Rill keeps the goal, unresolved calls and verified progress together. It shortens older material and checks that the next request fits. If compaction cannot free enough space, the turn stops with an explanation.
-5. Rill checks the proposed answer against the requested outcome. For a file edit, it reads the resulting file or diff. Ordinary conversation needs no file check. Rill saves the reply the user receives and records why the turn ended. The session remains available for the next turn.
+1. The [terminal](../packages/cli/src/terminal.ts) reads one prompt and the flags for this invocation. A saved session supplies its active history and model under a file lock. A stateless turn starts empty. Both paths use the same loop.
+2. Rill selects a catalog model, binds only its provider key and exposes the tools granted for this turn. Before each reply request Rill assembles the current system instructions, tool declarations, active history and current turn. The [context policy](cli.md#context-and-compaction) can spend one call on a summary of earlier turns. Rill checks that both the summary request and the resulting reply request fit their budgets.
+3. The model streams text to stdout. Only a completed response can start tools. Rill checks the entire batch before dispatch. Pi runs tools sequentially and pairs each result with its call. An execution failure blocks later calls in the batch. Results return to the next budget check.
+4. The [file operations](../packages/tools/src/workspace.ts) read back writes and edits. Bash reports the sandboxed command's exit code. A failed or denied tool makes the turn unsuccessful even if a later model reply says the work succeeded. A clean stop alone cannot establish that the model solved the user's task. The [acceptance checks](harness-acceptance.md#coding-and-compaction) inspect the files and rerun the tests independently.
+5. A saved session records messages as the turn runs and appends the final outcome. The terminal reports [turn diagnostics](cli.md#reading-the-result) on stderr and releases the session lock.
 
 ### Interruption and recovery
 
-Rill retries a transient model failure within the same budget after checking that the context is still valid. If a tool may have changed external state, Rill checks the effect before any retry. When the result cannot be determined safely, Rill reports the uncertainty and waits for a decision.
+Ctrl+C signals the provider and tools to stop. A partial stream can leave text on stdout. Rill excludes incomplete assistant messages and unanswered prompts from the next request. Completed tool effects can survive a failed turn. Rill disables provider retries and never dispatches a saved call on restart.
 
-A session preserves conversation history. For later persistent work that must survive a restart, Rill also saves the goal, next step, permissions in scope, operation identifiers and verified results independently of the transcript. The scheduler reads due work from persistent records and checks cancellation and authorization again before acting. A follow-up records what it observed and whether it delivered a report. See the [recovery checks](engineering.md#persisted-state-and-recovery).
+[Session recovery](../packages/agent/README.md#session-history) requires a recorded outcome and an intact history. Inspect the workspace before asking for another change. A new request with new permissions can change the same file again. Recovery of unattended tasks belongs to [later work](engineering.md#persisted-state-and-recovery).
 
 ## Implementation boundaries
 
-Rill chooses the model, system prompt, project rules, tools, permissions and checks for each turn. Rill also decides which messages to keep, where to store them and when a turn has succeeded or failed. Use public npm exports, options and hooks from Pi or other established libraries for the underlying mechanisms. Rill runs without starting the Pi CLI or loading a personal Pi profile, extensions or memory.
+Rill chooses the model, tools, permissions and checks for each turn. The terminal accepts trusted instructions through `RILL_SYSTEM_PROMPT`. Rill also decides which messages to keep, where to store them and when a turn has succeeded or failed. Use public npm exports, options and hooks from Pi or other established libraries for the underlying mechanisms. Rill runs without starting the Pi CLI or loading a personal Pi profile, extensions or memory.
 
-| Responsibility | Reuse plan |
+| Component | Public API and Rill policy |
 |---|---|
-| Model access | The [adapter](../packages/ai/src/pi-model.ts) binds the selected catalog entry, provider key, cancellation signal and session ID. It passes each transcript to `@earendil-works/pi-ai` through `streamSimple`. Pi AI handles provider protocols and returns text deltas, usage and stop reasons. The caller supplies system messages, history and tool declarations. |
-| Agent loop | [Rill's turn](../packages/agent/src/turn.ts) supplies the system message, executable tools and model stream to `runAgentLoop` from `@earendil-works/pi-agent-core`. Pi dispatches tools and pairs results. Rill checks the whole batch before dispatch, blocks later calls after failure and decides the outcome from usage, events and limits. |
-| Workspace tools | Rill uses the read, write, edit and Bash factories from `@earendil-works/pi-coding-agent`. [Rill operations](../packages/tools/README.md) restrict access to the selected workspace, verify saved files and run approved commands under Bubblewrap. |
+| Model access | The [adapter](../packages/ai/src/pi-model.ts) reads the catalog through `builtinModels()` and binds the selected model, provider key, cancellation signal and session ID. It passes each transcript to `@earendil-works/pi-ai` through `streamSimple`. Pi AI handles provider protocols and returns text deltas, usage and stop reasons. The caller supplies system messages, history and tool declarations. |
+| Agent loop | [Rill's turn](../packages/agent/src/turn.ts) supplies the system message, executable tools and model stream to `runAgentLoop` from `@earendil-works/pi-agent-core`. Pi dispatches tools and pairs results. Rill validates raw arguments with `@earendil-works/pi-schema` and uses `beforeToolCall` and `finishTurn` to enforce refusals and cancellation. |
+| Workspace tools | Rill calls `createReadTool`, `createWriteTool`, `createEditTool` and `createBashTool` from `@earendil-works/pi-coding-agent`. [Rill operations](../packages/tools/README.md) restrict access to the selected workspace, verify saved files and run approved commands under Bubblewrap. |
 | Sessions | The [session adapter](../packages/agent/src/session.ts) uses Pi coding-agent’s `SessionManager` for JSONL storage, discovery, model selection history and reconstruction with `buildSessionProjection()`. Rill chooses the directory and which messages the next turn receives. |
 | Context and compaction | The [context policy](../packages/agent/src/context.ts) uses Pi AI token estimates in agent-core’s `convertToLlm` hook. Rill protects the entire current turn and checks the budget for both summaries and replies. Pi coding-agent [summarizes and restores earlier turns](../packages/agent/README.md#compaction). |
-| Terminal | Use a simple terminal interface, optionally built on `pi-tui`. The interface displays Rill's events rather than owning the loop. |
+| Terminal | The [launcher](../rill) starts Node. The terminal uses Node argument parsing, streams and an abort signal. |
 
 The [Letta Code example](reference/README.md#additional-design-references) shows how to keep model access separate from turn policy. When a public API cannot enforce a required behavior, keep the smallest possible adapter and document the gap. Preserve the source attribution, license, notices and relevant tests for any adapted code.
 
-The terminal displays progress and sends user input, corrections and cancellations. Another client can use the same operations without implementing a second loop. Rill records enough [diagnostic evidence](evaluation.md#harness-checks) to explain a turn without copying personal files into logs.
+The [diagnostics](evaluation.md#harness-checks) include counts and result codes. A saved conversation can also contain prompts and file contents. Keep [session files](cli.md#saved-sessions) private.
 
 ## Product integrations
 

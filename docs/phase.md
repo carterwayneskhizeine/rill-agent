@@ -8,11 +8,11 @@ Personal memory is not part of Phase 1. Do not add a memory database, automatic 
 
 ### Implementation status
 
-The [independent terminal](cli.md#independent-terminal) implements Steps 1–5, including [saved sessions](cli.md#saved-sessions) and [context and compaction](cli.md#context-and-compaction). Step 6 awaits owner approval under [AGENTS.md](../AGENTS.md).
+Phase 1 is complete for the tested Linux terminal. The [acceptance report](harness-acceptance.md) covers all six steps, including live provider switches, a coding task across restarts and failures after a file change.
 
-### Proposed build order
+### Harness steps
 
-Each step extends the same runnable terminal. Keep the earlier [checks](evaluation.md#harness-checks) passing as each step arrives.
+Run the [harness checks](evaluation.md#harness-checks) through the same [terminal](cli.md#independent-terminal) when changing any step.
 
 | Step | Runnable result | What demonstrates success |
 |---|---|---|
@@ -20,7 +20,7 @@ Each step extends the same runnable terminal. Keep the earlier [checks](evaluati
 | 2. Agent loop | Rill configures Pi agent-core for one turn and exposes an echo tool. | A direct answer takes one model call. System instructions persist through tool calls. Each result matches its call ID. Repeated, incomplete or cancelled requests start no further tools. |
 | 3. Tools | Rill grants individual Pi coding-agent tools access to the workspace through restricted file and Bash operations. | Read, write or edit a disposable file, run a check, and inspect the actual result. Reject malformed arguments and actions outside the granted scope. Do not report execution when a tool fails. |
 | 4. Sessions | [Start, list, resume and switch conversations](cli.md#saved-sessions) through Rill. | Restart the terminal and resume with the right messages, tool results and model selection. A new session receives neither history from another session nor a one-time permission. |
-| 5. Context and compaction | Assemble project instructions, history and tools for each model request. Use published context and compaction APIs. | Force a small context limit. Inspect the actual request, retain the present goal and unresolved tool calls, and stop if the compacted request still does not fit. |
+| 5. Context and compaction | Assemble current instructions, history and tools for each model request. Use published context and compaction APIs. | Force a small context limit. Inspect the actual request, retain the present goal and unresolved tool calls, and stop if the compacted request still does not fit. |
 | 6. Harness acceptance | Run one conversation and one small coding task end to end in the independent terminal, using the basic interface needed to select a model, inspect progress, and cancel. | Pass the scenarios below through the actual entry point without a personal knowledge store. Test a live model as well as scripted failures. |
 
 ### Acceptance scenarios
@@ -36,7 +36,7 @@ Phase 1 is complete when the same Rill-owned harness passes these checks without
 
 ## Next capabilities
 
-Skills and MCP integrations follow working sessions, context assembly and compaction. Long-term memory waits until all six harness steps pass.
+The next candidates are Skills and MCP integrations. Personal memory requires a separate design and acceptance plan.
 
 - Personal knowledge, cross-session recall, correction, forgetting and automatic memory learning. Revisit the storage and retrieval choices when development of this capability begins.
 - Skills, MCP integrations and delegated coding work.

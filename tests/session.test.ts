@@ -101,6 +101,56 @@ test("restart, switch sessions and switch providers without inheriting instructi
   assert.equal(run("ok", 0, "--session", fresh.sessionId, "next").model, second);
 });
 
+for (const scenario of ["errorAfterWrite", "interruptAfterWrite"]) {
+  test(scenario + " keeps the completed write without replaying it on restart", t => {
+    const { run, requests, workspace, file } = terminal(t);
+    const failed = run(scenario, 1, "--new-session", "--workspace", "work", "--allow-write", "save blue");
+    const id = failed.sessionId;
+    const path = join(workspace, "sample.txt");
+    assert.equal(failed.reason, "error");
+    assert.equal(failed.modelCalls, 2);
+    assert.deepEqual(failed.toolResults, [{ name: "write", status: "ok" }]);
+    assert.equal(requests().length, 2);
+    const pair = requests()[1].messages.slice(-2);
+    assert.equal(pair[0].tool_calls[0].function.name, "write");
+    assert.equal(pair[1].tool_call_id, pair[0].tool_calls[0].id);
+    assert.match(pair[1].content, /Successfully wrote/);
+    assert.equal(readFileSync(path, "utf8"), "blue");
+    assert.doesNotMatch(readFileSync(file(id), "utf8"), /first-key|private prompt|"text":"first"/);
+
+    // A new process may encounter a file changed by somebody else since the write.
+    writeFileSync(path, "changed elsewhere");
+    const resumed = run("ok", 0, "--session", id, "--workspace", "work", "--allow-write", "report only");
+    assert.equal(resumed.toolCalls, 0);
+    assert.equal(requests().length, 3);
+    assert.deepEqual(requests()[2].messages.slice(2, -1), pair);
+    assert.equal(readFileSync(path, "utf8"), "changed elsewhere");
+  });
+}
+
+test("a model that requests a previous write without a new grant receives a paired refusal", t => {
+  const { run, requests, workspace } = terminal(t);
+  const { sessionId } = run("savedWrite", 0, "--new-session", "--workspace", "work", "--allow-write");
+  const path = join(workspace, "sample.txt");
+  writeFileSync(path, "keep this");
+  const denied = run("staleWrite", 1, "--session", sessionId, "try again");
+  assert.equal(denied.reason, "error");
+  assert.equal(denied.toolCalls, 0);
+  assert.deepEqual(denied.toolResults, [{ name: "unknown", status: "blocked" }]);
+  const [initial, followup] = requests().slice(-2);
+  assert.deepEqual(initial.tools, ["echo"]);
+  assert.deepEqual(followup.tools, ["echo"]);
+  assert.match(initial.messages[3].content, /Successfully wrote/);
+  const [call, result] = followup.messages.slice(-2);
+  assert.equal(call.tool_calls[0].function.name, "write");
+  assert.equal(result.tool_call_id, call.tool_calls[0].id);
+  assert.match(result.content, /Denied/);
+  const next = run("ok", 0, "--session", sessionId, "what happened?");
+  assert.equal(next.toolCalls, 0);
+  assert.match(requests().at(-1).messages.at(-3).content, /Denied/);
+  assert.equal(readFileSync(path, "utf8"), "keep this");
+});
+
 test("provider errors and incomplete calls stay out of the next request", t => {
   const { run, file, requests } = terminal(t);
   const { sessionId } = run("ok", 0, "--new-session", "before");
