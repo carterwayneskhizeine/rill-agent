@@ -36,7 +36,7 @@ Phase 1 is complete when the same Rill-owned harness passes these checks without
 
 ## Phase 2 · Interactive assistant
 
-Phase 2 makes Rill useful for work in a continuous terminal conversation. Both terminal clients keep using one harness. [MiniMax Code](reference/minimax-code/README.md) is a source reference for terminal events, tool decisions, and efficient execution, not a new runtime dependency.
+Phase 2 makes Rill useful for work in a continuous terminal conversation. Both terminal clients keep using one harness. [MiniMax Code](reference/minimax-code/README.md) is a source reference for terminal events, tool decisions, and efficient execution, not a dependency of Rill's own agent loop. Phase 3 considers its public SDK for delegated coding tasks.
 
 ### Step 1 · Interactive Terminal (complete)
 
@@ -68,8 +68,11 @@ The goal is to let the owner discuss one matter while Rill carries out another, 
 |---|---|---|
 | 1. Task records and recovery | One locally stored task has an ID, goal, scope, linked session, state, verified results and remaining work. The user can inspect and cancel it. | A restart preserves the goal and state. If the process died during an effect, Rill verifies the effect or reports an unknown outcome instead of repeating it. Test schema changes and migration if a database is selected. |
 | 2. Background work | One background worker uses the existing harness; the foreground chat remains responsive. Tasks have their own workspace, session, current grants, budget and cancellation. | Start a task, ask an unrelated question, inspect progress and cancel or finish the task. Restart without losing its record, duplicating effects, or injecting unrelated task details into the conversation. |
-| 3. Worklines and delegation | A primary conversation coordinates at least two independent tasks associated with distinct goals, and links to their resulting files or reports. A workline groups related tasks and sessions. | Demonstrate one coding task and one research or planning task with separate histories. Finishing or cancelling one does not affect the other. The primary assistant reports independently verified results and unresolved work, rather than copying whole worker transcripts. Start with the same harness; external coding agents are later adapters. |
-| 4. Scheduled follow-ups | A saved task can wait for a deadline or a condition, wake, check its source, report a meaningful change and stop. | Restart before a due check; demonstrate one notification, cancellation, bounded retry, and no overlap or duplicate report. |
+| 3. Worklines and delegation | A primary conversation coordinates at least two independent tasks associated with distinct goals, and links to their resulting files or reports. A workline groups related tasks and sessions. | Demonstrate one coding task and one research or planning task with separate histories. Finishing or cancelling one does not affect the other. The primary assistant reports independently verified results and unresolved work, rather than copying whole worker transcripts. Start with workers using Rill's own harness. |
+| 4. External coding agents | Add an optional worker adapter for MiniMax Code using its [public packages](reference/minimax-code/README.md#public-packages). Rill remains the primary assistant and owns task records, scope, budgets and outcome verification. Evaluate the TypeScript SDK first; ACP is an alternative for a common agent protocol. | Delegate a synthetic coding task to a configured MCode instance in an isolated workspace with its own session and data directory. Stream progress, verify file changes and run checks independently, resume when safe, cancel without affecting another task, and preserve unknown outcomes after interruption. Compare the result with Rill's own worker. Without the optional adapter, ordinary Rill turns still work. |
+| 5. Scheduled follow-ups | A saved task can wait for a deadline or a condition, wake, check its source, report a meaningful change and stop. | Restart before a due check; demonstrate one notification, cancellation, bounded retry, and no overlap or duplicate report. |
+
+External workers receive only the task information and access required for their assignment. Rill does not assume that an external process enforces Rill's tool restrictions: the adapter must establish and test filesystem, credential, network and cancellation boundaries for the chosen worker. Reuse a verified adapter interface for other coding agents rather than replacing Rill's harness or installing every possible agent.
 
 Task state is not personal memory: it describes current commitments, progress and results. Keep the work of saving and recalling personal knowledge separate from the execution of an unfinished task.
 
@@ -78,7 +81,7 @@ Task state is not personal memory: it describes current commitments, progress an
 The owner reviews each planned step before implementing it. Completing the next step does not authorize later steps or settle unresolved technology choices.
 
 - Personal knowledge, cross-session recall, correction, forgetting and automatic memory learning require a dedicated design and the scenarios below. Revisit storage and retrieval when that work begins; do not choose a memory database because a reference project uses one.
-- Automatic Skill learning, external coding-agent delegation (including through ACP), additional MCP capabilities, and longer unattended work can build on the tested foundations above.
+- Automatic Skill learning, additional external coding-agent adapters, additional MCP capabilities, and longer unattended work can build on the tested foundations above.
 - Additional clients, messaging channels, and device inputs remain outside the present terminal and single-machine scope.
 
 ### Personal assistant acceptance scenarios

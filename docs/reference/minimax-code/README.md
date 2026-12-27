@@ -4,6 +4,18 @@ Read on 2026-12-28: the local checkout of [MiniMax Code](https://github.com/Mini
 
 [Source boundaries](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/architecture.md) describes the path from terminal, headless CLI and ACP through local applications to session, turn and agent services. MiniMax vendors Pi source under `third_party/pi-mono` and maintains a Pi-derived TUI engine. Rill currently uses published Pi APIs instead. The private `@mavis/*` workspace packages are not independent public npm APIs.
 
+## Public packages
+
+The public npm registry and SDK source were checked on 2026-12-28.
+
+| Package | Interface |
+|---|---|
+| [@minimax-ai/code](https://www.npmjs.com/package/@minimax-ai/code) | The bundled `mcode` CLI, not a standalone agent-loop library. |
+| [@minimax-ai/code-sdk](https://www.npmjs.com/package/@minimax-ai/code-sdk) | A TypeScript client that starts or resumes a thread and receives streamed events. It invokes `mcode exec` rather than running an imported agent loop in the caller's process. See the [SDK README](https://github.com/MiniMax-AI/minimax-code/blob/main/packages/code-sdk/README.md) and [arguments](https://github.com/MiniMax-AI/minimax-code/blob/main/packages/code-sdk/src/args.ts). |
+| [@minimax-ai/code-acp](https://www.npmjs.com/package/@minimax-ai/code-acp) | The ACP launcher for the same CLI. |
+
+Registry requests for `@mavis/harness`, `@mavis/agent-core`, `@mavis/agent-tools`, `@mavis/agent-runtime`, and `@mavis/local-runtime-v2` returned HTTP 404. The source manifests mark these as private workspace packages and depend on other workspace packages. Bunny is part of local-runtime-v2, not a separately published library. None of the public packages were installed or executed for this reading.
+
 ## Source reading map
 
 Paths in this table are relative to the MiniMax Code repository.
