@@ -48,9 +48,11 @@ Phase 2 makes Rill useful for work in a continuous terminal conversation. Both t
 
 Each turn receives only the grants from the current process, never from a saved conversation, tool result or project instruction. The [terminal checks](evaluation.md#interactive-terminal-checks) and [live runs](evaluation.md#live-opencode-go-runs) cover scripted failures, a real terminal and a configured live model on synthetic inputs. The original non-interactive interface and tests remain intact; persistent permission rules, a model-based approval classifier, broad shell access and per-call approval dialogs are not part of this step.
 
-### Step 3 · Project instructions and Skills (planned)
+### Step 3 · Project instructions and Skills (complete)
 
-Read explicitly trusted project instructions and discover local Skills by name and description. Load a selected Skill only when the task needs it; run its procedures through the existing tool checks. Document which directories supply instructions, how conflicts are resolved, and how user trust is established. Content from an untrusted workspace or Skill cannot grant itself additional tools. Verify a reusable procedure, relevance-based loading, conflicting instructions, and rejection of an unauthorized action. Do not implement automatic Skill generation yet.
+Both [terminal clients](cli.md#project-instructions-and-skills) load workspace project instructions and discover local Skills on every turn through the [shared resources module](../packages/agent/src/resources.ts). `--trust-project` explicitly trusts the workspace root `AGENTS.md` (or `CLAUDE.md` when `AGENTS.md` is absent) and workspace Skills; user-level and configured Skill directories use the Agent Skills `SKILL.md` format. The model receives Skill names, descriptions and sources only; it loads a body and individual bundled text files through a bounded `skill` tool, while `/skills` and `/skill` provide the same selection from chat. Skill and project text cannot add tools, grants or budgets. Project instructions stay current across edits and session restores, and neither instructions nor selected Skill bodies are saved in session history.
+
+The [resource checks](evaluation.md#project-instruction-and-skill-checks) cover trust, conflicts, malformed files, links, path escape, permission refusal, selection, cancellation, context budget, compaction, session switching and headless mode. The [live run](evaluation.md#live-opencode-go-runs) exercises rule following, automatic Skill and resource loading, an independently checked file task, rule changes and session restore on a synthetic project. Automatic Skill generation, MCP tools, personal memory and background work remain outside this step.
 
 ### Step 4 · MCP tools (planned)
 

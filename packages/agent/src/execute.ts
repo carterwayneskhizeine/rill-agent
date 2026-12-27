@@ -5,6 +5,10 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ModelAdapter } from "../../ai/src/model.ts";
 import { openWorkspace } from "../../tools/src/workspace.ts";
 import type { Session, SessionView } from "./session.ts";
+import {
+  buildTurnSystemPrompt, loadSkillBody, loadTurnResources, resourceSummary, type ResourceSummary, type SelectedSkill,
+} from "./resources.ts";
+import { createSkillTool } from "./skill-tool.ts";
 import { runTurn, type TurnProgress } from "./turn.ts";
 
 export interface TurnWorkspace {
@@ -20,6 +24,8 @@ interface ExecuteRequest {
   signal: AbortSignal;
   windowLimit?: number;
   workspace?: TurnWorkspace;
+  trustProject?: boolean;
+  selectedSkill?: string;
   session?: { id?: string; cwd?: string; expectedProvider?: string | null };
 }
 
@@ -28,6 +34,7 @@ export type TurnReport = Awaited<ReturnType<typeof runTurn>> & {
   sessionId?: string;
   model: string;
   elapsedMs: number;
+  resources: ResourceSummary;
 };
 
 type TurnEnd =
@@ -74,13 +81,14 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
   const turn = randomUUID();
   const start = performance.now();
   let session: Session | undefined;
+  const workspace = request.workspace && { root: request.workspace.root, path: workspacePath(request.workspace.root) };
   try {
     if (request.session) {
       const { openSession, sessionErrorMessage } = await import("./session.ts");
       try {
         session = await openSession(request.session.id, {
           cwd: request.session.cwd,
-          workspace: request.workspace && workspacePath(request.workspace.root),
+          workspace: workspace?.path,
         });
       } catch (error) {
         return { type: "rejected", error: sessionErrorMessage(error), exitCode: 2 };
@@ -94,18 +102,40 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
     }
     const model = selectModel(request.model, session?.view.savedModel);
     if (!adapter.list().includes(model)) return { type: "rejected", error: modelSelectionError, exitCode: 2 };
+    const resources = loadTurnResources({ workspace, trustProject: request.trustProject === true });
+    let selected: SelectedSkill | undefined;
+    if (request.selectedSkill !== undefined) {
+      const skill = resources.skills.skills.find(item => item.name === request.selectedSkill);
+      if (!skill) {
+        return {
+          type: "rejected",
+          error: `Skill "${request.selectedSkill}" is not available. Check the skills directories and --trust-project.`,
+          exitCode: 2,
+        };
+      }
+      try {
+        selected = { skill, body: loadSkillBody(skill) };
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "Invalid skill file.";
+        return { type: "rejected", error: `Cannot load Skill "${request.selectedSkill}": ${reason}`, exitCode: 2 };
+      }
+    }
+    const skillTools = resources.skills.skills.length
+      ? [createSkillTool({ skills: resources.skills.skills, ...(selected ? { preloaded: selected.skill.name } : {}) })]
+      : [];
+    const systemPrompt = buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected);
     emit({ type: "start", model, session: session?.view });
     const result = await runTurn(adapter, {
-      model, prompt: request.prompt, systemPrompt: process.env.RILL_SYSTEM_PROMPT,
+      model, prompt: request.prompt, systemPrompt,
       sessionId: session?.view.id ?? turn, signal: request.signal, session, windowLimit: request.windowLimit,
-    }, emit, request.workspace?.tools);
+    }, emit, request.workspace?.tools, skillTools);
     const elapsedMs = Math.round(performance.now() - start);
     const saved = session?.finish(turn, result.reason, result.compaction, result.usage, {
       elapsedMs, modelCalls: result.modelCalls, toolCalls: result.toolCalls,
     });
     return { type: "finish", session: saved, report: {
       turn, sessionId: result.modelCalls ? session?.view.id : undefined, model,
-      elapsedMs, ...result,
+      elapsedMs, ...result, resources: resourceSummary(resources, selected?.skill.name),
     } };
   } finally {
     await session?.close();

@@ -20,7 +20,7 @@ echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-
 
 Each `rill model` invocation runs one turn. By default, Rill starts with no conversation history and saves no transcript. Rill streams model text to stdout and writes a JSON summary to stderr. Press Ctrl+C to cancel. See [reading the result](#reading-the-result) for exit codes.
 
-Set `RILL_SYSTEM_PROMPT` to supply trusted instructions for the turn. Rill sends these instructions to the provider on each request. Leave the variable unset for an empty system prompt. A prompt cannot grant tool access.
+Set `RILL_SYSTEM_PROMPT` to supply trusted instructions for the turn. Rill sends these instructions to the provider on each request. Leave the variable unset for an empty system prompt. A prompt cannot grant tool access. With `--workspace DIR --trust-project`, Rill also loads the [workspace project instructions](#project-instructions-and-skills), and `--skill NAME` loads one discovered Skill for this turn.
 
 Without a workspace, the model can only call `echo`. Try a synthetic value.
 
@@ -37,12 +37,13 @@ Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#inde
 ```sh
 /path/to/rill-agent/rill chat --model opencode-go/deepseek-v4.1-flash --workspace /path/to/project
 /path/to/rill-agent/rill chat --session "$id" --workspace /path/to/project
+/path/to/rill-agent/rill chat --workspace /path/to/project --trust-project
 /path/to/rill-agent/rill chat --workspace /path/to/project --allow-write --allow-bash 'node check.mjs'
 ```
 
 Chat saves the conversation automatically. The workspace's resolved directory identifies its conversations, even when you launch Rill elsewhere. Chat can also open a `rill model` session created while running from that directory. The startup screen shows the terminal Rill mark based on [the logo](assets/rill-logo.svg), the package version and common shortcuts. It collapses to a compact line in a narrow terminal and drops color when `NO_COLOR` is set or `TERM=dumb`. A saved conversation opens with the active history, including any compaction summary; the session file keeps the original entries.
 
-Chat grants `echo` and `read` in the directory you explicitly select. `--allow-write` adds `write` and `edit`. Each repeatable `--allow-bash COMMAND` adds one exact command. These are the same tools and [workspace restrictions](#workspace-tools) as `rill model`. Workspace access starts read-only. A launch grants access for that process only: a resumed conversation never restores earlier grants, so supply the flags again when you want them. The footer shows the workspace path with the home directory shortened to `~`, the git branch or `detached @commit` when present (omitted outside a git work tree), the permission scope (`Read-only`, `Write enabled`, `Bash allowed (commands)`), the session ID, the selected model and supported reasoning levels, context remaining, enabled tools, previous-turn tokens and elapsed time, and whether suggestions are on. The context line shows the model's context window and the [input budget](#context-and-compaction) separately and updates after compaction, a model switch and session restore. Rill shows `unknown` when it lacks model metadata. Git status uses a few fixed read-only `git` queries and never adds a tool grant or runs model-requested commands.
+Chat grants `echo` and `read` in the directory you explicitly select. `--allow-write` adds `write` and `edit`. Each repeatable `--allow-bash COMMAND` adds one exact command. These are the same tools and [workspace restrictions](#workspace-tools) as `rill model`. Workspace access starts read-only. A launch grants access for that process only: a resumed conversation never restores earlier grants, so supply the flags again when you want them. The footer shows the workspace path with the home directory shortened to `~`, the git branch or `detached @commit` when present (omitted outside a git work tree), the permission scope (`Read-only`, `Write enabled`, `Bash allowed (commands)`), the session ID, the selected model and supported reasoning levels, context remaining, enabled tools, previous-turn tokens and elapsed time, whether suggestions are on, the current project-instruction status, the discovered Skill count and any selected Skill. The instructions line reports `none`, `loaded (bytes)`, `not loaded (use --trust-project)` or a rejected file. The context line shows the model's context window and the [input budget](#context-and-compaction) separately and updates after compaction, a model switch and session restore. Rill shows `unknown` when it lacks model metadata. Git status uses a few fixed read-only `git` queries and never adds a tool grant or runs model-requested commands.
 
 The footer reports a turn's speed only when the turn stopped normally after one model request with no tool calls, so cached or multi-request turns are not misreported as comparable speeds.
 
@@ -54,6 +55,8 @@ Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multi
 | `/resume` | Open the workspace's session list. Filter by ID, then choose with the arrow keys and Enter. |
 | `/model` | Open the model catalog. Filter by `provider/id`, then choose with the arrow keys and Enter. Rill asks for confirmation before changing providers because the next turn sends history to the selected provider. |
 | `/suggestions [on\|off\|status]` | Turn suggested next messages on or off, or show request and token counts for them. |
+| `/skills` | Refresh and show project-instruction status, discovered Skills with source and path, skipped project Skills and ignored entries. |
+| `/skill NAME` | Select a discovered Skill for the next message after loading and checking its current file. |
 | `/help` | Show commands and editing keys. |
 | `/exit` | Exit chat and restore terminal modes. |
 
@@ -80,7 +83,7 @@ read -r -p 'Session ID: ' id
 
 `--list-sessions` prints a JSON array of IDs, last activity times and message counts for the current directory. Listing needs no API key and omits prompt text. The working directory is where you launch Rill, independent of `--workspace`.
 
-Rill uses the model you select first, then the saved model, then `RILL_MODEL`, then the default. A model change is recorded with the next saved prompt. **The selected provider receives conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. Rill reads the current system prompt and tool grants anew on every turn. A saved session keeps history, not grants: supply the workspace flags again on a later `rill model` invocation or chat launch to grant access.
+Rill uses the model you select first, then the saved model, then `RILL_MODEL`, then the default. A model change is recorded with the next saved prompt. **The selected provider receives conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. Rill reads the current system prompt, project instructions, current Skill catalog and tool grants anew on every turn. A saved session keeps history, not grants or selected Skills: supply the workspace flags, `--trust-project` and `/skill` again on a later `rill model` invocation or chat launch to use them. Skill text loaded by the model tool remains in saved history as an ordinary tool result; it is earlier conversation data, not a current instruction or permission.
 
 Rill saves plaintext JSONL files under `~/.rill/sessions`. Set `RILL_SESSION_DIR` to an absolute path to use a different private directory. Keep the directory outside source control and separate from workspaces. Use mode `700` for the directory and `600` for its files. Keep secrets out of prompts, commands and tool results. A saved session can contain file contents.
 
@@ -88,13 +91,13 @@ Only one process can write a session at a time. If Rill reports a missing turn o
 
 ## Context and compaction
 
-Before each reply, including after a tool batch, Rill estimates the tokens for the current instructions, tool declarations, active history and entire current turn. The selected model supplies the window and maximum output size. Set `RILL_CONTEXT_WINDOW` to a positive integer to lower the window for one invocation. A higher value cannot enlarge the model's window.
+Before each reply, including after a tool batch, Rill estimates the tokens for the current instructions, tool declarations, active history and entire current turn. Current instructions include the base system prompt, loaded project instructions, Skill metadata and a manually selected Skill body; they are not copied into historical messages. The selected model supplies the window and maximum output size. Set `RILL_CONTEXT_WINDOW` to a positive integer to lower the window for one invocation. A higher value cannot enlarge the model's window.
 
 Rill reserves up to a quarter of the window for the reply, capped by the model’s output limit, and another 10% for estimation error. The rest is the input budget. Provider token counts can differ from estimates. The JSON `context` field shows the effective `window`, `inputLimit`, `outputLimit` and input `estimates` for reply requests in order.
 
 When a saved conversation exceeds the input budget, Rill can use one model call per turn to summarize older turns. The selected provider receives that history. The summary request has no tools and reserves up to one eighth of the window for output, capped at 2,048 tokens and the reply limit. The summary counts toward `modelCalls` and `usage`. The `compaction` field reports the summary call count, estimated summary input, output limit, available usage, errors and the main request estimates before and after compaction.
 
-Rill keeps the original records. Future requests use the latest summary as conversation history alongside recent complete turns. A summary can omit details or contain errors. Check the original evidence before relying on a claim.
+Rill keeps the original records. Future requests use the latest summary as conversation history alongside recent complete turns. The summary request covers earlier turns only; it does not include or replace the current base instructions, project instructions or selected Skill body, which each turn rebuilds from current files. A summary can omit details or contain errors. Check the original evidence before relying on a claim.
 
 If the current turn alone is too large, the summary request cannot fit, the summary fails or the shortened request still exceeds the budget, Rill stops. Ctrl+C also cancels a summary. Check any tool effects before retrying. Reduce the input, remove a test limit or select a model with a larger window.
 
@@ -115,6 +118,8 @@ Each flag grants access for this invocation only. The selected provider receives
 | `--workspace DIR` | Read UTF-8 text in an existing Linux directory. File tools use relative paths and reject `..`, home shortcuts, file URLs, symbolic links, hard links and non-regular files. |
 | `--allow-write` | Create or overwrite files with `write` and make targeted replacements with `edit`. Both require a workspace. |
 | `--allow-bash COMMAND` | Run the exact command in a read-only view of the workspace. Repeat the flag for each allowed command. The model cannot add arguments or shell operators. |
+| `--trust-project` | Load the workspace root `AGENTS.md` or `CLAUDE.md` and workspace Skills from `DIR/.agents/skills`. Requires `--workspace`. Grants no file or command permission. |
+| `--skill NAME` | Load one currently discovered Skill for the turn. `rill model` only; chat uses `/skill`. |
 
 Try a complete turn from the repository root. The final shell command checks the file independently of the model's answer.
 
@@ -153,14 +158,54 @@ cat "$demo/cost.mjs" "$demo/check.mjs"
 
 Inspect both files before running any changed code yourself. A workspace write grant covers the entire directory. The request to leave tests alone does not restrict file permissions.
 
+## Project instructions and Skills
+
+Both terminal clients use the same resource loader on every turn. Project instructions and project Skills require the explicit `--trust-project` flag; it works like the workspace grants for that process only and is never restored from a saved session. `RILL_SYSTEM_PROMPT` remains available for instructions supplied by the caller.
+
+### Project instructions
+
+With `--workspace DIR --trust-project`, Rill reads `AGENTS.md` at the workspace root. If `AGENTS.md` does not exist, Rill reads `CLAUDE.md` instead. If both exist, Rill loads only `AGENTS.md`. Rill does not read instruction files from subdirectories or parent directories. Without `--trust-project`, Rill does not load either file and reports the detected file name as not loaded. A workspace with neither file has no project instructions.
+
+Rill reads the file again at the start of every turn, so a change applies to the next turn. It adds loaded text to that turn's system prompt inside a `project_instructions` block with a sentence that the instructions cannot grant tools or change permissions, budgets or workspace limits. An empty file adds no text. Rill truncates a file larger than 32 KiB and appends a truncation notice. It rejects symbolic links, hard-linked files, non-regular files, NUL bytes and invalid UTF-8, and reports a rejected state instead of loading any text. A saved session does not store the system prompt or project instructions; resuming reloads the files that are current at that time. Project instructions enter the same [context budget](#context-and-compaction) as other system text and are not copied into historical messages.
+
+### Skill discovery and limits
+
+Rill follows the Agent Skills directory format: a Skill is a directory containing `SKILL.md` with YAML frontmatter (`name`, `description`) and a Markdown body, plus optional files such as `references/` and `scripts/`. Rill discovers Skills from these scopes in precedence order:
+
+1. `<workspace>/.agents/skills/` when `--trust-project` is set. Without it, Rill skips the project scope and reports that project Skills are not loaded.
+2. Each absolute directory in `RILL_SKILLS_DIRS`, separated by `:`. A scope directory can hold Skill directories or be a single Skill directory itself. Relative or missing entries produce diagnostics and are skipped.
+3. `~/.agents/skills/`.
+
+Rill does not read `~/.pi` or Pi's default Skill directories. A directory with `SKILL.md` is one Skill and discovery does not recurse into it. Discovery scans sorted directory names without following links, up to four nested grouping directories below a scope root, and skips hidden entries (names starting with `.`) and `node_modules`. Invalid files, links, binaries, oversized entries and later duplicate names stay out of the catalog and appear as diagnostics. When two Skills share a name, the first scope wins (`project`, then `extra`, then `user`); within one scope, alphabetical directory order decides.
+
+`name` must use lowercase ASCII letters, digits and single hyphens, start and end with a letter or digit, and contain at most 64 characters. `description` is required, must be at most 1,024 characters, and is shown as one line. Other frontmatter fields are ignored, so a Skill cannot declare tool permissions. `SKILL.md` must be a regular UTF-8 text file of at most 32 KiB without NUL bytes.
+
+| Limit | Value |
+|---|---|
+| Project instruction file | First 32 KiB; larger files load that prefix with a truncation notice. |
+| Skill file and single resource text | 32 KiB each; larger, linked, non-regular, binary or invalid UTF-8 files are rejected. |
+| Skill name and description | 64 and 1,024 characters. |
+| Skill discovery | 100 Skills, about 16 KiB of catalog metadata and 2,000 directory entries per scan; at most 100 diagnostics. |
+| Resource list | Up to 50 files and three nested subdirectories below the Skill directory. |
+
+### Progressive disclosure and selection
+
+At turn start Rill puts only each Skill's name, description and source in the system prompt's `available_skills` block; it does not put every Skill body or bundled file in the prompt. When at least one Skill is discovered, Rill adds one `skill` tool to that turn's tools. The model loads a body with `{"name": "..."}` and reads one bundled text file on demand with `{"name": "...", "resource": "references/..."}`. Loading a body returns the body and a bounded list of bundled file paths, not their contents. Resource paths are relative to the Skill directory; `..`, absolute paths, `file:` URLs, `~` shortcuts, symbolic links, hard links and non-regular files are refused. Resource reads require the body to have loaded in that turn, or the Skill to be selected for that turn. Loading an already loaded Skill returns a short reminder without repeating the body.
+
+The model decides whether a task matches a Skill description. An ordinary question leaves bodies unloaded. A selected Skill body is added to the system prompt for that turn inside a `selected_skill` block and is marked as already loaded for the tool, so selecting and calling it does not duplicate the body. Neither a project instruction nor a Skill increases the available tools, adds `--allow-write` or `--allow-bash`, changes the workspace boundary or raises a budget. Rill never runs a bundled script because a Skill exists or is loaded; running a script requires the exact `--allow-bash COMMAND` grant and follows the [Bash sandbox](#workspace-tools).
+
+In chat, `/skills` refreshes and shows the project-instruction state and path, each Skill with source, path and description, whether project Skills were skipped, and diagnostics for ignored entries. `/skill NAME` checks the current catalog, loads the body and marks it in the footer as `Selected Skill: NAME` for the next message; it replaces a previous selection. Sending a message reloads the current catalog and file, so a Skill deleted or made invalid after selection is refused before a model request and the draft is restored. `/new`, `/resume` and the end of a turn clear the selection. When the model loads a Skill, the transcript shows `Tool skill · Succeeded · NAME (SOURCE)` or `NAME/RESOURCE`; a restored session replays this line from the saved tool result. A model-loaded Skill body is saved in history as an ordinary tool result, while a manually selected body is not saved. Historical Skill text does not make a deleted Skill current or grant permission to a later turn.
+
+`rill model` accepts the same flags: `--trust-project` with `--workspace`, and `--skill NAME` to preselect one Skill. Its JSON report includes a `resources` summary with the project-instruction state and file details, discovered Skill names and sources, whether project Skills were skipped, any selected Skill and discovery diagnostics. An unavailable or invalid selected Skill exits with status 2 before a model request. Chat shows the same information in the footer and `/skills`.
+
 ## Reading the result
 
 Treat streamed text as provisional. The model can [misread an earlier permission](../postmortem/003-historical-tool-permission.md) or start a reply that never finishes. Check the final process status and stderr before acting on the text. A normal stop with no failed or blocked tools exits with 0. A failure exits with 1 and Ctrl+C during a turn exits with 130. Invalid arguments can exit with 2 before a turn starts.
 
-The JSON summary includes the turn ID, model, elapsed milliseconds, stop reason, model request count and total token usage. `toolCalls` counts successful tools. `toolResults` lists each result in order with its name, status (`ok`, `blocked` or `error`) and Bash exit code when available. A failed tool makes the turn unsuccessful even if the model later claims success. Earlier writes may still have taken effect.
+The JSON summary includes the turn ID, model, elapsed milliseconds, stop reason, model request count and total token usage. `toolCalls` counts successful tools. `toolResults` lists each result in order with its name, status (`ok`, `blocked` or `error`), Bash exit code when available, and for Skill loads a `detail` with the Skill name and source or resource path. The `resources` field summarizes project instructions, discovered Skills, selection and diagnostics for that turn. A failed tool makes the turn unsuccessful even if the model later claims success. Earlier writes may still have taken effect.
 
 Rill checks a complete batch before dispatch. Invalid arguments or an unavailable tool block the batch. An execution error skips the remaining calls in that batch. Rill pairs each result with its call ID for the next model request. Incomplete streams, duplicate IDs and repeated calls stop the turn. A file change allows another read or check with the same arguments.
 
-Rill allows up to eight model requests and eight tool requests with a workspace, or four of each without one. The final model request is reserved for an answer.
+Rill allows up to eight model requests and eight tool requests when a workspace or the Skill tool is available, or four of each otherwise. The final model request is reserved for an answer.
 
 Run `npm run typecheck` and `npm test`. The [terminal tests](../tests/model.test.ts) use scripted provider replies. The [session and compaction checks](evaluation.md#session-and-compaction-checks) inspect the requests sent across restarts. The [tool tests](../packages/tools/test/tools.test.ts) inspect real temporary files and process results. Tests that run sandboxed commands skip when Bubblewrap is absent.

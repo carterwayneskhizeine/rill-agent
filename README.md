@@ -37,7 +37,7 @@ Each new integration gives the user another way to put their existing knowledge 
 
 ## Status
 
-The [Phase 1 harness](docs/phase.md#implementation-status) passed [end-to-end acceptance](docs/harness-acceptance.md). Use [`rill chat`](docs/cli.md#interactive-terminal) for a continuous terminal conversation with explicit launch-time workspace grants, a live status footer and optional next-message suggestions. Use [`rill model`](docs/cli.md#independent-terminal) for a single turn, including scripts and [authorized file changes and checks](docs/cli.md#workspace-tools). Personal memory and integrations remain [future work](docs/phase.md#next-capabilities).
+The [Phase 1 harness](docs/phase.md#implementation-status) passed [end-to-end acceptance](docs/harness-acceptance.md). Use [`rill chat`](docs/cli.md#interactive-terminal) for a continuous terminal conversation with explicit launch-time workspace grants, a live status footer, optional next-message suggestions, and [trusted project instructions and Skills](docs/cli.md#project-instructions-and-skills). Use [`rill model`](docs/cli.md#independent-terminal) for a single turn, including scripts and [authorized file changes and checks](docs/cli.md#workspace-tools). Personal memory and integrations remain [future work](docs/phase.md#next-capabilities).
 
 [Rill controls each turn](docs/architecture.md#runtime-flow), including the model, permissions, budgets and final status. The runtime uses published Pi libraries and runs independently of the Pi executable and profile.
 

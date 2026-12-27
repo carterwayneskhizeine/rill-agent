@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { sep } from "node:path";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ContextSnapshot } from "../../agent/src/context.ts";
+import type { ProjectInstructions } from "../../agent/src/resources.ts";
 import type { ModelCapabilities, TokenUsage } from "../../ai/src/model.ts";
 
 export interface TurnStatus {
@@ -24,6 +25,9 @@ export interface ChatStatus {
   session?: string;
   turn?: TurnStatus;
   suggestions: boolean;
+  projectInstructions?: ProjectInstructions;
+  skills?: number;
+  selectedSkill?: string;
 }
 
 const control = /[\x00-\x1f\x7f-\x9f]/g;
@@ -88,6 +92,20 @@ export function formatTurn(turn?: TurnStatus) {
   return parts.join(" · ");
 }
 
+export function formatProjectInstructions(instructions?: ProjectInstructions) {
+  if (!instructions || instructions.state === "none") return "Project instructions: none";
+  const file = instructions.file ?? "AGENTS.md";
+  if (instructions.state === "untrusted") {
+    return `Project instructions: ${file} not loaded (use --trust-project)`;
+  }
+  if (instructions.state === "rejected") {
+    const reason = instructions.reason?.replace(control, " ").replace(/\s+/g, " ").trim() || "unreadable file";
+    return `Project instructions: ${file} rejected (${reason})`;
+  }
+  const size = instructions.bytes === undefined ? "" : ` (${instructions.bytes} B${instructions.truncated ? ", truncated" : ""})`;
+  return `Project instructions: ${file} loaded${size}`;
+}
+
 export function formatContext(snapshot?: ContextSnapshot) {
   const windowLeft = snapshot?.windowPercentLeft === undefined ? "unknown" : `${snapshot.windowPercentLeft}%`;
   const inputLeft = snapshot?.inputPercentLeft === undefined ? "unknown" : `${snapshot.inputPercentLeft}%`;
@@ -117,6 +135,11 @@ export function statusLines(status: ChatStatus, width: number) {
     formatTurn(status.turn),
     `Suggestions: ${status.suggestions ? "on" : "off"}`,
   ].join(" │ ");
+  const fourth = [
+    formatProjectInstructions(status.projectInstructions),
+    `Skills: ${status.skills ?? 0}`,
+    ...(status.selectedSkill ? [`Selected Skill: ${status.selectedSkill.replace(control, " ")}`] : []),
+  ].join(" │ ");
   const wrap = (line: string) => wrapTextWithAnsi(line, Math.max(1, width - 2)).map(part => " " + part);
-  return [...wrap(first), ...second, ...wrap(third)];
+  return [...wrap(first), ...second, ...wrap(third), ...wrap(fourth)];
 }

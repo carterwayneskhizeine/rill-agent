@@ -9,18 +9,26 @@ import {
   listSessions, readSession, sessionErrorMessage, sessionHistory,
   type SessionView, type TurnMetrics,
 } from "../../agent/src/session.ts";
+import {
+  buildTurnSystemPrompt, loadSkillBody, loadTurnResources, type DiscoveredSkill, type TurnResources,
+} from "../../agent/src/resources.ts";
+import { createSkillTool } from "../../agent/src/skill-tool.ts";
 import { suggestNextMessage } from "../../agent/src/suggestion.ts";
 import { toolNames, turnToolDeclarations } from "../../agent/src/turn.ts";
 import type { ModelAdapter, TokenUsage } from "../../ai/src/model.ts";
 import { piAdapter } from "../../ai/src/pi-model.ts";
 import { ChatView, commands } from "./chat-view.ts";
-import { permissionSummary, readGitBranch, type ChatStatus, type TurnStatus } from "./status.ts";
+import {
+  displayPath, formatProjectInstructions, permissionSummary, readGitBranch, type ChatStatus, type TurnStatus,
+} from "./status.ts";
 
-const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
+const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
 
 Chat associates saved conversations with the workspace. Set <PROVIDER>_API_KEY for the selected model.
 Workspace access starts read-only. --allow-write enables write and edit. Repeat --allow-bash for each exact command.
 Grants apply only to this launch and are never restored from a saved conversation.
+--trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
+Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS and ~/.agents/skills. Use /skills to list them.
 Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message.
 Esc or Ctrl+C cancels a turn. Ctrl+C at idle leaves chat open; use /exit to leave.
 Suggested next messages are on by default. --no-suggestions or /suggestions off turns them off.
@@ -33,6 +41,11 @@ interface SuggestionSeed {
   turnId: string;
   model: string;
   messages: SessionView["messages"];
+}
+
+interface PendingSkill {
+  info: DiscoveredSkill;
+  body: string;
 }
 
 interface SuggestionStats {
@@ -52,7 +65,7 @@ function suggestionTurn(turn?: TurnMetrics, usage?: TokenUsage, reason?: string)
 
 async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof prepareWorkspace>>, path: string,
     model: string | undefined, initial: SessionView | undefined, windowLimit: number | undefined,
-    suggestionsEnabledInitially: boolean) {
+    suggestionsEnabledInitially: boolean, trustProject: boolean) {
   const terminal = new ProcessTerminal();
   const screen = new TuiMainScreen(terminal, true);
   const view = new ChatView(screen, path, submit);
@@ -78,11 +91,29 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
   const shutdown = new AbortController();
 
   const selectedModel = () => selectModel(override, session?.savedModel);
+  const workspace = { root: access.root, path };
+  let resources: TurnResources = loadTurnResources({ workspace, trustProject });
+  let pendingSkill: PendingSkill | undefined;
+
+  function refreshResources() {
+    resources = loadTurnResources({ workspace, trustProject });
+  }
+
+  function skillTools(preloaded?: string) {
+    return resources.skills.skills.length
+      ? [createSkillTool({ skills: resources.skills.skills, ...(preloaded ? { preloaded } : {}) })]
+      : [];
+  }
 
   function updateStatus() {
     const current = selectedModel();
     const capabilities = adapter.capabilities?.(current);
-    const system = createInitialSystemMessage(process.env.RILL_SYSTEM_PROMPT ?? "", turnToolDeclarations(access.tools));
+    const selected = pendingSkill ? { skill: pendingSkill.info, body: pendingSkill.body } : undefined;
+    const harness = skillTools(pendingSkill?.info.name);
+    const system = createInitialSystemMessage(
+      buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected),
+      turnToolDeclarations(access.tools, harness),
+    );
     const history = sessionHistory({
       messages: session?.messages ?? [], ...(session?.summary === undefined ? {} : { summary: session.summary }),
     });
@@ -92,9 +123,11 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     const status: ChatStatus = {
       workspace: path, ...(branch === undefined ? {} : { branch }),
       permissions: permissionSummary(access.write, access.commands),
-      tools: toolNames(access.tools), model: current, ...(capabilities ? { capabilities } : {}),
+      tools: toolNames(access.tools, harness), model: current, ...(capabilities ? { capabilities } : {}),
       ...(context ? { context } : {}), ...(session ? { session: session.id } : {}),
       ...(turn ? { turn } : {}), suggestions: suggestionsEnabled,
+      projectInstructions: resources.instructions, skills: resources.skills.skills.length,
+      ...(pendingSkill ? { selectedSkill: pendingSkill.info.name } : {}),
     };
     view.setStatus(status);
   }
@@ -142,8 +175,10 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     });
   }
 
-  function showSession(next?: SessionView) {
+  function showSession(next?: SessionView, keepSkill = false) {
     invalidateSuggestion();
+    if (!keepSkill) pendingSkill = undefined;
+    refreshResources();
     session = next;
     turn = next
       ? suggestionTurn({ elapsedMs: next.elapsedMs, modelCalls: next.modelCalls, toolCalls: next.toolCalls },
@@ -234,17 +269,19 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     suggestionTask = task;
   }
 
-  async function send(prompt: string, signal: AbortSignal) {
+  async function send(prompt: string, signal: AbortSignal, selectedSkill?: string) {
     let started = false;
+    try {
     await executeTurn(adapter, {
-      prompt, model: override, signal, windowLimit, workspace: access,
+      prompt, model: override, signal, windowLimit, workspace: access, trustProject,
+      ...(selectedSkill === undefined ? {} : { selectedSkill }),
       session: { id: session?.id, cwd: path, expectedProvider: modelProvider(session?.savedModel) },
     }, event => {
       if (closing) return;
       switch (event.type) {
         case "start":
           started = true;
-          if (event.session?.revision && event.session.revision !== session?.revision) showSession(event.session);
+          if (event.session?.revision && event.session.revision !== session?.revision) showSession(event.session, true);
           turn = undefined;
           view.addPrompt(prompt);
           updateStatus();
@@ -273,6 +310,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
             toolCalls: event.report.toolCalls,
           };
           branch = readGitBranch(path);
+          refreshResources();
           updateStatus();
           if (event.report.reason === "stop" && suggestionsEnabled && event.session) {
             latestTurnId = event.report.turn;
@@ -290,6 +328,50 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
           view.progress(event, signal.aborted);
       }
     });
+    } finally {
+      if (selectedSkill !== undefined && pendingSkill?.info.name === selectedSkill) pendingSkill = undefined;
+    }
+  }
+
+  function skillsReport() {
+    const instructions = resources.instructions;
+    const lines = [formatProjectInstructions(instructions) + (instructions.path ? ` · ${displayPath(instructions.path)}` : "")];
+    const { skills, diagnostics, projectSkipped } = resources.skills;
+    if (!skills.length) lines.push("Skills: none found.");
+    else {
+      lines.push(`Skills (${skills.length}):`);
+      for (const skill of skills) {
+        const selected = pendingSkill?.info.name === skill.name ? " · selected for next message" : "";
+        const description = skill.description.length > 200 ? skill.description.slice(0, 197) + "…" : skill.description;
+        lines.push(`  ${skill.name} [${skill.source}] ${displayPath(skill.displayPath)}${selected} — ${description}`);
+      }
+    }
+    if (projectSkipped) lines.push("Project skills are not loaded. Start with --trust-project to allow them.");
+    for (const diagnostic of diagnostics) lines.push(`Ignored: ${diagnostic.message}`);
+    return lines.join("\n");
+  }
+
+  function selectSkill(name: string) {
+    refreshResources();
+    const info = resources.skills.skills.find(skill => skill.name === name);
+    if (!info) {
+      updateStatus();
+      view.notice(`Skill "${name}" is not available. Use /skills to see available Skills.`);
+      return;
+    }
+    let body: string;
+    try {
+      body = loadSkillBody(info);
+    } catch (error) {
+      updateStatus();
+      view.notice(`Cannot load Skill "${name}": ${error instanceof Error ? error.message : "Invalid skill file."}`);
+      return;
+    }
+    const replaced = pendingSkill && pendingSkill.info.name !== name ? pendingSkill.info.name : undefined;
+    pendingSkill = { info, body };
+    updateStatus();
+    view.notice(`Skill "${name}" selected (${info.source}) from ${displayPath(info.displayPath)}. It will be loaded with your next message.` +
+      (replaced ? ` Replaced "${replaced}".` : ""));
   }
 
   function submit(text: string) {
@@ -298,7 +380,10 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     if (!text.startsWith("/")) {
       controller = new AbortController();
       const signal = controller.signal;
-      perform("Waiting for the model…", () => send(text, signal));
+      const selectedSkill = pendingSkill?.info.name;
+      refreshResources();
+      updateStatus();
+      perform("Waiting for the model…", () => send(text, signal, selectedSkill));
       return;
     }
     const [command, ...args] = text.split(/\s+/);
@@ -323,6 +408,13 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
       } else {
         view.notice(suggestionStatus());
       }
+    } else if (command === "/skills" && !args.length) {
+      refreshResources();
+      updateStatus();
+      view.notice(skillsReport());
+    } else if (command === "/skill") {
+      if (args.length !== 1) view.notice("Use /skill <name>.");
+      else selectSkill(args[0]);
     } else if (command === "/help" && !args.length) view.notice(help);
     else if (command === "/exit" && !args.length) stop(0);
     else view.notice("Unknown command. Use /help to see the available commands.");
@@ -393,7 +485,8 @@ async function main() {
     ({ values } = parseArgs({ options: {
       model: { type: "string" }, session: { type: "string" }, workspace: { type: "string" },
       "allow-write": { type: "boolean" }, "allow-bash": { type: "string", multiple: true },
-      "no-suggestions": { type: "boolean" }, help: { type: "boolean", short: "h" },
+      "trust-project": { type: "boolean" }, "no-suggestions": { type: "boolean" },
+      help: { type: "boolean", short: "h" },
     } }));
   } catch {
     console.error(help);
@@ -441,7 +534,8 @@ async function main() {
       console.error(sessionErrorMessage(error));
       return 2;
     }
-    return await chat(adapter, access, path, values.model, initial, limit, !values["no-suggestions"]);
+    return await chat(adapter, access, path, values.model, initial, limit, !values["no-suggestions"],
+      values["trust-project"] ?? false);
   } catch {
     console.error("Interactive terminal stopped unexpectedly.");
     return 1;

@@ -4,6 +4,7 @@ import {
   type Component, type EditorTheme, type MarkdownTheme, type SelectItem, type TUI,
 } from "@earendil-works/pi-tui";
 import type { SessionView } from "../../agent/src/session.ts";
+import { skillToolDetail } from "../../agent/src/resources.ts";
 import { toolOutcome, type ToolStatus, type TurnProgress } from "../../agent/src/turn.ts";
 import { Welcome, useColor } from "./brand.ts";
 import { statusLines, type ChatStatus } from "./status.ts";
@@ -13,6 +14,8 @@ export const commands = [
   { name: "resume", description: "Open a saved conversation" },
   { name: "model", description: "Choose a model from the catalog" },
   { name: "suggestions", description: "Show or turn suggestions on or off" },
+  { name: "skills", description: "List project instructions and available Skills" },
+  { name: "skill", description: "Select a Skill for the next message" },
   { name: "help", description: "Show commands and keys" },
   { name: "exit", description: "Leave chat" },
 ];
@@ -38,10 +41,11 @@ const markdownTheme: MarkdownTheme = {
 
 const toolLabels = { checking: "Checking", running: "Running", ok: "Succeeded", error: "Failed", blocked: "Denied" };
 
-function toolLine(name: string, status: ToolStatus | "interrupted", exitCode?: number, denied?: boolean) {
+function toolLine(name: string, status: ToolStatus | "interrupted", exitCode?: number, denied?: boolean, detail?: string) {
   const label = status === "interrupted" ? "Interrupted" :
     status === "error" && denied ? "Denied" : toolLabels[status];
   return `Tool ${plain(name).replace(/\s+/g, " ").slice(0, 64)} · ${label}` +
+    (detail ? ` · ${plain(detail).replace(/\s+/g, " ").slice(0, 120)}` : "") +
     (Number.isInteger(exitCode) ? ` (exit ${exitCode})` : "");
 }
 
@@ -124,7 +128,7 @@ export class ChatView {
   private status = new Container();
   private bar = new StatusBar();
   private reply?: { body: Markdown; text: string };
-  private tools = new Map<string, { row: Text; name: string; status: ToolStatus; denied?: boolean }>();
+  private tools = new Map<string, { row: Text; name: string; status: ToolStatus; denied?: boolean; detail?: string }>();
   private loader?: Loader;
   private editor!: ComposerEditor;
   private submitting = true;
@@ -169,8 +173,9 @@ export class ChatView {
       if (message.role === "toolResult") {
         const denied = message.isError && /\bDenied\./.test(messageText(message.content));
         const exitCode = message.toolName === "bash" ? (message.details as { exitCode?: unknown } | undefined)?.exitCode : undefined;
+        const detail = message.toolName === "skill" ? skillToolDetail(message.details) : undefined;
         this.notice(toolLine(message.toolName, toolOutcome(message.isError, message.durationMs),
-          typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : undefined, denied));
+          typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : undefined, denied, detail));
       } else {
         const text = messageText(message.content);
         if (message.role === "user") this.addPrompt(text);
@@ -320,12 +325,13 @@ export class ChatView {
         break;
       case "tool": {
         const state = this.tools.get(event.id) ?? {
-          row: new Text("", 1, 0), name: event.name, status: event.status, denied: event.denied,
+          row: new Text("", 1, 0), name: event.name, status: event.status, denied: event.denied, detail: event.detail,
         };
         if (!this.tools.has(event.id)) this.transcript.addChild(state.row);
         state.status = event.status;
         state.denied = event.denied;
-        state.row.setText(toolLine(event.name, event.status, event.exitCode, event.denied));
+        state.detail = event.detail ?? state.detail;
+        state.row.setText(toolLine(event.name, event.status, event.exitCode, event.denied, state.detail));
         this.tools.set(event.id, state);
         break;
       }

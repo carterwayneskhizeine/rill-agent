@@ -5,7 +5,7 @@ import { piAdapter } from "../../ai/src/pi-model.ts";
 
 const help = `Usage: rill model --list
        rill model --list-sessions
-       rill model [--new-session | --session ID] [--model provider/id] [--workspace DIR [--allow-write] [--allow-bash COMMAND]...] [prompt]
+       rill model [--new-session | --session ID] [--model provider/id] [--workspace DIR [--trust-project] [--allow-write] [--allow-bash COMMAND]...] [--skill NAME] [prompt]
 
 Default: deepseek/deepseek-flash. Override with RILL_MODEL. Set <PROVIDER>_API_KEY
 using uppercase letters and underscores, e.g. DEEPSEEK_API_KEY.
@@ -15,6 +15,8 @@ RILL_SYSTEM_PROMPT supplies optional instructions for this turn.
 RILL_CONTEXT_WINDOW can lower the model context window in tokens.
 Only echo is enabled by default. --workspace allows reading files and sending results to the model.
 --allow-write enables write and edit. Repeat --allow-bash for each exact read-only check (requires bwrap).
+--trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
+Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS and ~/.agents/skills. --skill NAME loads one for this turn.
 Pipe a prompt on stdin or pass one argument. Ctrl+C cancels the request.
 Reply text goes to stdout and turn details go to stderr.`;
 
@@ -26,6 +28,7 @@ async function main() {
       "new-session": { type: "boolean" }, session: { type: "string" }, "list-sessions": { type: "boolean" },
       workspace: { type: "string" }, "allow-write": { type: "boolean" },
       "allow-bash": { type: "string", multiple: true },
+      "trust-project": { type: "boolean" }, skill: { type: "string" },
     } });
   } catch {
     console.error(help);
@@ -56,9 +59,11 @@ async function main() {
     console.log(adapter.list().join("\n"));
     return 0;
   }
-  const { workspace, "allow-write": write = false, "allow-bash": commands = [] } = args.values;
-  if ((!workspace && (write || commands.length)) || workspace === "" || commands.some(c => !c.trim())) {
-    console.error("Supply --workspace DIR and a nonempty command for each --allow-bash.");
+  const { workspace, "allow-write": write = false, "allow-bash": commands = [],
+    "trust-project": trustProject = false, skill } = args.values;
+  if ((!workspace && (write || commands.length || trustProject)) || workspace === "" ||
+      commands.some(c => !c.trim()) || (skill !== undefined && !skill.trim())) {
+    console.error("Supply --workspace DIR with --allow-write, --allow-bash or --trust-project, and nonempty names.");
     return 2;
   }
   const prompt = args.positionals[0] ?? (process.stdin.isTTY ? "" : await text(process.stdin));
@@ -88,6 +93,7 @@ async function main() {
   try {
     await executeTurn(adapter, {
       model: args.values.model, prompt, signal: controller.signal, windowLimit: limit, workspace: access,
+      trustProject, ...(skill === undefined ? {} : { selectedSkill: skill }),
       session: create || id !== undefined ? { id } : undefined,
     }, event => {
       if (event.type === "text") process.stdout.write(event.delta);

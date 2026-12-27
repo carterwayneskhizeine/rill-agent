@@ -10,6 +10,10 @@ For a [saved conversation](../../docs/cli.md#saved-sessions), the [session adapt
 
 The loop saves each user message, validated assistant call, paired tool result and completed answer as Pi emits them. A Pi context edit excludes an unanswered prompt from future requests while retaining the original record. Rill records the turn ID and stop reason in a custom entry outside model context. The next request places the restored conversation after the current system instructions and tool declarations. Only new calls count against the turn limits.
 
+## Project instructions and Skills
+
+The [resources module](src/resources.ts) loads the trusted workspace instruction file and discovers Skills from the workspace, user and configured directories at the start of every turn. It keeps only Skill metadata in the system prompt and exposes a bounded [Skill tool](src/skill-tool.ts) for loading a body or one bundled text file on demand. Project instructions, Skill selection and tool grants are current-turn inputs and are not restored from a saved session; the model’s Skill tool results remain ordinary conversation history. The [terminal guide](../../docs/cli.md#project-instructions-and-skills) owns the directories, flags, commands and limits.
+
 ## Compaction
 
 The [session adapter](src/session.ts) reads `SessionManager.buildSessionProjection()`, the source of Pi’s `buildSessionContext()` messages. The projection keeps the entry IDs needed for a cut and applies context edits and previous compactions. Rill takes this snapshot before the new user message is appended. Pi’s `findCutPoint` can split a turn, so Rill advances to a user boundary. The current turn remains intact, including all tool results.
