@@ -34,20 +34,52 @@ Use a disposable workspace and synthetic inputs. The terminal must run without i
 
 Phase 1 is complete when the same Rill-owned harness passes these checks without a personal memory store. It is not measured by retrieval accuracy or the number of integrations.
 
-## Phase 2 · Interactive terminal
+## Phase 2 · Interactive assistant
 
-### Step 1 · Interactive Terminal
+Phase 2 makes Rill useful for work in a continuous terminal conversation. Both terminal clients keep using one harness. [MiniMax Code](reference/minimax-code/README.md) is a source reference for terminal events, tool decisions, and efficient execution, not a new runtime dependency.
+
+### Step 1 · Interactive Terminal (complete)
 
 [Rill chat](cli.md#interactive-terminal) provides continuous conversations in a Linux terminal or tmux. It saves each conversation and can reopen it by ID or from a selector. Both terminal clients use the completed Phase 1 harness. The [terminal checks](evaluation.md#interactive-terminal-checks) cover interactive use and compatibility with `rill model`.
 
+### Step 2 · Authorized workspace work (next)
+
+The terminal supports ordinary file changes and checks in an explicitly selected workspace without asking again for each operation already allowed by the owner. The next implementation is limited to bringing the existing write, edit, and exact-command Bash tools into `rill chat`. Keep the read-only default. Use explicit launch-time grants with the same flags and restrictions as `rill model`; each turn receives only the grants from the current process, never from a saved conversation, tool result, or project instruction. The terminal displays the scope and current allowed tools before a turn. A grant does not remove the existing filesystem or Bash restrictions.
+
+**Acceptance:** Open a disposable project in chat, change a file, run an explicitly allowed check, continue the conversation, and verify the saved file and command result independently. A new launch without grants, including a resumed conversation that contains an earlier successful write, cannot write or execute commands. Cancellation, denied commands, failed checks, and a provider failure after a successful write produce accurate outcomes; effects are not replayed. The original non-interactive interface and tests remain intact. Use scripted failures, a real terminal, and a configured live model on synthetic inputs. Do not add persistent permission rules, a model-based approval classifier, broad shell access, or an approval dialog for each tool call in this step.
+
+### Step 3 · Project instructions and Skills (planned)
+
+Read explicitly trusted project instructions and discover local Skills by name and description. Load a selected Skill only when the task needs it; run its procedures through the existing tool checks. Document which directories supply instructions, how conflicts are resolved, and how user trust is established. Content from an untrusted workspace or Skill cannot grant itself additional tools. Verify a reusable procedure, relevance-based loading, conflicting instructions, and rejection of an unauthorized action. Do not implement automatic Skill generation yet.
+
+### Step 4 · MCP tools (planned)
+
+Connect to one configured local MCP server and expose its declared tools through the same turn interface. Apply bounded tool discovery, request size, time limits, cancellation and current permissions; display source and outcome in chat. Verify real calls, server failure, malformed results, and isolation between sessions. Remote OAuth, tool search for large catalogs, and serving Rill's own capabilities are separate follow-up choices, not prerequisites for the first MCP integration.
+
+### Step 5 · Harness efficiency (planned)
+
+Measure representative file-reading and editing work with the same model, prompt, workspace, and independent outcome checks. Record model requests, tool calls, input and output tokens (including cache use), elapsed time, failures and recovery. Study MiniMax Code's tool output handling, cache-friendly context assembly, stream completeness and loop detection. Implement only improvements supported by the measurements. Compare programmatic tool calling (PTC) in an isolated trial if direct calls are demonstrably costly; any guest program must use the same restricted tool dispatcher with bounded resources. Do not replace the agent loop or introduce a JavaScript sandbox solely to match another project. A smaller token count cannot compensate for a failed task or a repeated side effect.
+
+## Phase 3 · Tasks and coordination (planned)
+
+The goal is to let the owner discuss one matter while Rill carries out another, and to return to unfinished work later. MiniMax Code's Bunny coordinator is a reference for separating conversations, worklines, task state and artifacts. Rill does not adopt the whole Bunny runtime. Each step below needs its own design and acceptance before implementation.
+
+| Step | Runnable result | What demonstrates success |
+|---|---|---|
+| 1. Task records and recovery | One locally stored task has an ID, goal, scope, linked session, state, verified results and remaining work. The user can inspect and cancel it. | A restart preserves the goal and state. If the process died during an effect, Rill verifies the effect or reports an unknown outcome instead of repeating it. Test schema changes and migration if a database is selected. |
+| 2. Background work | One background worker uses the existing harness; the foreground chat remains responsive. Tasks have their own workspace, session, current grants, budget and cancellation. | Start a task, ask an unrelated question, inspect progress and cancel or finish the task. Restart without losing its record, duplicating effects, or injecting unrelated task details into the conversation. |
+| 3. Worklines and delegation | A primary conversation coordinates at least two independent tasks associated with distinct goals, and links to their resulting files or reports. A workline groups related tasks and sessions. | Demonstrate one coding task and one research or planning task with separate histories. Finishing or cancelling one does not affect the other. The primary assistant reports independently verified results and unresolved work, rather than copying whole worker transcripts. Start with the same harness; external coding agents are later adapters. |
+| 4. Scheduled follow-ups | A saved task can wait for a deadline or a condition, wake, check its source, report a meaningful change and stop. | Restart before a due check; demonstrate one notification, cancellation, bounded retry, and no overlap or duplicate report. |
+
+Task state is not personal memory: it describes current commitments, progress and results. Keep the work of saving and recalling personal knowledge separate from the execution of an unfinished task.
+
 ## Next capabilities
 
-The next candidates are Skills and MCP integrations. Personal memory requires a separate design and acceptance plan.
+The owner reviews each planned step before implementing it. Completing the next step does not authorize later steps or settle unresolved technology choices.
 
-- Personal knowledge, cross-session recall, correction, forgetting and automatic memory learning. Revisit the storage and retrieval choices when development of this capability begins.
-- Skills, MCP integrations and delegated coding work.
-- Planning, independently running tasks, restart recovery and scheduled follow-ups.
-- Additional clients, messaging channels, and device inputs.
+- Personal knowledge, cross-session recall, correction, forgetting and automatic memory learning require a dedicated design and the scenarios below. Revisit storage and retrieval when that work begins; do not choose a memory database because a reference project uses one.
+- Automatic Skill learning, external coding-agent delegation (including through ACP), additional MCP capabilities, and longer unattended work can build on the tested foundations above.
+- Additional clients, messaging channels, and device inputs remain outside the present terminal and single-machine scope.
 
 ### Personal assistant acceptance scenarios
 
