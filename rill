@@ -5,7 +5,7 @@ here=$(dirname "$(realpath "$0")")
 
 if [[ ${1:-} == model ]]; then
   shift
-  exec node "$here/src/terminal.ts" "$@"
+  exec node "$here/packages/cli/src/terminal.ts" "$@"
 fi
 
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
-import { piAdapter } from "./pi-model.ts";
+import { piAdapter } from "../../ai/src/pi-model.ts";
 
 const help = `Usage: rill model --list
        rill model [--model provider/id] [prompt]

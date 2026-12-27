@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/model.test.ts",
-    "typecheck": "tsc --noEmit --strict --skipLibCheck --target esnext --module nodenext --allowImportingTsExtensions src/terminal.ts tests/model.test.ts tests/model-fetch.ts"
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts tests/model.test.ts tests/model-fetch.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "*"
