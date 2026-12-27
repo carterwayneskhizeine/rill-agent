@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
-import type { AgentTool } from "../../agent/src/types.ts";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { DEFAULT_MAX_BYTES, truncateTail } from "./truncate.ts";
 
 const bashSchema = obj({

@@ -10,6 +10,7 @@ const help = `Usage: rill model --list
 
 Default: deepseek/deepseek-flash. Override with RILL_MODEL. Set <PROVIDER>_API_KEY
 using uppercase letters and underscores, e.g. DEEPSEEK_API_KEY.
+RILL_SYSTEM_PROMPT supplies optional instructions for this turn.
 Only echo is enabled by default. --workspace allows reading files and sending results to the model.
 --allow-write enables write and edit. Repeat --allow-bash for each exact read-only check (requires bwrap).
 Pipe a prompt on stdin or pass one argument. Ctrl+C cancels the request.
@@ -66,7 +67,7 @@ async function main() {
   const cancel = () => controller.abort();
   process.on("SIGINT", cancel);
   try {
-    const result = await runTurn(adapter, { model, prompt, sessionId: turn, signal: controller.signal },
+    const result = await runTurn(adapter, { model, prompt, systemPrompt: process.env.RILL_SYSTEM_PROMPT, sessionId: turn, signal: controller.signal },
       delta => process.stdout.write(delta), root ? workspaceTools(root, write, commands) : []);
     console.error(JSON.stringify({ turn, model, elapsedMs: Math.round(performance.now() - start), ...result }));
     return result.reason === "stop" ? 0 : result.reason === "aborted" ? 130 : 1;

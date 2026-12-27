@@ -20,6 +20,8 @@ echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-
 
 Each invocation starts a fresh turn with no Pi profile or personal memory. Rill streams model text to stdout and writes a JSON summary to stderr. Ctrl+C cancels the turn and exits with status 130. Only a normal stop with no failed or blocked tools returns zero.
 
+Set `RILL_SYSTEM_PROMPT` to supply trusted instructions for the turn. Rill sends these instructions to the provider on each request. Leave the variable unset for an empty system prompt. A prompt cannot grant tool access.
+
 Without a workspace, the model can only call `echo`. Try a synthetic value.
 
 ```sh

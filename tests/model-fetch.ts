@@ -29,7 +29,9 @@ globalThis.fetch = async (url, init) => {
   const key = openCode ? "second-key" : "first-key";
   if (request.headers.get("authorization") !== "Bearer " + key ||
       (openCode && !request.headers.get("x-opencode-session")) ||
-       body.messages[0].content !== "private prompt") {
+       (process.env.SCENARIO === "echo" && (body.messages[0].role !== "system" ||
+         body.messages[0].content !== "synthetic rules")) ||
+       body.messages.find((message: { role: string }) => message.role === "user")?.content !== "private prompt") {
     throw new Error("Unexpected request");
   }
   if (process.env.SCENARIO === "error") {

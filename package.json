@@ -7,8 +7,9 @@
     "typecheck": "tsc --noEmit --strict --skipLibCheck --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts tests/model.test.ts tests/model-fetch.ts packages/agent/test/*.test.ts packages/tools/test/*.test.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-schema": "*",
-    "@earendil-works/pi-ai": "*"
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-schema": "*"
   },
   "devDependencies": {
     "@types/node": "*",

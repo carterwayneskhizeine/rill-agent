@@ -1,6 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
 import { arr, obj, str } from "@earendil-works/pi-schema";
-import type { AgentTool } from "../../agent/src/types.ts";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { applyEditsToNormalizedContent, applyReplacementsToOriginal, normalizeToLF } from "./edit-diff.ts";
 import { filePath, readText, withFile, writeText } from "./workspace.ts";
 

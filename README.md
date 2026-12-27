@@ -39,7 +39,7 @@ Each new integration gives the user another way to put their existing knowledge 
 
 The current goal is to build [Rill's own agent harness](docs/architecture.md) with published npm packages. The [model adapter](packages/ai/src/pi-model.ts) uses Pi AI for provider access. The [roadmap](docs/phase.md#proposed-build-order) puts the independent harness before personal memory and other assistant features.
 
-The [independent terminal](docs/cli.md#independent-terminal) runs a [tool loop](packages/agent/README.md) with optional [file and Bash tools](docs/cli.md#workspace-tools) without Pi CLI.
+The [independent terminal](docs/cli.md#independent-terminal) uses Pi agent-core for [tool dispatch](packages/agent/README.md). Rill controls the system instructions, [workspace grants](docs/cli.md#workspace-tools), call limits and success checks.
 
 ## Documentation
 

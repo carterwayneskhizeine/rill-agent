@@ -9,7 +9,8 @@ import {
 import { obj, str } from "@earendil-works/pi-schema";
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { agentLoop } from "../src/agent-loop.ts";
+import { agentLoop } from "@earendil-works/pi-agent-core";
+import { runTurn } from "../src/turn.ts";
 
 import type {
 	AgentContext,
@@ -17,7 +18,7 @@ import type {
 	AgentLoopConfig,
 	AgentMessage,
 	AgentTool,
-} from "../src/types.ts";
+} from "@earendil-works/pi-agent-core";
 
 function createUsage() {
 	return {
@@ -324,3 +325,40 @@ it("answers every tool call of a sequential batch aborted mid-batch", async () =
 	assert.deepEqual(toolEventIds(events, "tool_execution_start"), ["tool-1", "tool-2", "tool-3"]);
 	assert.deepEqual(toolEventIds(events, "tool_execution_end"), ["tool-1", "tool-2", "tool-3"]);
 });
+
+for (const scenario of ["cancel", "duplicate ID", "over budget"]) {
+	it(`Rill stops the workspace batch on ${scenario} without requesting another reply`, async () => {
+		const controller = new AbortController();
+		const executed: string[] = [];
+		const tool: AgentTool = {
+			name: "check", label: "Check", description: "Test cancellation",
+			parameters: obj({ value: str() }),
+			async execute(id) {
+				executed.push(id);
+				controller.abort();
+				throw new Error("private failure");
+			},
+		};
+		const calls = Array.from({ length: scenario === "over budget" ? 9 : 3 }, (_, i) => ({
+			type: "toolCall" as const, name: tool.name,
+			id: scenario === "duplicate ID" ? "same" : String(i), arguments: { value: String(i) },
+		}));
+		const result = await runTurn({
+			list: () => [],
+			open: () => ({
+				selected: createModel(),
+				stream() {
+					const stream = createAssistantMessageEventStream();
+					stream.push({ type: "done", reason: "toolUse", message: createAssistantMessage(calls, "toolUse") });
+					return stream;
+				},
+			}),
+		}, { model: "mock", prompt: "test", sessionId: "test", signal: controller.signal }, () => {}, [tool]);
+
+		assert.equal(result.modelCalls, 1);
+		assert.equal(result.reason, scenario === "cancel" ? "aborted" : "error");
+		assert.deepEqual(executed, scenario === "cancel" ? ["0"] : []);
+		assert.deepEqual(result.toolResults.map(r => r.status), scenario === "cancel" ? ["error", "blocked", "blocked"] : []);
+		assert.doesNotMatch(JSON.stringify(result), /private failure/);
+	});
+}

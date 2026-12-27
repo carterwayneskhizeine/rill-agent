@@ -50,6 +50,7 @@ async function run(scenario: string, ...args: string[]) {
       cwd: home, timeout: 10000,
       env: {
         PATH: home + ":/usr/bin:/bin", HOME: home, SCENARIO: scenario,
+        RILL_SYSTEM_PROMPT: scenario === "echo" ? "synthetic rules" : "",
         NODE_OPTIONS: "--import=" + new URL("./model-fetch.ts", import.meta.url).href,
         DEEPSEEK_API_KEY: scenario === "missing" ? "" : "first-key",
         OPENCODE_GO_API_KEY: scenario === "missingSecond" ? "  " : "second-key",
@@ -63,7 +64,7 @@ async function run(scenario: string, ...args: string[]) {
     });
     child.stdin.end("private prompt");
     const code = await new Promise(resolve => child.on("close", resolve));
-    assert.doesNotMatch(err + out, /first-key|second-key|private prompt/);
+    assert.doesNotMatch(err + out, /first-key|second-key|private prompt|synthetic rules/);
     if (args.includes("--workspace")) {
       assert.deepEqual(readdirSync(home), ["node", "work"]);
       assert.deepEqual(readdirSync(workspace), scenario === "workspace" ? ["sample.txt"] : []);
@@ -122,7 +123,7 @@ test("a missing or blank key never falls back to the other provider's key", asyn
   assert.equal((await run("ok", "--model", "unknown/model")).code, 2);
 });
 
-test("the next request carries the matching echo result and usage accumulates", async () => {
+test("system instructions persist across the paired echo turn and usage accumulates", async () => {
   const { code, err, out } = await run("echo");
   assert.equal(code, 0, err);
   assert.equal(out, "first second");

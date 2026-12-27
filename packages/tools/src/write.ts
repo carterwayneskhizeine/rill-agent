@@ -1,6 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
 import { obj, str } from "@earendil-works/pi-schema";
-import type { AgentTool } from "../../agent/src/types.ts";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { checkText, filePath, withFile, writeText } from "./workspace.ts";
 
 const writeSchema = obj({ path: filePath, content: str({ description: "Content to write to the file" }) });

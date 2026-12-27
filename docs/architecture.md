@@ -27,7 +27,7 @@ Rill chooses the model, system prompt, project rules, tools, permissions and che
 | Responsibility | Reuse plan |
 |---|---|
 | Model access | The [adapter](../packages/ai/src/pi-model.ts) binds the selected catalog entry, provider key, cancellation signal and session ID. It passes each transcript to `@earendil-works/pi-ai` through `streamSimple`. Pi AI handles provider protocols and returns text deltas, usage and stop reasons. The caller supplies system messages, history and tool declarations. |
-| Agent loop | Read and bring over the relevant `packages/agent/src/agent-loop.ts`, `agent.ts` and types from Pi, together with the tests that cover tool dispatch, streaming, cancellation and continuation. Adapt the parts to Rill's intended behavior rather than maintaining a second wrapper around Pi's CLI. |
+| Agent loop | [Rill's turn](../packages/agent/src/turn.ts) supplies the system message, executable tools and model stream to `runAgentLoop` from `@earendil-works/pi-agent-core`. Pi dispatches tools and pairs results. Rill checks the whole batch before dispatch, blocks later calls after failure and decides the outcome from usage, events and limits. |
 | Tool and session logic | Select the file and shell tools, session history and compaction logic from Pi's `packages/coding-agent/src/core`. Keep only the dependencies required by the selected code. Rill prepares its own instructions, permissions and tool surface. |
 | Terminal | Use a simple terminal interface, optionally built on `pi-tui`. The interface displays Rill's events rather than owning the loop. |
 
