@@ -22,20 +22,16 @@ A session preserves conversation history. For later persistent work that must su
 
 ## Implementation boundaries
 
-Rill owns the loop, context policy, tool execution and session history. These responsibilities can share one process. Start with the relevant Pi implementation rather than writing an equivalent engine line by line. Rill can copy and adapt MIT-licensed Pi source or use a standalone library where that keeps the code clearer.
+Rill chooses the model, system prompt, project rules, tools, permissions and checks for each turn. Rill also decides which messages to keep, where to store them and when a turn has succeeded or failed. Use public npm exports, options and hooks from Pi or other established libraries for the underlying mechanisms. Rill runs without starting the Pi CLI or loading a personal Pi profile, extensions or memory.
 
 | Responsibility | Reuse plan |
 |---|---|
-| Model access | Use `@earendil-works/pi-ai` as a library, as [Letta Code](reference/README.md#additional-design-references) does for its local runtime. Put a small Rill adapter around model discovery, credentials, request conversion, streaming events, usage and stop reasons. Do not implement all provider protocols or depend on the Letta runtime. |
+| Model access | The [adapter](../packages/ai/src/pi-model.ts) binds the selected catalog entry, provider key, cancellation signal and session ID. It passes each transcript to `@earendil-works/pi-ai` through `streamSimple`. Pi AI handles provider protocols and returns text deltas, usage and stop reasons. The caller supplies system messages, history and tool declarations. |
 | Agent loop | Read and bring over the relevant `packages/agent/src/agent-loop.ts`, `agent.ts` and types from Pi, together with the tests that cover tool dispatch, streaming, cancellation and continuation. Adapt the parts to Rill's intended behavior rather than maintaining a second wrapper around Pi's CLI. |
 | Tool and session logic | Select the file and shell tools, session history and compaction logic from Pi's `packages/coding-agent/src/core`. Keep only the dependencies required by the selected code. Rill prepares its own instructions, permissions and tool surface. |
 | Terminal | Use a simple terminal interface, optionally built on `pi-tui`. The interface displays Rill's events rather than owning the loop. |
 
-Letta Code's `src/backend/dev/pi-stream-adapter.ts`, `pi-messages.ts`, `pi-model-factory.ts`, `pi-provider-registry.ts` and `provider-turn-executor.ts` show how its local runtime uses Pi's model library while defining its own request and event interface. Use this pattern, not Letta's product-specific transcript, cloud service or memory implementation. The provider adapter makes a model request; the Rill loop decides what to do with the response. The model adapter must be replaceable without changing tools or session records.
-
-For transplanted code, preserve the original license and copyright notices, record the upstream source and applicable license with the copied files, and retain or adapt their associated tests. Pi is MIT; Letta Code is Apache 2.0. Prefer using Pi AI directly and adapting the Letta design. If copying Letta source, include the Apache 2.0 license, required notices and change attribution before distributing it. Do not mix source into Rill without knowing its license and dependencies.
-
-OpenClaw is another example of bringing the formerly embedded Pi runtime into its own codebase. Its current architecture is a reference, not an instruction to copy its Gateway or entire project.
+The [Letta Code example](reference/README.md#additional-design-references) shows how to keep model access separate from turn policy. When a public API cannot enforce a required behavior, keep the smallest possible adapter and document the gap. Preserve the source attribution, license, notices and relevant tests for any adapted code.
 
 The terminal displays progress and sends user input, corrections and cancellations. Another client can use the same operations without implementing a second loop. Rill records enough [diagnostic evidence](evaluation.md#harness-checks) to explain a turn without copying personal files into logs.
 

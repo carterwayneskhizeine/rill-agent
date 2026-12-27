@@ -1,6 +1,6 @@
 # Pi
 
-[Pi’s terminal](https://docs.pi.dev/latest) provides interactive sessions, tools, and the agent loop. The [package format](https://docs.pi.dev/latest/packages) groups extensions, Skills, prompt templates, and themes. Pi supplies reusable source and libraries for the [independent harness](../../architecture.md#implementation-boundaries).
+[Pi’s terminal](https://docs.pi.dev/latest) provides interactive sessions, tools, and the agent loop. The [package format](https://docs.pi.dev/latest/packages) groups extensions, Skills, prompt templates, and themes. Pi supplies npm libraries for the [independent harness](../../architecture.md#implementation-boundaries).
 
 ## Current source reading
 

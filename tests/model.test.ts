@@ -5,6 +5,40 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { normalizeContext } from "@earendil-works/pi-ai";
+import { piAdapter } from "../packages/ai/src/pi-model.ts";
+
+test("the adapter binds the key at open and passes through the caller's transcript", async t => {
+  const variable = "DEEPSEEK_API_KEY";
+  const original = process.env[variable];
+  t.after(() => {
+    if (original === undefined) delete process.env[variable];
+    else process.env[variable] = original;
+  });
+  process.env[variable] = "example-at-open";
+  const requests: Request[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    requests.push(new Request(url, init));
+    return new Response("scripted failure", { status: 401 });
+  });
+  const connection = piAdapter().open({
+    model: "deepseek/deepseek-flash", prompt: "unused", sessionId: "test", signal: new AbortController().signal,
+  });
+  assert.ok("stream" in connection);
+  process.env[variable] = "example-after-open";
+  const stream = connection.stream(normalizeContext({
+    systemPrompt: "Follow the project rules.",
+    messages: ["earlier", "current"].map(content => ({ role: "user", content, timestamp: 0 })),
+    tools: [{ name: "inspect", description: "Inspect", parameters: { type: "object", properties: {} } }],
+  }));
+  assert.equal((await stream.result()).stopReason, "error");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].headers.get("authorization"), "Bearer example-at-open");
+  const body = await requests[0].json();
+  assert.deepEqual(body.messages.map((m: { content: string }) => m.content),
+    ["Follow the project rules.", "earlier", "current"]);
+  assert.equal(body.tools[0].function.name, "inspect");
+});
 
 async function run(scenario: string, ...args: string[]) {
   const home = mkdtempSync(join(tmpdir(), "rill-model-"));
@@ -18,7 +52,7 @@ async function run(scenario: string, ...args: string[]) {
         PATH: home + ":/usr/bin:/bin", HOME: home, SCENARIO: scenario,
         NODE_OPTIONS: "--import=" + new URL("./model-fetch.ts", import.meta.url).href,
         DEEPSEEK_API_KEY: scenario === "missing" ? "" : "first-key",
-        OPENCODE_GO_API_KEY: "second-key",
+        OPENCODE_GO_API_KEY: scenario === "missingSecond" ? "  " : "second-key",
       },
     });
     let out = "", err = "";
@@ -76,10 +110,15 @@ test("provider errors omit the private response body", async () => {
   assert.equal(JSON.parse(err).reason, "error");
 });
 
-test("a missing DeepSeek key never falls back to the other provider's key", async () => {
+test("a missing or blank key never falls back to the other provider's key", async () => {
   const { code, err } = await run("missing");
   assert.equal(code, 1);
   assert.match(err, /Set DEEPSEEK_API_KEY/);
+  assert.equal(JSON.parse(err).modelCalls, 0);
+  const second = await run("missingSecond", "--model", "opencode-go/deepseek-v4.1-flash");
+  assert.equal(second.code, 1);
+  assert.match(second.err, /Set OPENCODE_GO_API_KEY/);
+  assert.equal(JSON.parse(second.err).modelCalls, 0);
   assert.equal((await run("ok", "--model", "unknown/model")).code, 2);
 });
 

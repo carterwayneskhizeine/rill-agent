@@ -12,7 +12,7 @@ export DEEPSEEK_API_KEY
 ./rill model 'Reply with exactly RILL_OK.'
 ```
 
-The default model is `deepseek/deepseek-flash`. Run `./rill model --list` to see the Pi AI catalog. Choose an API-key model with `--model provider/id` or set `RILL_MODEL`. The flag takes precedence. Rill looks up the selected provider's uppercase name with hyphens replaced by underscores and the suffix `_API_KEY`. For example, with `ZAI_CODING_CN_API_KEY` set, run this command.
+The default model is `deepseek/deepseek-flash`. Run `./rill model --list` to see the Pi AI catalog. Choose an API-key model with `--model provider/id` or set `RILL_MODEL`. The flag takes precedence. Rill looks up the selected provider's uppercase name with hyphens replaced by underscores and the suffix `_API_KEY`. A missing or blank key stops the turn before the first request. Rill never substitutes a different provider’s key. For example, with `ZAI_CODING_CN_API_KEY` set, run this command.
 
 ```sh
 echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-flash

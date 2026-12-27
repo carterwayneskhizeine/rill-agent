@@ -8,7 +8,7 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 ## Pi and candidate extensions
 
-[Pi](pi/README.md) provides source for the [Rill harness](../architecture.md#implementation-boundaries).
+[Pi](pi/README.md) provides npm packages for the [Rill harness](../architecture.md#implementation-boundaries).
 
 | Notes | Public source | Read | What to investigate |
 |---|---|---|---|

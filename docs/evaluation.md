@@ -13,7 +13,7 @@ Use the [first-release scenarios](phase.md#acceptance-scenarios) to test the ind
 
 ## Harness checks
 
-Run each [roadmap step](phase.md#proposed-build-order) through the independent terminal without the Pi CLI installed or invoked. Reused Pi source and standalone Pi libraries are allowed; verify no memory extension or memory store is loaded. Use a scripted provider to reproduce failures and a live provider to assess model choices. Report the two results separately.
+Run each [roadmap step](phase.md#proposed-build-order) through the independent terminal without invoking a Pi executable. Check that installing Pi libraries does not cause Rill to load a personal profile, memory extension or memory store. Use a scripted provider to reproduce failures and a live provider to assess model choices. Report the two results separately.
 
 From the first call, record the turn identifier, elapsed time, available usage counts and stop reason. As tools arrive, correlate calls with permissions, results and independently verified effects. Inspect the next request after a failure, cancellation or correction. Keep raw requests confined to disposable synthetic tests. Check that diagnostic output omits credentials and private content.
 

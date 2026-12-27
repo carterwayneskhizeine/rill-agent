@@ -2,7 +2,7 @@
 
 ## Phase 1 · An independent agent harness
 
-The first release is a TypeScript terminal assistant that can talk to a model, execute tools, maintain a conversation, and stop or recover from ordinary failures. Rill owns the agent loop and session. It reuses existing code where that helps the owner understand and build the harness. The [implementation boundaries](architecture.md#implementation-boundaries) define what to bring over from Pi and what to keep in Rill.
+The first release is a TypeScript terminal assistant that can talk to a model, execute tools, maintain a conversation, and stop or recover from ordinary failures. The [implementation boundaries](architecture.md#implementation-boundaries) separate the policies Rill owns from the mechanisms supplied by npm packages.
 
 Personal memory is not part of Phase 1. Do not add a memory database, automatic memory extraction, semantic search, Skill learning, background jobs, multi-agent orchestration, or extra clients to complete the harness.
 
@@ -12,11 +12,11 @@ The [independent terminal](cli.md#independent-terminal) implements Steps 1–3. 
 
 ### Proposed build order
 
-Each step extends the same runnable terminal. Use selected Pi source and the model adapter approach from Letta Code described in the [reuse plan](architecture.md#implementation-boundaries). Do not start by copying the entire coding agent. Keep the earlier [checks](evaluation.md#harness-checks) passing as each step arrives.
+Each step extends the same runnable terminal. Keep the earlier [checks](evaluation.md#harness-checks) passing as each step arrives.
 
 | Step | Runnable result | What demonstrates success |
 |---|---|---|
-| 1. Model access | A Rill terminal streams a model reply through its adapter around Pi AI. Model selection and authentication belong to Rill; the provider package handles requests and response events. | Run without the Pi executable. Use a real configured model and a second provider through the same interface; record text, usage and stop reason. Test cancellation and a provider error. |
+| 1. Model access | The terminal streams a reply through Pi AI with the selected model and its own provider key. | Run without the Pi executable. Use a real configured model and a second provider through the same interface; record text, usage and stop reason. Test cancellation and a provider error. |
 | 2. Agent loop | Bring over the relevant Pi agent-core implementation and tests, adapt them to Rill's turn and message interfaces, and run a fixed test tool. | A direct answer takes one model call. A complete tool request is paired with its result in the next call. Stop repeated calls, incomplete requests and cancelled turns without executing additional tools. |
 | 3. Tools | Bring over the useful Pi file and shell tools and adapt their execution to Rill's workspace and permissions. | Read, write or edit a disposable file, run a check, and inspect the actual result. Reject malformed arguments and actions outside the granted scope. Do not report execution when a tool fails. |
 | 4. Sessions | Use the relevant Pi session and transcript logic to start, resume and switch conversations through Rill. | Restart the terminal and resume with the right messages, tool results and model selection. A new session receives neither history from another session nor a one-time permission. |
