@@ -17,6 +17,12 @@ Run each [roadmap step](phase.md#proposed-build-order) through the independent t
 
 From the first call, record the turn identifier, elapsed time, available usage counts and stop reason. As tools arrive, correlate calls with permissions, results and independently verified effects. Inspect the next request after a failure, cancellation or correction. Keep raw requests confined to disposable synthetic tests. Check that diagnostic output omits credentials and private content.
 
+### Session and compaction checks
+
+Run `node --test tests/session.test.ts`. The [session tests](../tests/session.test.ts) start a new terminal process for each turn. The [scripted provider](../tests/model-fetch.ts) captures synthetic messages, tool declarations and output limits in a temporary directory. Check the actual payload after a model switch, after a read and after a second compaction. A failed or cancelled summary must produce no reply request. An unanswered prompt must stay out of the next turn.
+
+For a live check, use a temporary home and a synthetic release code in an early message with repeated filler. Have the model read a color from a temporary file in a later turn. Remove the file and resume with an [8,192-token window](cli.md#context-and-compaction) and no workspace. Ask for both values, then restart and ask again. Inspect the saved summary, original message and final reply. Report estimates separately from provider usage, including cached tokens.
+
 ## Reporting results
 
 Record the task, starting data and code, model and runtime, tools, permissions, actions, observed result, and how someone can check it. Report skipped, failed, and interrupted trials. Use sample or sanitized records in shared reports; keep the user's personal sources and credentials private.

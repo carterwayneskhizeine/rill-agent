@@ -8,7 +8,7 @@ Personal memory is not part of Phase 1. Do not add a memory database, automatic 
 
 ### Implementation status
 
-The [independent terminal](cli.md#independent-terminal) implements Steps 1–4, including [saved sessions](cli.md#saved-sessions). Steps 5–6 await owner approval under [AGENTS.md](../AGENTS.md).
+The [independent terminal](cli.md#independent-terminal) implements Steps 1–5, including [saved sessions](cli.md#saved-sessions) and [context and compaction](cli.md#context-and-compaction). Step 6 awaits owner approval under [AGENTS.md](../AGENTS.md).
 
 ### Proposed build order
 

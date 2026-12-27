@@ -10,6 +10,14 @@ For a [saved conversation](../../docs/cli.md#saved-sessions), the [session adapt
 
 The loop saves each user message, validated assistant call, paired tool result and completed answer as Pi emits them. A Pi context edit excludes an unanswered prompt from future requests while retaining the original record. Rill records the turn ID and stop reason in a custom entry outside model context. The next request places the restored conversation after the current system instructions and tool declarations. Only new calls count against the turn limits.
 
+## Compaction
+
+The [session adapter](src/session.ts) reads `SessionManager.buildSessionProjection()`, the source of Pi’s `buildSessionContext()` messages. The projection keeps the entry IDs needed for a cut and applies context edits and previous compactions. Rill takes this snapshot before the new user message is appended. Pi’s `findCutPoint` can split a turn, so Rill advances to a user boundary. The current turn remains intact, including all tool results.
+
+The [request builder](src/context.ts) uses the public Pi AI estimates for messages, tools and recent usage. Saved usage can refer to a different model or prompt. Rill counts the assembled messages again and uses live usage as a lower bound. Pi’s `generateSummaryWithUsage` serializes earlier messages, shortens historical tool output and merges a previous summary. Its reserve argument does not cap generation. Rill checks the generated transcript and sets `maxTokens` through the same provider connection as the reply.
+
+Pi coding-agent’s `convertToLlm` wraps the summary as user history. Rill checks the resulting request before calling `appendCompaction` with the first retained entry ID. A failed attempt leaves the previous history active. The turn outcome records summary costs and failures outside model context. See the [terminal guide](../../docs/cli.md#context-and-compaction) for limits and diagnostics.
+
 ## Source and license
 
 [The loop tests](test/agent-loop.test.ts) include adaptations of [Pi's agent-core tests](https://github.com/earendil-works/pi/blob/main/packages/agent/test/agent-loop.test.ts) under the [MIT license](LICENSE). The [reference index](../../docs/reference/README.md#pi-and-candidate-extensions) records the reading date.

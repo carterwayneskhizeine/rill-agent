@@ -6,6 +6,7 @@ const path = "sample.txt";
 const write = { name: "write", args: { path, content: "blue" }, result: /Successfully wrote/ };
 const scripts: Record<string, { name: string; args: object; result: RegExp }[][]> = {
   savedWrite: [[write]],
+  largeRead: [[{ name: "read", args: { path }, result: /^WORK_RESULT/ }]],
   workspace: [
     [write],
     [{ name: "read", args: { path }, result: /^blue$/ }],
@@ -46,7 +47,8 @@ globalThis.fetch = async (url, init) => {
   const body = await request.json();
   if (process.env.CAPTURE) {
     appendFileSync(process.env.CAPTURE, JSON.stringify({
-      messages: body.messages, tools: body.tools.map((t: { function: { name: string } }) => t.function.name),
+      messages: body.messages, maxTokens: body.max_tokens ?? body.max_completion_tokens,
+      declarations: body.tools, tools: (body.tools ?? []).map((t: { function: { name: string } }) => t.function.name),
       session: request.headers.get("x-opencode-session"),
     }) + "\n");
   }
@@ -73,9 +75,23 @@ globalThis.fetch = async (url, init) => {
     return new Response("first-key private prompt", { status: 401 });
   }
   const scenario = process.env.SCENARIO;
+  const summary = !body.tools?.length;
+  if (summary && scenario === "summaryCancel") {
+    setImmediate(() => process.kill(process.pid, "SIGINT"));
+    return new Promise((_, reject) => {
+      const timeout = setTimeout(() => reject(new Error("No cancellation")), 5000);
+      request.signal.addEventListener("abort", () => {
+        clearTimeout(timeout);
+        reject(request.signal.reason);
+      });
+    });
+  }
+  if ((summary && scenario === "summaryError") || (!summary && scenario === "afterSummaryError")) {
+    return new Response("first-key private prompt", { status: 401 });
+  }
   const script = scripts[scenario ?? ""];
-  requests++;
-  if (script && requests > 1) {
+  if (!summary) requests++;
+  if (!summary && script && requests > 1) {
     const batch = script[requests - 2];
     const calls = body.messages.at(-1 - batch.length).tool_calls;
     for (const [index, expected] of batch.entries()) {
@@ -86,7 +102,7 @@ globalThis.fetch = async (url, init) => {
         throw new Error("Mismatched workspace result");
       }
     }
-  } else if (requests > 1) {
+  } else if (!summary && requests > 1) {
     const result = body.messages.at(-1);
     const call = body.messages.at(-2).tool_calls[0];
     if (result.role !== "tool" || result.tool_call_id !== call.id ||
@@ -99,10 +115,18 @@ globalThis.fetch = async (url, init) => {
       function send(content: string, finish: boolean) {
         const data = {
           id: "response", model: body.model,
-          choices: [{ index: 0, delta: { content }, finish_reason: finish ? "stop" : null }],
+          choices: [{ index: 0, delta: { content }, finish_reason: finish ? (summary && scenario === "summaryLength" ? "length" : "stop") : null }],
           usage: finish ? { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } : undefined,
         };
         controller.enqueue(Buffer.from("data: " + JSON.stringify(data) + "\n\n"));
+      }
+      if (summary) {
+        const checkpoint = scenario === "summaryLong" ? "s".repeat(9000) :
+          scenario === "summaryFull" ? "s".repeat(1600) : "HISTORICAL_RULES and verified blue";
+        send(checkpoint, true);
+        controller.enqueue(Buffer.from("data: [DONE]\n\n"));
+        controller.close();
+        return;
       }
       const batch = script?.[requests - 1];
       if (batch || (scenario && ["echo", "repeat", "truncated", "invalid", "limit", "interrupt"].includes(scenario)

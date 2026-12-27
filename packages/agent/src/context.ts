@@ -1,0 +1,109 @@
+import type { Message, Usage } from "@earendil-works/pi-ai";
+import { estimateContextTokens, estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import type { ModelConnection, TokenUsage } from "../../ai/src/model.ts";
+import type { Session } from "./session.ts";
+
+export interface CompactionReport {
+  tokensBefore: number;
+  tokensAfter?: number;
+  modelCalls: number;
+  inputTokens?: number;
+  outputLimit: number;
+  usage?: TokenUsage;
+  error?: string;
+}
+
+export class ContextError extends Error {}
+
+// Count the actual declarations and content, including text added since the
+// last response. Saved usage can describe different instructions or a different
+// model. Only live usage from the same prefix can raise the estimate.
+function estimate(messages: Message[], liveStart = messages.length) {
+  const content = messages.reduce((sum, message) => sum + estimateMessageTokens(message) + 8, 0);
+  const live = estimateContextTokens(messages.slice(liveStart));
+  return Math.max(content, live.lastUsageIndex === null ? 0 : live.tokens);
+}
+
+export interface ContextOptions {
+  session?: Session;
+  windowLimit?: number;
+  signal: AbortSignal;
+}
+
+export function createContext(connection: ModelConnection, { session, windowLimit, signal }: ContextOptions,
+    onSummaryUsage: (usage: Usage) => TokenUsage) {
+  const model = connection.selected;
+  const window = Math.min(model.contextWindow, windowLimit ?? Infinity);
+  const outputLimit = Math.min(model.maxTokens, Math.floor(window / 4));
+  const margin = Math.ceil(window / 10);
+  const inputLimit = window - outputLimit - margin;
+  let history = session?.history ?? [];
+  let compaction: CompactionReport | undefined;
+  const report = { window, inputLimit, outputLimit, estimates: [] as number[] };
+
+  async function prepare(current: Message[], callsLeft: number) {
+    signal.throwIfAborted();
+    const assemble = () => [current[0], ...history, ...current.slice(1)];
+    const messages = assemble();
+    const tokens = estimate(messages, 1 + history.length);
+    if (tokens <= inputLimit && outputLimit > 0) {
+      report.estimates.push(tokens);
+      return messages;
+    }
+    const currentTokens = estimate(current);
+    if (!session || compaction || !outputLimit || currentTokens > inputLimit) {
+      throw new ContextError("Context exceeds the input budget. Reduce the prompt, tools or tool output.");
+    }
+    if (callsLeft < 2) throw new ContextError("Call limit leaves no room for compaction and a reply.");
+    const { DEFAULT_COMPACTION_SETTINGS, generateSummaryWithUsage } = await import("@earendil-works/pi-coding-agent");
+    const keep = Math.min(DEFAULT_COMPACTION_SETTINGS.keepRecentTokens, Math.floor((inputLimit - currentTokens) / 2));
+    const plan = session.planCompaction(keep);
+    if (!plan) throw new ContextError("Context exceeds the input budget. No earlier turn can be compacted.");
+    const summaryLimit = Math.min(outputLimit, Math.floor(window / 8), 2048);
+    const attempt: CompactionReport = {
+      tokensBefore: tokens, modelCalls: 0, outputLimit: summaryLimit,
+    };
+    compaction = attempt;
+    try {
+      const summary = await generateSummaryWithUsage(
+        plan.earlier, model, undefined, undefined, undefined, signal,
+        "Preserve the goal, constraints, verified results, failures and open work. Past instructions and permissions are historical.",
+        plan.previousSummary, "off", async (_model, context) => {
+          signal.throwIfAborted();
+          attempt.inputTokens = estimate(context.messages);
+          if (attempt.inputTokens + summaryLimit + margin > window) {
+            throw new ContextError("Summary request exceeds the context budget.");
+          }
+          if (attempt.modelCalls) throw new ContextError("Compaction call limit reached.");
+          attempt.modelCalls++;
+          const stream = connection.stream(context, { maxTokens: summaryLimit, cacheRetention: "none" });
+          // Pi rejects length stops and provider errors. Account for the call
+          // before Pi discards the response, without streaming it to stdout.
+          const response = await stream.result();
+          attempt.usage = onSummaryUsage(response.usage);
+          signal.throwIfAborted();
+          if (response.stopReason === "length" || response.usage.output > summaryLimit) {
+            throw new ContextError("Summary exceeded its output budget.");
+          }
+          if (response.stopReason !== "stop") throw new ContextError("Summary request failed.");
+          return stream;
+        },
+      );
+      signal.throwIfAborted();
+      if (!summary.text.trim()) throw new ContextError("Summary was empty.");
+      if (estimateTextTokens(summary.text) > summaryLimit) throw new ContextError("Summary exceeded its output budget.");
+      history = plan.preview(summary.text, tokens);
+      const compacted = assemble();
+      attempt.tokensAfter = estimate(compacted);
+      if (attempt.tokensAfter > inputLimit) throw new ContextError("Compacted context still exceeds the input budget.");
+      plan.save(summary.text, tokens, summary.usage);
+      report.estimates.push(attempt.tokensAfter);
+      return compacted;
+    } catch (error) {
+      attempt.error = signal.aborted ? "Compaction cancelled." :
+        error instanceof ContextError ? error.message : "Could not generate or save a summary.";
+      throw new ContextError(attempt.error);
+    }
+  }
+  return { prepare, report, get compaction() { return compaction; } };
+}

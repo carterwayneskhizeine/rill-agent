@@ -16,6 +16,7 @@ using uppercase letters and underscores, e.g. DEEPSEEK_API_KEY.
 Save a conversation with --new-session. Resume by full ID from the same directory.
 --model overrides the saved model. Without session flags, no conversation is saved.
 RILL_SYSTEM_PROMPT supplies optional instructions for this turn.
+RILL_CONTEXT_WINDOW can lower the model context window in tokens.
 Only echo is enabled by default. --workspace allows reading files and sending results to the model.
 --allow-write enables write and edit. Repeat --allow-bash for each exact read-only check (requires bwrap).
 Pipe a prompt on stdin or pass one argument. Ctrl+C cancels the request.
@@ -71,6 +72,11 @@ async function main() {
     return 2;
   }
 
+  const limit = process.env.RILL_CONTEXT_WINDOW;
+  if (limit !== undefined && (!/^[1-9][0-9]*$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
+    console.error("Set RILL_CONTEXT_WINDOW to a positive integer.");
+    return 2;
+  }
   let root;
   try {
     if (workspace) root = await openWorkspace(workspace);
@@ -106,9 +112,9 @@ async function main() {
     const result = await runTurn(adapter, {
       model, prompt, systemPrompt: process.env.RILL_SYSTEM_PROMPT,
       sessionId: session?.id ?? turn, signal: controller.signal,
-      history: session?.history, onMessage: session?.append,
+      session, windowLimit: limit ? Number(limit) : undefined,
     }, delta => process.stdout.write(delta), tools);
-    session?.finish(turn, result.reason);
+    session?.finish(turn, result.reason, result.compaction);
     console.error(JSON.stringify({
       turn, sessionId: result.modelCalls ? session?.id : undefined, model,
       elapsedMs: Math.round(performance.now() - start), ...result,

@@ -22,10 +22,15 @@ export type ModelResult = {
   error?: string;
 };
 
+export interface ModelConnection {
+  selected: Model<Api>;
+  stream(context: TranscriptContext, options?: {
+    maxTokens: number;
+    cacheRetention?: "none";
+  }): AssistantMessageEventStream;
+}
+
 export interface ModelAdapter {
   list(): string[];
-  open(request: ModelRequest): { error: string } | {
-    selected: Model<Api>;
-    stream(context: TranscriptContext): AssistantMessageEventStream;
-  };
+  open(request: ModelRequest): { error: string } | ModelConnection;
 }

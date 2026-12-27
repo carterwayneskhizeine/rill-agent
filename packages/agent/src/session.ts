@@ -1,9 +1,10 @@
-import { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { Api, Message, Model } from "@earendil-works/pi-ai";
+import { convertToLlm, findCutPoint, SessionManager, type SessionMessageEntry } from "@earendil-works/pi-coding-agent";
+import type { Api, Message, Model, Usage } from "@earendil-works/pi-ai";
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import lockfile from "proper-lockfile";
+import type { CompactionReport } from "./context.ts";
 import type { ModelResult } from "../../ai/src/model.ts";
 
 export type ConversationMessage = Exclude<Message, { role: "system" }>;
@@ -93,13 +94,46 @@ export async function openSession(id?: string, workspace?: string) {
   const close = await lockfile.lock(file, { realpath: false });
   try {
     const manager = created ?? resume(file, dir, id!);
-    const { messages, model } = manager.buildSessionContext();
-    const history = messages.filter((m): m is ConversationMessage =>
-      m.role === "user" || m.role === "assistant" || m.role === "toolResult");
+    // Snapshot only the projected history before the loop appends this turn.
+    // Keep entry IDs for the cut without reviving omitted or replaced content.
+    const { entries, messages, model } = manager.buildSessionProjection();
+    const previous = messages.find(m => m.role === "compactionSummary");
+    const history: SessionMessageEntry[] = [];
+    for (const { sourceEntry, messages } of entries) {
+      if (sourceEntry.type !== "message") continue;
+      for (const message of messages) {
+        if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
+          history.push({ ...sourceEntry, message });
+        }
+      }
+    }
+    const active = history.map(entry => entry.message);
     const savedModel = model && model.provider + "/" + model.modelId;
     let userId: string | undefined;
+    let answered = false;
     return {
-      id: manager.getSessionId(), savedModel, history, close,
+      id: manager.getSessionId(), savedModel, close,
+      history: convertToLlm(previous ? [previous, ...active] : active),
+      planCompaction(keepRecentTokens: number) {
+        if (!userId || !history.length) return;
+        // Pi's cut can be inside a turn. Advance past the turn that crosses
+        // the retention budget so every retained batch starts with its user.
+        let cut = findCutPoint(history, 0, history.length, keepRecentTokens).firstKeptEntryIndex;
+        do { cut++; } while (cut < history.length && history[cut].message.role !== "user");
+        const firstKeptId = history[cut]?.id ?? userId;
+        return {
+          earlier: active.slice(0, cut), previousSummary: previous?.summary,
+          preview(summary: string, tokensBefore: number) {
+            return convertToLlm([
+              { role: "compactionSummary", summary, tokensBefore, timestamp: Date.now() },
+              ...active.slice(cut),
+            ]);
+          },
+          save(summary: string, tokensBefore: number, usage: Usage) {
+            manager.appendCompaction(summary, firstKeptId, tokensBefore, undefined, false, usage);
+          },
+        };
+      },
       append(message: ConversationMessage, selected: Model<Api>) {
         if (message.role === "user") {
           if (model?.provider !== selected.provider || model.modelId !== selected.id) {
@@ -108,13 +142,14 @@ export async function openSession(id?: string, workspace?: string) {
           userId = manager.appendMessage(message);
         } else {
           manager.appendMessage(message);
+          answered = true;
         }
       },
-      finish(turn: string, reason: ModelResult["reason"]) {
+      finish(turn: string, reason: ModelResult["reason"], compaction?: CompactionReport) {
         if (!userId) return;
         // An unanswered request must not become a new instruction on resume.
-        if (manager.getLeafId() === userId) manager.appendContextEdit(userId, null);
-        manager.appendCustomEntry(turnEntry, { turn, reason });
+        if (!answered) manager.appendContextEdit(userId, null);
+        manager.appendCustomEntry(turnEntry, { turn, reason, compaction });
       },
     };
   } catch (error) {

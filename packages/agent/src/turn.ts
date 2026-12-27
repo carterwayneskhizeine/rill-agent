@@ -1,12 +1,12 @@
 import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { compile, equal, obj, str } from "@earendil-works/pi-schema";
-import type { ModelAdapter, ModelRequest, ModelResult, TokenUsage } from "../../ai/src/model.ts";
+import type { ModelAdapter, ModelConnection, ModelRequest, ModelResult, TokenUsage } from "../../ai/src/model.ts";
 import { runAgentLoop, type AgentTool, type AgentToolCall } from "@earendil-works/pi-agent-core";
+import { ContextError, createContext, type ContextOptions } from "./context.ts";
 import type { ConversationMessage, Session } from "./session.ts";
 
-interface TurnRequest extends ModelRequest {
+interface TurnRequest extends ModelRequest, ContextOptions {
   systemPrompt?: string;
-  history?: ConversationMessage[];
   onMessage?: Session["append"];
 }
 
@@ -33,8 +33,9 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   const counts = { modelCalls: 0, toolCalls: 0 };
   const toolResults: { name: string; status: "ok" | "error" | "blocked"; exitCode?: number }[] = [];
   let usage: TokenUsage | undefined;
+  let context: ReturnType<typeof createContext> | undefined;
   function finish(reason: ModelResult["reason"], error?: string) {
-    return { ...counts, toolResults, usage, reason, error };
+    return { ...counts, toolResults, usage, reason, error, context: context?.report, compaction: context?.compaction };
   }
 
   const echo: AgentTool<typeof parameters> = {
@@ -93,9 +94,19 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
     signal.throwIfAborted();
     const connection = adapter.open(request);
     if ("error" in connection) return finish("error", connection.error);
+    const stream: ModelConnection["stream"] = (transcript, options) => {
+      signal.throwIfAborted();
+      counts.modelCalls++;
+      return connection.stream(transcript, options);
+    };
+    const budget = createContext({ selected: connection.selected, stream }, request, summary => {
+      usage = addUsage(usage, summary);
+      return addUsage(undefined, summary);
+    });
+    context = budget;
     const save = (message: ConversationMessage) => {
       try {
-        request.onMessage?.(message, connection.selected);
+        (request.session?.append ?? request.onMessage)?.(message, connection.selected);
       } catch {
         throw saveFailure;
       }
@@ -114,7 +125,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
           const current = messages.filter(m =>
             m.role === "system" || m.role === "user" || m.role === "assistant" || m.role === "toolResult")
             .map(m => m.role === "toolResult" ? toolResult(m) : m);
-          return [current[0], ...(request.history ?? []), ...current.slice(1)];
+          return budget.prepare(current, maxCalls - counts.modelCalls);
         },
         identity: { client: "rill" }, sessionId: request.sessionId,
         toolExecution: "sequential",
@@ -161,18 +172,16 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
         result = { reason: message.stopReason };
       },
       signal,
-      (_model, context) => {
-        signal.throwIfAborted();
-        counts.modelCalls++;
+      (_model, transcript) => {
         result = { reason: "error", error: failure };
-        return connection.stream(context);
+        return stream(transcript, { maxTokens: budget.report.outputLimit });
       },
     );
   } catch (error) {
     if (error === saveFailure) throw error;
     // Provider exceptions can include credentials and private request bodies.
     if (signal.aborted) return finish("aborted");
-    return finish("error", result.error ?? failure);
+    return finish("error", error instanceof ContextError ? error.message : result.error ?? failure);
   }
   if (signal.aborted) return finish("aborted");
   if (result.reason === "stop" && toolResults.some(r => r.status !== "ok")) {

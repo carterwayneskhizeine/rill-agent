@@ -18,8 +18,8 @@ export function piAdapter(): ModelAdapter {
       // Bind the key to the selected provider for the entire turn.
       return {
         selected,
-        stream: context => models.streamSimple(selected, context, {
-          apiKey, sessionId, signal, maxRetries: 0, identity: { client: "rill" },
+        stream: (context, options) => models.streamSimple(selected, context, {
+          ...options, apiKey, sessionId, signal, maxRetries: 0, identity: { client: "rill" },
         }),
       };
     },
