@@ -37,7 +37,9 @@ Each new integration gives the user another way to put their existing knowledge 
 
 ## Status
 
-The [Rill terminal](docs/cli.md) runs on the installed Pi CLI. From the repository root, run `./rill --help`. The [roadmap](docs/phase.md) separates the accepted terminal ticket from the rest of the proposed first release. Background work and scheduling remain separate experiments.
+Rill is developing [its own agent harness](docs/architecture.md). The [roadmap](docs/phase.md#proposed-build-order) gives each step a runnable result and a test.
+
+The [current terminal](docs/cli.md) requires the installed Pi CLI. Run `./rill --help` from the repository root. Background work and scheduling remain separate experiments.
 
 ## Documentation
 

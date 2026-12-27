@@ -1,6 +1,6 @@
 # Rill terminal
 
-The [launcher](../rill) starts the installed Pi CLI in the directory where you run it. Pi supplies the terminal, model selection, sessions, compaction, native tools, Skills and MCP client. The [Rill extension](../src/extension.ts) adds local memory. The [roadmap](phase.md) defines the scope of this ticket.
+The [launcher](../rill) starts the installed Pi CLI in the directory where you run it. Pi supplies the terminal, model selection, sessions, compaction, native tools, Skills and MCP client. The [Rill extension](../src/extension.ts) adds local memory. This guide covers the Pi implementation used for [comparison](phase.md#implementation-status).
 
 ## Start with a separate profile
 

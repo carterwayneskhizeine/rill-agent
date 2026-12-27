@@ -1,47 +1,34 @@
 # Architecture
 
-This document describes the proposed system. The [terminal guide](cli.md) covers what runs today. The first release is for one user and can run in one environment. Rill owns the assistant behavior and persistent records. The first release extends Pi through its TypeScript extension interface and uses the existing terminal UI. It does not fork Pi or implement a second agent loop. The [local memory architecture](#memory-architecture) defines the storage and search for personal knowledge. The [roadmap](phase.md) records which implementation work the owner has approved.
+Rill runs its own TypeScript agent harness for one person on one machine. The harness controls each model request, tool call and decision to continue or stop. It runs without Pi or another agent framework. The [roadmap](phase.md) describes how to build and test it. The [terminal guide](cli.md) covers the executable available today.
 
 ## Runtime flow
 
-![Rill runtime flow: Pi native capabilities, tested memory and durable task experiments, and proposed integration](assets/runtime-flow.svg)
+![A Rill turn runs from context selection through a model call to a checked action or an answer. Tool results feed the next call.](assets/runtime-flow.svg)
 
-The diagram distinguishes capabilities that Pi provides from results demonstrated by the [memory trial](../experiments/memory/README.md) and the [durable task trial](../experiments/durable/README.md). Dashed connections show integration that the trials do not establish. The durable runtime remains a candidate, and the two trials do not constitute a running personal assistant.
+### One turn
 
-## System overview
+1. The terminal sends a request to a session. Rill gives the turn an identifier and starts tracking its time and call limits. A new turn gets its own tool permissions and retrieval state.
+2. Rill builds a bounded request from trusted instructions, the current goal, relevant messages, valid memory references and available tools. The provider adapter translates this request and returns text, usage, tool requests and the reason generation stopped. The terminal can display text as it arrives. A partial stream cannot authorize an action.
+3. For each complete tool request, Rill checks the arguments, current permission, target and remaining budget before execution. It pairs the call identifier with a result, refusal or error. A correctable error gives the model enough detail to try a different action. Rill checks cancellation before starting any further work.
+4. Rill includes the result in the next context and repeats the call while useful work remains within limits. When the context fills, Rill keeps the goal, unresolved calls and verified progress together. It shortens older material and checks that the next request fits. If compaction cannot free enough space, the turn stops with an explanation.
+5. Rill checks the proposed answer against the requested outcome. For a file edit, it reads the resulting file or diff. For a personal claim, it checks the current evidence. Ordinary conversation needs neither check. Rill saves the reply the user receives and records why the turn ended. A task can remain open after a reply.
 
-| Responsibility | What it needs to do |
-|---|---|
-| Client | Let the user talk to Rill, submit work, read results, and control ongoing tasks. |
-| Agent harness | Build the model's context, call the model and tools, handle results, and decide whether to continue, finish, or report a blocker. |
-| Personal knowledge | Store source material, saved facts, preferences, and useful procedures. Retrieve the parts relevant to a request. |
-| Tools and integrations | Read and write files, execute commands, use connected services, and delegate work to existing agents where appropriate. |
-| Tasks and scheduling | Keep task progress outside the model's context, resume interrupted work, and run authorized follow-ups at the appropriate time. |
+### Interruption and recovery
 
-These are responsibilities, not a requirement for five services or five packages. A small implementation can combine them. The agent harness is under the user's control and exposes the same assistant behavior regardless of which supported model is currently in use. Device clients and external coding agents are separate from the user's personal knowledge.
+Rill retries a transient model failure within the same budget after checking that the context is still valid. If a tool may have changed external state, Rill checks the effect before any retry. When the result cannot be determined safely, Rill reports the uncertainty and waits for a decision.
 
-## Pi and Rill responsibilities
+A session preserves conversation history. For work that must survive a restart, Rill also saves the goal, next step, permissions in scope, operation identifiers and verified results independently of the transcript. The scheduler reads due work from persistent records and checks cancellation and authorization again before acting. A follow-up records what it observed and whether it delivered a report. See the [recovery checks](engineering.md#persisted-state-and-recovery).
 
-| Capability | Reuse from Pi | Rill's responsibility |
-|---|---|---|
-| Agent loop, model access, context, and terminal | Model adapters, context assembly, compaction, tool execution, streaming, retries, session history, steering, cancellation, CLI, SDK, and RPC. | Select relevant personal context and tools, determine when a requested outcome is complete, and enforce task budgets and limits. |
-| Personal memory | Working session and extension hooks for context and tools. | Own the memory records, retrieval, corrections, and forgetting described below. |
-| Tools and Skills | Built-in file and shell tools, Skill discovery, extension APIs, and the native MCP client. | Connect personal services and existing coding agents, verify their results, and learn reusable procedures from actual work. |
-| Tasks and follow-ups | Conversation state and events. The separate experimental `pi-durable` library is a candidate for durable scheduling and recovery. | Own task goals, scope, progress, outcomes, follow-up conditions, and recovery checks for external effects. |
-| Permissions | Project-resource trust, tool selection, and call interception. | Enforce access boundaries and the user's task permissions; use operating-system isolation where needed. |
-| Evaluation and diagnostics | Usage and cost reporting, events, and candidate telemetry and evaluation libraries. | Define and run personal-assistant tests, record task evidence, and limit collection of private content. |
+## Implementation boundaries
 
-Pi's [reference notes](reference/pi/README.md#current-source-reading) explain the available interfaces and the limits of the evidence. The [first engineering trials](phase.md#initial-engineering-trials) evaluate the extension approach and the experimental durable runtime independently. Ordinary Pi CLI session persistence is not the same as durable task execution.
+Rill owns the loop, context policy, tool execution, session history and task recovery. These responsibilities can share one process. Libraries can supply model clients, streaming transport, schema validation, terminal rendering, storage and protocol support. The adapter for a provider translates individual requests and responses. Rill decides which tools run and what enters the next request.
 
-The first release runs on a single machine. The user can interact with Pi in a persistent tmux session. A process supervisor can restart a service when needed; tmux alone does not restore work after a process or machine failure. Where the durable runtime can provide verified low-level task persistence and scheduling, Rill uses it instead of building equivalent machinery. Rill keeps its own portable personal records independent of that choice.
+The terminal displays progress and sends user input, corrections and cancellations. Another client can use the same operations without implementing a second loop. Rill records enough [diagnostic evidence](evaluation.md#harness-checks) to explain a turn without copying personal files into logs.
 
 ## Product integrations
 
-The [long-term product goal](../README.md#long-term-goal-connect-rill-to-other-products) uses MCP in two directions. Pi's native MCP client lets Rill call tools and read resources exposed by connected products. A future Rill MCP server exposes selected assistant capabilities through the same memory and task logic that Rill uses itself. A connected application receives only the capabilities and records authorized for that application; it does not gain access to the entire personal knowledge store or arbitrary shell commands.
-
-A tool call or resource read is not a persistent task. When a product needs ongoing work or monitoring, Rill records its goal, checks for the relevant change through a supported event or scheduled check, and verifies the outcome before reporting it. The runtime for those tasks remains a Rill responsibility, independent of the MCP connection.
-
-The [first release](phase.md) needs only one configurable integration or delegation route. The wider MCP server interface, its access rules, and its integration tests are later work.
+Rill can use an MCP client to call authorized tools and read resources. A delegated coding agent receives a scoped task and returns evidence for Rill to check. Rill retains control of the parent task. The [long-term integration goal](../README.md#long-term-goal-connect-rill-to-other-products) also allows an MCP server to expose selected Rill operations under the same permission checks.
 
 ## Memory architecture
 
@@ -49,7 +36,7 @@ Rill distinguishes three kinds of memory according to what they are used for, no
 
 | Kind | What it holds | Where it lives |
 |---|---|---|
-| Working memory (short-term) | The current goal, recent conversation, selected past records, tool results, and pending steps. | Pi session and the context assembled for each model call. Pi's session history can survive a restart; only a selected portion fits into the model's context. Context compaction is not a permanent fact store. |
+| Working memory (short-term) | The current goal, recent conversation, selected past records, tool results, and pending steps. | Rill session and the context assembled for each model call. Rill's session history can survive a restart; only a selected portion fits into the model's context. Context compaction is not a permanent fact store. |
 | Long-term memory | Current facts, decisions, preferences, knowledge, and reusable procedures. | User-readable Markdown files and Skills; SQLite for structured records that need reliable updates, queries, or calculations. |
 | Episodic memory | Dated experiences, actions, and their observed outcomes, including mistakes and successful work. | SQLite event records with source references, links to tasks, and where useful a reference to a longer source document. |
 

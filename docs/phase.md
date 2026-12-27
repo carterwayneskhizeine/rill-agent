@@ -2,60 +2,39 @@
 
 ## Phase 1 · A usable personal assistant
 
-Build a small, runnable assistant for one user that can use personal knowledge, answer questions, perform real work, and follow up while preserving the records between sessions. The [architecture](architecture.md#pi-and-rill-responsibilities) sets the boundaries between Pi and Rill.
+The first release lets one person use personal knowledge, perform work and follow up across sessions. Rill builds its [own harness](architecture.md#implementation-boundaries) in small runnable steps so the owner can study how each decision affects the agent.
 
-### Accepted ticket · Rill terminal
+### Implementation status
 
-After reviewing both [engineering trials](#initial-engineering-trials), the owner approved one implementation ticket. Run the [Rill terminal](cli.md) from a project directory using the installed Pi CLI, its session management, compaction, native tools, Skills and explicitly configured MCP client. Share the tested local memory implementation. Keep the user's Pi profile, trial state and Rill state separate by default.
+The [current terminal](cli.md) implements the accepted Pi terminal ticket. Keep it available for comparisons while developing the independent harness. The design direction is approved. The steps below are proposed implementation tickets awaiting owner approval under [AGENTS.md](../AGENTS.md).
 
-Verify the launcher with a disposable profile and a scripted local provider. In a fresh session, one work request retrieves a saved preference, reads a Skill, edits a sample file and verifies the result. Check the actual file and provider requests, including ordinary chat, citations on personal questions, corrections, deletions, unrelated records, resume, rebuild and a local MCP call.
+### Proposed build order
 
-### Remaining proposals · Awaiting owner approval
+Each step extends the same runnable assistant. Start with the [harness checks](evaluation.md#harness-checks) and keep the earlier checks passing as each capability arrives.
 
-The following work exceeds the accepted ticket. The owner decides which tickets to accept next.
-
-| Proposed ticket | Deliverable |
-|---|---|
-| Local personal knowledge | Complete the [memory architecture](architecture.md#memory-architecture), including source linking, backup, restore and cross-provider migration. |
-| Agent harness | Extend context selection and add task outcome checks and limits beyond the terminal ticket. |
-| Tools and Skills | Add one configurable integration or coding-agent delegation route and enforce access limits. |
-| Ongoing work | Start independent tasks, inspect progress and evidence, stop and resume work, and schedule at least one persistent follow-up. |
-
-The [acceptance scenarios](#acceptance-scenarios) apply to the whole proposed release. The [evaluation guide](evaluation.md) defines what to record.
+| Step | Runnable result | What demonstrates success |
+|---|---|---|
+| 1. Model access | A TypeScript terminal sends one prompt through one provider adapter and streams the reply. | Run without Pi installed. Compare the displayed text with the complete response. Cancel mid-stream and simulate a provider failure. Each run reports how it ended. |
+| 2. Agent loop | The model can request a fixed test tool and use its result in a second call. | Inspect the call ID and result in the next request. A direct answer takes one call. Repeated requests stop at the budget. |
+| 3. Tools and permissions | Read a file in a disposable project, then make and verify an authorized edit. | Reject malformed arguments, paths outside the project and unauthorized writes before execution. Check the actual diff and cancel before a second action. |
+| 4. Sessions | Start, resume and switch conversations across process restarts. | Resume with the right messages and tool results. A new session receives neither those messages nor a one-time grant. |
+| 5. Context | Continue a long task within a small context window. | Force compaction. Preserve the goal and pending work, inspect the outgoing request and stop safely if it still exceeds the limit. |
+| 6. Memory | Connect the [memory store](../src/memory/store.ts) to the loop and support dated experiences, correction, forgetting and migration. | Run scenarios 1 and 2. Repeat a task in a fresh session and check whether a verified past outcome helps without reviving a deleted fact or permission. |
+| 7. Skills and integration | Select a trusted Skill and use one configured integration or delegation route. | Complete the project change in scenario 3 and verify the result independently. A Skill cannot expand tool access. |
+| 8. Planning | Track a multi-step goal while the user continues chatting. | Inspect progress, interrupt one task and keep another running. A failed check leaves the goal open. |
+| 9. Persistent work | Resume interrupted operations and run a scheduled follow-up. | Pass scenarios 4 and 5 after terminating the process. Check both duplicate effects and cancellation. |
 
 ### Initial engineering trials
 
-Both trials are complete and independently runnable. See the [memory report](../experiments/memory/README.md) and [durable work report](../experiments/durable/README.md). Use TypeScript and the existing Pi APIs. Keep experiment code in `experiments/memory/` and `experiments/durable/`, respectively; keep generated databases, transcripts, reports with raw data, credentials, and private memory outside the repository. Dependencies must follow [AGENTS.md](../AGENTS.md). Verify the actual API in the local Pi checkout instead of guessing interfaces from third-party examples. Do not install extensions globally or alter the user's existing Pi sessions or source checkout.
+These completed experiments provide comparison cases. Run them separately from the harness using temporary profiles and synthetic records. Keep personal data, credentials and raw transcripts outside the repository.
 
 #### Trial 1: Memory in the existing Pi CLI
 
-Write a minimal TypeScript extension and a local storage module. A disposable knowledge directory contains synthetic Markdown facts with source references. SQLite stores dated event records and indexes searchable text; FTS5 plus a short Chinese term fallback supports retrieval. Expose narrowly scoped remember, recall, update, and forget operations through Pi's extension API. The prototype preserves user-readable files as the authority for narrative facts, checks current records on retrieval and write-back, and supplies relevant context rather than loading every file.
-
-Run the extension through the installed Pi CLI with isolated session storage, a restricted test workspace, and no unrelated user extensions or MCP servers. Use deterministic tests for the storage and retrieval logic and a controlled model-call test with synthetic data. Capture only sanitized evidence of the model input. Do not grant the experimental agent unrestricted shell or file access to compensate for a missing tool.
-
-The experiment passes when:
-
-- A Chinese or mixed-language sample query retrieves the relevant fact and dated event, with its source reference, without supplying an unrelated private sample record to the model.
-- An explicit memory write is visible after opening a new Pi session. The same question with no Rill extension demonstrates the comparison baseline.
-- A correction and a deletion take effect in new sessions and on retrieval from an older session. An old tool result or compaction summary cannot restore the prior value or disclose the forgotten fact in the next model request. Rebuilding the index retains the corrected value and omits the deletion.
-- The test can be rerun with a fresh temporary directory. The report distinguishes deterministic storage tests, actual Pi tool execution, model behavior, and any limits that remain.
-
-This is a minimal demonstration of [memory behavior](behavior.md#memory-and-preferences), not a complete ingestion or memory maintenance system. Do not embed or modify the owner's real knowledge base during automated tests.
+The [memory report](../experiments/memory/README.md) covers the Pi extension, Markdown and SQLite retrieval, corrections, deletion and stale context. Reuse the fixtures and storage checks. Exercise context selection, tool permissions and reply handling through Rill's own loop.
 
 #### Trial 2: Durable work and scheduling
 
-Use the experimental `@earendil-works/pi-durable` library in a separate process. Inspect its SQLite storage, task definitions, replay policy, signals and sleep API. Use a disposable database and a deterministic fake external operation such as writing a report to a temporary directory. Do not use live Git, external accounts, or outbound notifications for the failure test.
-
-The experiment passes when:
-
-- The same submission identifier resolves to one durable task after reopening the database.
-- Killing a child process after the external operation but before its success is recorded leaves an observable interrupted operation. The restarted task checks the existing effect before retrying; the report is not produced twice. Include the conflicting-content case where the report must not be overwritten blindly.
-- A saved deadline or follow-up condition survives closing and reopening the runtime; the result is recorded once, and a cancelled follow-up cannot run again.
-- An independent task can continue without blocking or being cancelled with the first task. The report shows observed task state, elapsed time, and which replay and isolation guarantees belong to the runtime or the application.
-
-Use the test evidence to recommend whether to integrate the library, use only selected parts of it, or implement a small Rill-owned task runner. The trial does not imply that the ordinary Pi CLI already uses this library or that arbitrary external operations are exactly-once. No production task-engine dependency is chosen until the owner accepts that recommendation.
-
-Reuse tested code where it fits instead of rewriting it for appearance. If either trial exposes a design that cannot meet the acceptance criteria, explain the options, costs, and affected behavior before changing the design.
+The [durable work report](../experiments/durable/README.md) covers the experimental Pi durable runtime. Reuse its crash, conflicting write, cancellation and deadline cases to evaluate Rill's recovery logic.
 
 ### Acceptance scenarios
 
@@ -71,7 +50,9 @@ The [initial engineering trials](#initial-engineering-trials) check specific eng
 
 ## Next capabilities
 
-Once the first release works, extend it by actual use:
+After the first release, use observed needs to choose further work.
+
+- Compare a single agent with multiple agents on the same task. Measure result quality, coordination cost and whether each agent stays within its assigned scope.
 
 - Add the data sources and personal integrations the owner needs: journal and chat imports, project and issue trackers, web research, calendars, shopping, or health and activity records. Each integration has its own access requirements.
 - Test automatic Skill generation and memory maintenance on repeated tasks. Compare the second task with and without the learned procedure.
@@ -82,6 +63,6 @@ Once the first release works, extend it by actual use:
 
 The [reference notes](reference/README.md) provide candidates for isolated experiments, not additional required dependencies. Test a local embedding index only when the [memory retrieval checks](evaluation.md#memory-retrieval) identify a need.
 
-A read-only delegation experiment, recovery after a partial write, context compaction, and [coding comparisons](evaluation.md#coding-research) can isolate specific engineering risks. A test with existing tools is not a reason to reproduce their entire feature set.
+Use [coding comparisons](evaluation.md#coding-research) to test alternative tool interfaces and context policies against the same task.
 
 Distributed infrastructure, Kubernetes, a multi-agent platform, and a separate client for each device have no first-release requirement. Reconsider them when the user has a problem that the simpler system cannot solve.

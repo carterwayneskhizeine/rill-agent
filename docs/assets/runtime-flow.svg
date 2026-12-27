@@ -1,118 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1510" viewBox="0 0 820 1510" role="img" aria-labelledby="title desc">
-  <title id="title">Rill runtime flow</title>
-  <desc id="desc">Pi opens a session. The memory extension reconciles Markdown and SQLite, selects directory metadata or matching passages, and filters stale history before model calls. Tools can return to the loop or confirm a change. The extension checks citations in finalized answers. The durable worker runs separately. Dashed lines mark proposed integration.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 630" width="840" height="630" role="img" aria-labelledby="title desc">
+  <title id="title">One turn in the Rill harness</title>
+  <desc id="desc">Rill selects context and calls the model. Tool requests pass through permission checks. Results and refusals return to context selection. Rill verifies the outcome before saving a reply. Persistent tasks can remain open.</desc>
   <defs>
-    <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#536981"/></marker>
+    <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#46607a"/></marker>
     <style>
-      text { font-family: "DejaVu Sans", sans-serif; font-size: 14px; fill: #384d63; text-anchor: middle; }
-      .title { font-size: 29px; font-weight: bold; fill: #132e46; }
-      .section { font-size: 13px; font-weight: bold; fill: #45617b; letter-spacing: 1px; }
-      .heading { font-weight: bold; font-size: 17px; fill: #16344e; }
-      .code { font-family: "DejaVu Sans Mono", monospace; font-size: 14px; fill: #096345; }
-      .label { font-size: 13px; fill: #51647b; }
-      .pi { fill: #edf5ff; stroke: #6396ce; }
-      .trial { fill: #edf9f3; stroke: #4d9c7c; }
-      .plan { fill: #fff8eb; stroke: #b57424; stroke-dasharray: 6 4; }
-      .line, .arrow { stroke: #536981; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
-      .arrow { marker-end: url(#arrow); }
-      rect { stroke-width: 1.5; }
+      text { font: 15px sans-serif; fill: #304965; text-anchor: middle }
+      .head { font: bold 18px sans-serif; fill: #102f49 }
+      .label { font: bold 13px sans-serif; letter-spacing: 1px }
+      path.flow { fill: none; stroke: #46607a; stroke-width: 2; marker-end: url(#arrow) }
     </style>
   </defs>
-  <rect width="820" height="1510" fill="white"/>
-  <text x="32" y="46" class="title" style="text-anchor:start">Rill / Runtime flow</text>
-  <rect class="pi" x="33" y="68" width="22" height="14" rx="10"/>
-  <text x="65" y="80" style="text-anchor:start">Pi native</text>
-  <rect class="trial" x="190" y="68" width="22" height="14" rx="10"/>
-  <text x="222" y="80" style="text-anchor:start">Tested in isolation</text>
-  <rect class="plan" x="420" y="68" width="22" height="14" rx="10"/>
-  <text x="452" y="80" style="text-anchor:start">Proposed or unconnected</text>
-  <text x="32" y="122" class="section" style="text-anchor:start">01   /   SESSION</text>
-  <rect class="pi" x="140" y="139" width="540" height="79" rx="10"/>
-  <text x="410" y="166" class="heading">User message in the Pi terminal</text>
-  <text x="410" y="190">Pi opens, resumes or branches a conversation.</text>
-  <path class="arrow" d="M410 218 V263"/>
-  <text x="32" y="249" class="section" style="text-anchor:start">02   /   MEMORY EXTENSION</text>
-  <rect class="trial" x="70" y="263" width="680" height="79" rx="10"/>
-  <text x="410" y="290" class="heading">Reconcile changes before retrieval</text>
-  <text x="410" y="314">Markdown holds topic files and notes. SQLite indexes text and tracks revisions.</text>
-  <path class="line" d="M410 342 V359 M148 359 H672"/>
-  <path class="arrow" d="M148 359 V379"/>
-  <path class="arrow" d="M410 359 V379"/>
-  <path class="arrow" d="M672 359 V379"/>
-  <rect class="trial" x="28" y="379" width="240" height="110" rx="10"/>
-  <text x="148" y="406" class="heading">Inventory</text>
-  <text x="148" y="430">Scopes, files and totals</text>
-  <text x="148" y="450">Titles and page offsets</text>
-  <text x="148" y="470">No passage text</text>
-  <rect class="trial" x="290" y="379" width="240" height="110" rx="10"/>
-  <text x="410" y="406" class="heading">Personal question</text>
-  <text x="410" y="430">Rank facts above indexes</text>
-  <text x="410" y="450">Match short Chinese terms</text>
-  <text x="410" y="470">Select up to two excerpts</text>
-  <rect class="trial" x="552" y="379" width="240" height="110" rx="10"/>
-  <text x="672" y="406" class="heading">Ordinary chat</text>
-  <text x="672" y="430">Keep the conversation</text>
-  <text x="672" y="450">No evidence required</text>
-  <text x="672" y="470">for small talk</text>
-  <path class="line" d="M148 489 V506 H672 V489 M410 489 V506"/>
-  <path class="arrow" d="M410 506 V526"/>
-  <rect class="trial" x="82" y="526" width="656" height="100" rx="10"/>
-  <text x="410" y="553" class="heading">Check context before each model request</text>
-  <text x="410" y="577">Keep current history. Omit stale linked replies and past tool exchanges.</text>
-  <text x="410" y="597">Filter compaction and branch summary inputs separately.</text>
-  <path class="arrow" d="M410 626 V678"/>
-  <text x="82" y="659" class="section" style="text-anchor:start">03   /   PI AGENT LOOP</text>
-  <rect class="pi" x="169" y="678" width="482" height="78" rx="10"/>
-  <text x="410" y="705" class="heading">Pi sends the selected context to the model</text>
-  <text x="410" y="729">The model requests a tool or returns an answer.</text>
-  <path class="arrow" d="M410 756 V778 H244 V810"/>
-  <path class="arrow" d="M410 778 H610 V810"/>
-  <text x="298" y="799" class="label">Tool request</text>
-  <text x="555" y="799" class="label">Answer</text>
-  <rect class="trial" x="82" y="810" width="324" height="148" rx="10"/>
-  <text x="244" y="837" class="heading">Memory tools</text>
-  <text x="244" y="861" class="code">memory_overview · recall</text>
-  <text x="244" y="881" class="code">memory_read</text>
-  <text x="244" y="901" class="code">remember · update · forget</text>
-  <text x="244" y="921">The prompt asks for explicit consent.</text>
-  <rect class="trial" x="448" y="810" width="324" height="148" rx="10"/>
-  <text x="610" y="837" class="heading">Check the finalized reply</text>
-  <text x="610" y="861">Compare references, quotes and</text>
-  <text x="610" y="881">dates with current evidence.</text>
-  <text x="610" y="901">A valid source alone cannot prove</text>
-  <text x="610" y="921">that a claim is true.</text>
-  <path class="arrow" d="M82 884 H36 V576 H82"/>
-  <text class="label" transform="translate(27 730) rotate(-90)">Tool result · recheck revisions</text>
-  <path class="arrow" d="M244 958 V992"/>
-  <path class="arrow" d="M610 958 V992"/>
-  <rect class="trial" x="82" y="992" width="324" height="101" rx="10"/>
-  <text x="244" y="1019" class="heading">Tool confirmation</text>
-  <text x="244" y="1043">A successful update or forget</text>
-  <text x="244" y="1063">can end the turn directly.</text>
-  <rect class="pi" x="448" y="992" width="324" height="101" rx="10"/>
-  <text x="610" y="1019" class="heading">Pi keeps the final message</text>
-  <text x="610" y="1043">Answer or verification warning</text>
-  <text x="610" y="1063">Pi may stream text before checks.</text>
-  <path class="line" d="M244 1093 V1112 H610 V1093"/>
-  <path class="arrow" d="M410 1112 V1134"/>
-  <rect class="pi" x="135" y="1134" width="550" height="74" rx="10"/>
-  <text x="410" y="1161" class="heading">Continue the conversation</text>
-  <text x="410" y="1185">Pi preserves the session for the next message.</text>
-  <path d="M32 1237 H788" stroke="#cbd6df"/>
-  <text x="32" y="1270" class="section" style="text-anchor:start">04   /   SEPARATE DURABLE TASK EXPERIMENT</text>
-  <rect class="trial" x="32" y="1290" width="360" height="110" rx="10"/>
-  <text x="212" y="1317" class="heading">pi-durable worker and SQLite</text>
-  <text x="212" y="1341">Deduplicate requests, wait or cancel.</text>
-  <text x="212" y="1361">The worker checks the effect before</text>
-  <text x="212" y="1381">retrying interrupted work.</text>
-  <path class="arrow" d="M392 1345 H428"/>
-  <rect class="trial" x="428" y="1290" width="360" height="110" rx="10"/>
-  <text x="608" y="1317" class="heading">Persist the outcome</text>
-  <text x="608" y="1341">Record completion or a conflict.</text>
-  <text x="608" y="1361">Tests use a controlled clock and</text>
-  <text x="608" y="1381">a simulated external operation.</text>
-  <path class="plan" d="M608 1400 V1422"/>
-  <rect class="plan" x="32" y="1422" width="756" height="70" rx="10"/>
-  <text x="410" y="1449" class="heading">Proposed integration</text>
-  <text x="410" y="1473">Pi could submit work to the worker and report the result in the session.</text>
+  <rect width="840" height="630" rx="16" fill="#f7fafc"/>
+  <text x="420" y="38" class="head">One turn in the Rill harness</text>
+  <g transform="translate(240 64)">
+    <rect width="360" height="80" rx="12" fill="#e1edfc"/>
+    <text x="180" y="32" class="head">Terminal and session</text>
+    <text x="180" y="58">Start a turn and set limits.</text>
+  </g>
+  <g transform="translate(240 178)">
+    <rect width="360" height="80" rx="12" fill="#e1edfc"/>
+    <text x="180" y="32" class="head">Build context</text>
+    <text x="180" y="58">Select messages, memory and tools.</text>
+  </g>
+  <g transform="translate(240 292)">
+    <rect width="360" height="80" rx="12" fill="#e1edfc"/>
+    <text x="180" y="32" class="head">Call the model</text>
+    <text x="180" y="58">Collect text and complete tool requests.</text>
+  </g>
+  <g transform="translate(30 436)">
+    <rect width="360" height="80" rx="12" fill="#d2f3ee"/>
+    <text x="180" y="32" class="head">Check and run the tool</text>
+    <text x="180" y="58">Record the result, refusal or error.</text>
+  </g>
+  <g transform="translate(450 436)">
+    <rect width="360" height="80" rx="12" fill="#fceac9"/>
+    <text x="180" y="32" class="head">Check the outcome</text>
+    <text x="180" y="58">Save the reply and reason for stopping.</text>
+  </g>
+  <path class="flow" d="M420 144V175"/>
+  <path class="flow" d="M420 258V289"/>
+  <path class="flow" d="M330 372V390H210V433"/>
+  <path class="flow" d="M510 372V390H630V433"/>
+  <path class="flow" d="M84 436V218H237"/>
+  <text x="310" y="417" class="label">TOOL CALL</text>
+  <text x="520" y="417" class="label">ANSWER OR STOP</text>
+  <text x="154" y="249" class="label">NEXT CALL</text>
+  <path d="M32 546H808" stroke="#becddd"/>
+  <text x="420" y="578" class="head">Work can continue across turns</text>
+  <text x="420" y="605">The task record keeps verified progress, pending actions and scheduled follow-ups.</text>
 </svg>

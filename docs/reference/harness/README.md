@@ -89,7 +89,7 @@ Most results come from coding tasks and from internal evaluations with particula
 
 ## Relevance to Rill
 
-The [roadmap](../../phase.md#later-exploration) has Rill evaluate agent harnesses against the proposed experience before selecting one. The sources above give four questions to ask of a candidate harness. The questions are input to that comparison, not a choice.
+These four questions guide the [evaluation of Rill’s own harness](../../evaluation.md#harness-checks).
 
 1. **What record does it keep of each step?** The event stream in OpenHands and the events in the [Pi note](../pi/README.md#extension-events) are what let a task report which calls finished, which were blocked, and which result belongs to which call.
 2. **What does a failed call return to the model?** A short message that states the problem is the sensor that lets the agent correct its next call, as in the SWE-agent lint check and Factor 9 of 12-Factor Agents.

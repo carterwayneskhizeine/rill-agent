@@ -11,6 +11,12 @@ Use the [first-release scenarios](phase.md#acceptance-scenarios) to test the pro
 | User effort | Count repeated explanations, corrective messages, time spent supervising, and manual repairs. Track necessary permissions separately. |
 | Cost and time | Record model input/output tokens, delegated calls, elapsed time, and failures. Compare total cost for a verified result, not just one model response. |
 
+## Harness checks
+
+Run each [roadmap step](phase.md#proposed-build-order) through the independent terminal with Pi absent. Use a scripted provider to reproduce failures and a live provider to assess model choices. Report the two results separately. For comparisons with the [Pi terminal](cli.md), use the same synthetic task, starting files, model and limits wherever possible. State any differences.
+
+From the first call, record the turn identifier, elapsed time, available usage counts and stop reason. As tools arrive, correlate calls with permissions, results and independently verified effects. Inspect the next request after a failure, cancellation or correction. Keep raw requests confined to disposable synthetic tests. Check that diagnostic output omits credentials and private content.
+
 ## Reporting results
 
 Record the task, starting data and code, model and runtime, tools, permissions, actions, observed result, and how someone can check it. Report skipped, failed, and interrupted trials. Use sample or sanitized records in shared reports; keep the user's personal sources and credentials private.

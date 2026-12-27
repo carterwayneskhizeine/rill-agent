@@ -1,18 +1,18 @@
 # Pi
 
-[Pi’s terminal](https://docs.pi.dev/latest) provides interactive sessions, tools, and the agent loop. The [package format](https://docs.pi.dev/latest/packages) groups extensions, Skills, prompt templates, and themes. Pi is the first-release agent runtime under the [Rill architecture](../../architecture.md#pi-and-rill-responsibilities).
+[Pi’s terminal](https://docs.pi.dev/latest) provides interactive sessions, tools, and the agent loop. The [package format](https://docs.pi.dev/latest/packages) groups extensions, Skills, prompt templates, and themes. Pi runs the [comparison terminal](../../cli.md).
 
 ## Current source reading
 
 The [monorepo](https://github.com/earendil-works/pi) contains separate libraries for model access, agent loop, terminal UI, MCP, durable execution, telemetry, and application objects. This reading supplements the [earlier source notes](#prior-source-reading). The reference index records the reading date. Reading source and checking CLI help establishes which interfaces exist, not that Rill has successfully integrated them.
 
 - [Agent loop and sessions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/how-pi-works.md): ordinary Pi CLI stores its session as a JSONL tree, reuses the active branch for context, and compacts older messages. The SDK and RPC expose the same agent and session mechanisms.
-- [MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md): the CLI has a native MCP client with stdio and streamable HTTP connections, OAuth, server configuration, and tool exposure. This removes the need for a second MCP client. Local CLI help confirms the `pi mcp` entry point.
+- [MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md): the CLI has a native MCP client with stdio and streamable HTTP connections, OAuth, server configuration, and tool exposure. Local CLI help confirms the `pi mcp` entry point.
 - [Durable runtime](https://github.com/earendil-works/pi/tree/main/packages/durable) exposes a separate experimental harness built on `pi-ai` and Chord. The [Trial 2 results](../../../experiments/durable/README.md) cover SQLite recovery, request identifiers, task checkpoints, deadlines, signals, child tasks and cancellation.
 - [Telemetry](https://github.com/earendil-works/pi/tree/main/packages/telemetry): the package defines span/event/metric interfaces and an in-memory adapter, not a complete monitoring deployment. [Pi evals](https://github.com/earendil-works/pi/tree/main/packages/evals) uses Vitest-based agent experiments; Rill supplies its own acceptance criteria.
 - [Security](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md): project trust restricts loading certain project resources, not the file or network operations that an enabled tool may execute. Extensions run with the Pi process's privileges.
 
-The [initial trials](../../phase.md#initial-engineering-trials) must establish which APIs are practical before adding production dependencies beyond the Pi integration.
+The [initial trials](../../phase.md#initial-engineering-trials) supply test cases for the independent harness.
 
 ## Extension events
 
