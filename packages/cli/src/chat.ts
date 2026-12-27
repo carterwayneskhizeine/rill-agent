@@ -6,6 +6,7 @@ import { contextSnapshot } from "../../agent/src/context.ts";
 import {
   contextWindowLimit, executeTurn, modelProvider, modelSelectionError, prepareWorkspace, selectModel, workspacePath,
 } from "../../agent/src/execute.ts";
+import { historyTools } from "../../agent/src/history.ts";
 import {
   listSessions, readSession, sessionErrorMessage, sessionHistory,
   type SessionView, type TurnMetrics,
@@ -113,7 +114,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     const current = selectedModel();
     const capabilities = adapter.capabilities?.(current);
     const selected = pendingSkill ? { skill: pendingSkill.info, body: pendingSkill.body } : undefined;
-    const harness = skillTools(pendingSkill?.info.name);
+    const harness = [...skillTools(pendingSkill?.info.name), ...historyTools(session?.summary)];
     const system = createInitialSystemMessage(
       buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected),
       [...turnToolDeclarations(access.tools, harness), ...mcpDeclarations],

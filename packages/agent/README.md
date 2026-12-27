@@ -20,6 +20,8 @@ The [session adapter](src/session.ts) reads `SessionManager.buildSessionProjecti
 
 The [request builder](src/context.ts) uses the public Pi AI estimates for messages, tools and recent usage. Saved usage can refer to a different model or prompt. Rill counts the assembled messages again and uses live usage as a lower bound. Pi’s `generateSummaryWithUsage` serializes earlier messages, shortens historical tool output and merges a previous summary. Its reserve argument does not cap generation. Rill checks the generated transcript and sets `maxTokens` through the same provider connection as the reply.
 
+For turns already selected for compaction, Rill labels user text with its session entry ID. For a successful single-text `read` over 2,000 UTF-16 units, Rill sends the first and last 192 units with an omission notice and the result ID. This keeps both ends in Pi's summary input. The middle can contain important evidence. The original result remains in JSONL for local inspection. The rule leaves errors, edits, Bash and MCP outcomes to Pi's normal serializer. Later requests replace earlier [history lookup](../../docs/cli.md#context-and-compaction) results with a notice to avoid copying the retrieved passage into future summaries.
+
 Pi coding-agent’s `convertToLlm` wraps the summary as user history. Rill checks the resulting request before calling `appendCompaction` with the first retained entry ID. A failed attempt leaves the previous history active. The turn outcome records summary costs and failures outside model context. See the [terminal guide](../../docs/cli.md#context-and-compaction) for limits and diagnostics.
 
 ## Source and license

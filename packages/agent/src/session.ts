@@ -4,6 +4,7 @@ import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readd
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import lockfile from "proper-lockfile";
+import { historyTools } from "./history.ts";
 import type { CompactionReport } from "./context.ts";
 import type { ModelResult, TokenUsage } from "../../ai/src/model.ts";
 
@@ -43,11 +44,28 @@ export class SessionError extends Error {}
 // Keep original tool output for local history and the TUI. Only the current
 // turn may send loaded Skill text to the model; preserve historical call pairs.
 function historicalMessage(message: ConversationMessage): ConversationMessage {
+  if (message.role === "toolResult" && message.toolName === "history") {
+    return { ...message, content: [{ type: "text", text: "Earlier history lookup omitted." }] };
+  }
   if (message.role !== "toolResult" || message.toolName !== "skill" || message.isError) return message;
   return {
     ...message,
     content: [{ type: "text", text: "Skill content from an earlier turn is omitted. Load the current Skill again if needed." }],
   };
+}
+
+// Only shorten successful reads already selected for a summary. Pi otherwise
+// keeps the beginning of a large result and loses the end.
+function summaryMessage({ id, message }: { id: string; message: ConversationMessage }): ConversationMessage {
+  if (message.role === "user" && typeof message.content === "string") {
+    return { ...message, content: "[entry " + id + "] " + message.content };
+  }
+  if (message.role !== "toolResult" || message.toolName !== "read" || message.isError) return message;
+  const [part] = message.content;
+  if (message.content.length !== 1 || part?.type !== "text" || part.text.length <= 2000) return message;
+  const text = "Past read succeeded (session entry " + id + "). " + part.text.slice(0, 192) +
+    "\n[Middle omitted]\n" + part.text.slice(-192);
+  return { ...message, content: [{ type: "text", text }] };
 }
 
 export function sessionHistory(view: Pick<SessionView, "messages" | "summary">): Message[] {
@@ -193,6 +211,7 @@ export async function openSession(id?: string, { cwd = process.cwd(), workspace 
     let answered = false;
     return {
       view, close,
+      historyTools: historyTools(view.summary, () => manager.getEntries()),
       history: convertToLlm(previous ? [previous, ...active] : active),
       planCompaction(keepRecentTokens: number) {
         if (!userId || !history.length) return;
@@ -202,7 +221,7 @@ export async function openSession(id?: string, { cwd = process.cwd(), workspace 
         do { cut++; } while (cut < history.length && history[cut].message.role !== "user");
         const firstKeptId = history[cut]?.id ?? userId;
         return {
-          earlier: active.slice(0, cut), previousSummary: previous?.summary,
+          earlier: history.slice(0, cut).map(summaryMessage), previousSummary: previous?.summary,
           preview(summary: string, tokensBefore: number) {
             return convertToLlm([
               { role: "compactionSummary", summary, tokensBefore, timestamp: Date.now() },

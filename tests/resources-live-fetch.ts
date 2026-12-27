@@ -11,6 +11,7 @@ globalThis.fetch = async (input, init) => {
     const body = await copy.json();
     appendFileSync(join(process.env.HOME!, "live-resource-requests"), JSON.stringify({
       url: request.url,
+      started: Date.now(),
       model: body.model,
       system: body.messages?.find((message: { role: string }) => message.role === "system")?.content ?? "",
       messages: body.messages ?? [],

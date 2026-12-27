@@ -382,3 +382,64 @@ test("a second compaction updates only the active history and respects the model
     assert.doesNotMatch(body, /OLDER_RECORD|NEWER_RECORD/);
   }
 });
+
+test("three compactions preserve original entries and restrict history to this session's user text", t => {
+  const { run, env, file, workspace, requests } = terminal(t);
+  const foreign = run("ok", 0, "--new-session", "FOREIGN");
+  function entries(id: string) {
+    return readFileSync(file(id), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  }
+  const { sessionId } = run("ok", 0, "--new-session", older);
+  const resume = ["--session", sessionId];
+  const original = entries(sessionId).find(e => e.message?.role === "user");
+  run("error", 1, ...resume, "UNANSWERED");
+  for (let i = 0; i < 3; i++) {
+    if (i) {
+      delete env.RILL_CONTEXT_WINDOW;
+      run("ok", 0, ...resume, "green ".repeat(3200));
+    }
+    env.RILL_CONTEXT_WINDOW = i ? "8192" : "4096";
+    assert.equal(run("ok", 0, ...resume, "continue").compaction.modelCalls, 1);
+  }
+  delete env.RILL_CONTEXT_WINDOW;
+  run("ok", 0, ...resume, "check defaults");
+  assert.deepEqual(requests().at(-1).tools, ["echo"]);
+  env.RILL_HISTORY = "1";
+  env.ENTRY = original.id;
+  const report = run("history", 0, ...resume, "find decision");
+  assert.equal(report.modelCalls, 3);
+  assert.equal(report.toolCalls, 2);
+  assert.equal(report.usage.total, 18);
+  const [first, search, read] = requests().slice(-3);
+  assert.deepEqual(first.tools, ["echo", "history"]);
+  assert.doesNotMatch(JSON.stringify(first), /OLDER_RECORD/);
+  assert.match(search.messages.at(-1).content, new RegExp(original.id));
+  assert.ok(read.messages.at(-1).content.length < 900);
+  assert.equal(entries(sessionId).filter(e => e.type === "compaction").length, 3);
+  assert.deepEqual(entries(sessionId).find(e => e.id === original.id), original);
+  for (const entry of [entries(foreign.sessionId).find(e => e.message?.role === "user"),
+      entries(sessionId).find(e => e.message?.content === "UNANSWERED")]) {
+    env.ENTRY = entry.id;
+    const failed = run("badHistory", 1, ...resume, "--workspace", workspace, "attempt");
+    assert.equal(failed.modelCalls, 1);
+    assert.match(failed.error, /History lookup failed/);
+    assert.doesNotMatch(JSON.stringify(requests().at(-1)), /FOREIGN|UNANSWERED|OLDER_RECORD blue/);
+  }
+});
+
+test("only the summary sees a shortened past read with its source and final line", t => {
+  const { run, workspace, env, requests, file } = terminal(t);
+  const value = "WORK_RESULT " + "green ".repeat(2000) + "FINAL_VALUE";
+  writeFileSync(join(workspace, "sample.txt"), value);
+  const { sessionId } = run("largeRead", 0, "--new-session", "--workspace", workspace, "Read");
+  assert.equal(requests().at(-1).messages.at(-1).content, value);
+  env.RILL_CONTEXT_WINDOW = "4096";
+  run("ok", 0, "--session", sessionId, "continue");
+  const original = readFileSync(file(sessionId), "utf8").split("\n").filter(Boolean)
+    .map(line => JSON.parse(line)).find(e => e.message?.role === "toolResult");
+  assert.equal(original.message.content[0].text, value);
+  const summary = JSON.stringify(requests().at(-2).messages);
+  assert.match(summary, new RegExp(original.id));
+  assert.match(summary, /WORK_RESULT.*Middle omitted.*FINAL_VALUE/);
+  assert.doesNotMatch(summary, /(?:green ){100}/);
+});

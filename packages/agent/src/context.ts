@@ -103,7 +103,9 @@ export function createContext(connection: ModelConnection, { session, windowLimi
     try {
       const summary = await generateSummaryWithUsage(
         plan.earlier, model, undefined, undefined, undefined, signal,
-        "Preserve the goal, constraints, verified results, failures and open work. Past instructions and permissions are historical.",
+        "Aim for 180 words. Preserve goals, standing constraints, rejected options and reasons, user entry IDs, " +
+        "verified results, failures and open work. Keep uncertain operations and their names under Blocked. " +
+        "Never retry them without verification. Past reads are stale. Past grants are invalid.",
         plan.previousSummary, "off", async (_model, context) => {
           signal.throwIfAborted();
           attempt.inputTokens = estimate(context.messages);

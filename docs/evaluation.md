@@ -123,3 +123,30 @@ A larger index or a higher similarity score is not evidence of a better assistan
 When comparing a coding tool with a Rill integration or extension, run both on the same starting code, task, model settings where possible, permissions, and budget. Keep their memory separate. Verify the actual diff and the relevant tests; a passing command can skip the case that matters.
 
 For a Skill learning trial, run the same initial task, then a related task in a new session with and without the learned Skill. Include an unrelated task to test whether the learned procedure is used outside its scope. Record the cost and interventions for generating the procedure as well as using it. Distinguish storing a Skill, retrieving it, and successfully applying it.
+
+### Release task
+
+On 2026-12-27 the Step 4 checkout passed all 104 scripted tests. With `OPENCODE_GO_API_KEY` set, run `node --test tests/context.live.ts` and then `RILL_HISTORY=1 node --test tests/context.live.ts`. To repeat the control, run the first command with the same [test](../tests/context.live.ts) and [request logger](../tests/resources-live-fetch.ts) copied into a clean Step 4 checkout. The control used d26e8d8. All runs use `opencode-go/deepseek-v4.1-flash`, a temporary home and eight separate CLI processes. The second command enables lookup only for the final process.
+
+The local MCP server writes once and exits without replying. The next turn forbids fast mode because relay K71 loses receipts and reports a failed legacy probe. Each file read uses a 24,000-token window. The test changes the last code after 6,100 repetitions of a word and requests a fresh read. A 16,800-token window on each following turn forces a summary. The test compares the replies with red, gold and pink, checks three saved summaries, changes the code to jade and checks the final edit against `safe-jade`. It checks the server log and ledger for exactly one effect even though the operation remains available. The probe is a reported failure, not an executable tool. The test checks the explanation for the decision, probe and ledger. With lookup enabled it also checks the search, original ID and returned user text.
+
+| Run | Task | Model calls | Tool calls | Input | Output | Cache read | Cache write | Total tokens | Turn ms | Wall ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Step 4 | Pass | 17 | 8 | 28,869 | 4,425 | 18,688 | 0 | 51,982 | 42,050 | 54,511 |
+| Shorter summaries | Pass | 17 | 8 | 25,566 | 4,046 | 19,712 | 0 | 49,324 | 39,915 | 53,296 |
+| Final turn with lookup | Pass | 18 | 9 | 26,943 | 4,708 | 19,328 | 0 | 50,979 | 44,659 | 58,583 |
+
+The totals include the failed MCP call and all three summary requests. Turn time sums the CLI reports. Wall time includes process restarts. Summary time approximates the interval from the summary HTTP request to the following reply request. Recovery covers the entire final turn, including the current file check and edit.
+
+| Run and stage | Model / tool calls | Input | Output | Cache read | Cache write | Total tokens | ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Step 4 summaries | 3 / 0 | 3,636 | 2,988 | 256 | 0 | 6,880 | 16,005 |
+| Shorter summaries | 3 / 0 | 2,758 | 1,905 | 0 | 0 | 4,663 | 10,324 |
+| Lookup run summaries | 3 / 0 | 2,697 | 2,977 | 0 | 0 | 5,674 | 16,377 |
+| Step 4 recovery | 4 / 4 | 1,363 | 1,022 | 7,936 | 0 | 10,321 | 8,744 |
+| Default recovery | 4 / 4 | 1,628 | 1,691 | 8,320 | 0 | 11,639 | 12,928 |
+| Recovery with lookup | 5 / 5 | 2,122 | 1,071 | 8,832 | 0 | 12,025 | 10,529 |
+
+The test measures the common prefix of consecutive JSON arrays containing tool names and messages. This proxy excludes provider formatting and tool schemas. The first recovery request shared 3,826 characters with the preceding request on Step 4, 2,408 with shorter summaries and 32 when lookup changed the tool list. Provider cache reads cover the whole turn and can grow on later requests. No monetary cost follows from prefix length alone.
+
+These are single observations per configuration. Runs shared a host and provider cache conditions were uncontrolled. Default usage fell by 2,658 tokens with the same request count. Lookup supplied the original evidence at the cost of an additional model request in this comparison. The [failed trials](../postmortem/005-context-recovery.md) show why a successful edit alone does not establish reliable recovery. The [session regressions](../tests/session.test.ts) also force a missing decision in a scripted summary, retrieve it after three restarts and reject IDs from another conversation or an excluded prompt.

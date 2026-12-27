@@ -100,6 +100,10 @@ When a saved conversation exceeds the input budget, Rill can use one model call 
 
 Rill keeps the original records. Future requests use the latest summary as conversation history alongside recent complete turns, with past Skill tool content omitted as described above. The summary request covers earlier turns only; it does not include or replace the current base instructions, project instructions or selected Skill body, which each turn rebuilds from current files. A summary can omit details or contain errors. Check the original evidence before relying on a claim.
 
+For an experimental lookup, start a process with `RILL_HISTORY=1` and resume a session that already has a summary. The model can use `history` to search past user text by case-sensitive keyword or read a page by entry ID. The setting applies throughout that process. Leave it unset for ordinary work. The tool cannot open a path, choose another session, read Skill results or grant permissions.
+
+The [history tool](../packages/agent/src/history.ts) considers the latest 512 entries before the turn, skips edited messages and searches the first 65,536 UTF-16 units of each user message. A keyword has at most 64 characters. Search returns up to five IDs with offsets. A page covers up to 768 UTF-16 units from a zero-based offset. Four lookups fit within the existing turn limits only if enough calls remain. An invalid lookup stops the turn. Check the original transcript if the search misses older text.
+
 If the current turn alone is too large, the summary request cannot fit, the summary fails or the shortened request still exceeds the budget, Rill stops. Ctrl+C also cancels a summary. Check any tool effects before retrying. Reduce the input, remove a test limit or select a model with a larger window.
 
 To try a smaller budget on a saved synthetic conversation, use the ID from [saved sessions](#saved-sessions).

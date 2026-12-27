@@ -58,7 +58,9 @@ The [resource checks](evaluation.md#project-instruction-and-skill-checks) cover 
 
 Both terminal clients can use [one local stdio server](cli.md#local-mcp-tools) for the tools the user names at launch. The [MCP checks](evaluation.md#mcp-checks) cover discovery, execution, the terminal display, interrupted calls and recovery without restoring permissions. Remote servers, OAuth, multiple servers, tool search and serving Rill capabilities remain outside this step.
 
-### Step 5 · Harness efficiency (planned)
+### Step 5 · Harness efficiency (in progress)
+
+The [release task](evaluation.md#release-task) compares three successive summaries, restarts and recovery of an earlier decision. Repeat the comparison on varied files and ambiguous follow-up requests before enabling retrieval by default. Check missed constraints, uncertain tool effects, stream completeness and repeated calls before considering a change to the loop.
 
 Measure representative file-reading and editing work with the same model, prompt, workspace, and independent outcome checks. Record model requests, tool calls, input and output tokens (including cache use), elapsed time, failures and recovery. Study MiniMax Code's tool output handling, cache-friendly context assembly, stream completeness and loop detection. Implement only improvements supported by the measurements. Compare programmatic tool calling (PTC) in an isolated trial if direct calls are demonstrably costly; any guest program must use the same restricted tool dispatcher with bounded resources. Do not replace the agent loop or introduce a JavaScript sandbox solely to match another project. A smaller token count cannot compensate for a failed task or a repeated side effect.
 

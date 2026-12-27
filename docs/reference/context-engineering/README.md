@@ -87,3 +87,12 @@ Rill's [memory rule](../../behavior.md#memory-and-preferences) says that Rill ap
 - After a permission error, is the failed call still in the record, and does the model avoid repeating it?
 - Do the system prompt and the tool definitions stay byte for byte the same during a session? Compare the provider's share of cached input tokens across two runs.
 - When the window is compacted, can the model recover what was dropped from a file by following a link? The [harness note](../harness/README.md#questions-to-test) has the matching question about an interruption.
+
+## Session history and tool results
+
+The [reference index](../README.md) records the sources and access limits for the [release task](../../evaluation.md#release-task). These sources support different claims.
+
+- Rill uses published Pi packages. In Pi's `packages/coding-agent/src/core`, `session-manager.ts` applies context edits to the retained path. The files under `compaction/` select a cut, serialize tool results with a 2,000-character head limit and update a previous structured summary. A file's final line can disappear before the model sees it. The [session adapter](../../../packages/agent/README.md#compaction) owns the selection of evidence for Rill.
+- In the MiniMax Code checkout, `packages/agent-tools/src/shared/read-result.ts` handles line numbers and long lines. The automatic compactor in `packages/harness/src/compaction/automatic-context-compactor.ts` replaces history at a checkpoint to preserve the request prefix and thinking signatures between checkpoints. This is source evidence for that path. It does not establish which versions or providers enable it.
+- Codex PR 39827 merged history lookup and writable notes behind a feature setting with provider and authentication conditions. A merge does not establish general availability. Rill trials only retrieval of past user text.
+- Anthropic recommends retaining decision details, discarding redundant evidence and testing what the assistant can recover. The article offers engineering guidance. It does not establish a safe cutoff for Rill or a particular implementation in another client.

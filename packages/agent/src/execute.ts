@@ -146,7 +146,7 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
     const result = await runTurn(adapter, {
       model, prompt: request.prompt, systemPrompt,
       sessionId: session?.view.id ?? turn, signal: request.signal, session, windowLimit: request.windowLimit,
-    }, emit, request.workspace?.tools, [...skillTools, ...(mcp?.tools ?? [])]);
+    }, emit, request.workspace?.tools, [...skillTools, ...(session?.historyTools ?? []), ...(mcp?.tools ?? [])]);
     await mcp?.close();
     mcp = undefined;
     const elapsedMs = Math.round(performance.now() - start);

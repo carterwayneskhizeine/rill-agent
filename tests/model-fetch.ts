@@ -5,6 +5,11 @@ let requests = 0;
 const path = "sample.txt";
 const write = { name: "write", args: { path, content: "blue" }, result: /Successfully wrote/ };
 const scripts: Record<string, { name: string; args: object; result: RegExp }[][]> = {
+  history: [
+    [{ name: "history", args: { keyword: "OLDER_RECORD" }, result: /offset 0/ }],
+    [{ name: "history", args: { id: process.env.ENTRY }, result: /OLDER_RECORD/ }],
+  ],
+  badHistory: [[{ name: "history", args: { id: process.env.ENTRY }, result: /Invalid/ }]],
   savedWrite: [[write]],
   errorAfterWrite: [[write]],
   interruptAfterWrite: [[write]],

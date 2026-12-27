@@ -73,7 +73,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
     workspaceTools: readonly AgentTool<any>[] = [],
     harnessTools: readonly AgentTool<any>[] = []) {
   const { signal, prompt, systemPrompt = "" } = request;
-  const maxCalls = workspaceTools.length || harnessTools.length ? 8 : 4;
+  const maxCalls = workspaceTools.length || harnessTools.some(tool => tool.name !== "history") ? 8 : 4;
   const counts = { modelCalls: 0, toolCalls: 0 };
   const toolResults: { name: string; status: ToolOutcome; exitCode?: number; detail?: string }[] = [];
   let usage: TokenUsage | undefined;
@@ -104,6 +104,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   const refusals = new Map<string, string>();
   let blocked: string | undefined;
   let unknownOutcome: string | undefined;
+  let historyFailed = false;
   // Check the complete batch before Pi dispatches its first call.
   function checkBatch(message: AssistantMessage) {
     const calls = message.content.filter(c => c.type === "toolCall");
@@ -184,7 +185,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
         identity: { client: "rill" }, sessionId: request.sessionId,
         toolExecution: "sequential",
         // Let Pi pair every call in a cancelled batch before stopping the loop.
-        finishTurn: async () => signal.aborted || unknownOutcome ? { action: "end" } : undefined,
+        finishTurn: async () => signal.aborted || unknownOutcome || historyFailed ? { action: "end" } : undefined,
         missingToolError: () => "Denied. Tool not enabled for this turn.",
         beforeToolCall: async () => blocked ? { block: true, reason: blocked } : undefined,
       },
@@ -195,6 +196,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
         if (event.type === "tool_execution_end") {
           const status = toolOutcome(event.isError, event.durationMs);
           const name = validators.has(event.toolName) ? event.toolName : "unknown";
+          if (event.toolName === "history" && event.isError) historyFailed = true;
           const exitCode = name === "bash" ? event.result.details?.exitCode : undefined;
           const detail = name === "skill" ? skillToolDetail(event.result.details) :
             name.startsWith("mcp__") ? event.result.details?.mcp : undefined;
@@ -252,6 +254,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   }
   if (signal.aborted) return finish("aborted", unknownOutcome);
   if (unknownOutcome) return finish("error", unknownOutcome);
+  if (historyFailed) return finish("error", "History lookup failed.");
   if (result.reason === "stop" && toolResults.some(r => r.status !== "ok")) {
     return finish("error", "A tool failed or was denied. Check the tool results.");
   }
