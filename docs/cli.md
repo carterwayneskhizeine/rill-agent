@@ -2,7 +2,7 @@
 
 ## Independent terminal
 
-The [launcher](../rill) runs one turn with Bash, GNU realpath, npm and Node with native TypeScript support. From the repository root, install the dependencies and supply the DeepSeek key through the environment. The example hides input and keeps the key out of shell history.
+The [launcher](../rill) uses Bash, GNU realpath and Node with native TypeScript support. From the repository root, install the dependencies and supply the DeepSeek key through the environment. The example hides input and keeps the key out of shell history.
 
 ```sh
 npm install --no-package-lock
@@ -18,7 +18,7 @@ The default model is `deepseek/deepseek-flash`. Run `./rill model --list` to see
 echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-flash
 ```
 
-Each invocation runs one turn. By default, Rill starts with no conversation history and saves no transcript. Rill streams model text to stdout and writes a JSON summary to stderr. Press Ctrl+C to cancel. See [reading the result](#reading-the-result) for exit codes.
+Each `rill model` invocation runs one turn. By default, Rill starts with no conversation history and saves no transcript. Rill streams model text to stdout and writes a JSON summary to stderr. Press Ctrl+C to cancel. See [reading the result](#reading-the-result) for exit codes.
 
 Set `RILL_SYSTEM_PROMPT` to supply trusted instructions for the turn. Rill sends these instructions to the provider on each request. Leave the variable unset for an empty system prompt. A prompt cannot grant tool access.
 
@@ -29,6 +29,31 @@ Without a workspace, the model can only call `echo`. Try a synthetic value.
 ```
 
 Look for `RILL_42`, `modelCalls: 2`, `toolCalls: 1` and a normal stop.
+
+## Interactive terminal
+
+Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#independent-terminal) for the chosen model. The launcher's absolute path works from any directory.
+
+```sh
+/path/to/rill-agent/rill chat --model opencode-go/deepseek-v4.1-flash --workspace /path/to/project
+/path/to/rill-agent/rill chat --session "$id" --workspace /path/to/project
+```
+
+Chat saves the conversation automatically. The workspace's resolved directory identifies its conversations, even when you launch Rill elsewhere. Chat can also open a `rill model` session created while running from that directory. The footer shows the workspace, session ID, selected model, enabled tools, and token usage for the current or last recorded turn. A saved conversation opens with the active history, including any compaction summary. The session file keeps the original entries.
+
+Chat grants `echo` and `read` in the directory you explicitly select. For a file change or a Bash check, run [`rill model` with the appropriate grant](#workspace-tools). The session keeps tool results as history, and the current turn's tool list governs every new request.
+
+Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multiline text as usual, and use Up in the empty editor to recall a prompt from this conversation. Press Esc or Ctrl+C to cancel an active turn. The editor waits until Rill has saved the outcome and released the session lock. Ctrl+C at idle exits chat. Keep an eye on tool outcomes and turn failures as well as the streamed Markdown reply.
+
+| Command | Action |
+|---|---|
+| `/new` | Start with an empty conversation and keep the selected model. The next turn saves a new session. |
+| `/resume` | Open the workspace's session list. Filter by ID, then choose with the arrow keys and Enter. |
+| `/model` | Open the model catalog. Filter by `provider/id`, then choose with the arrow keys and Enter. Rill asks for confirmation before changing providers because the next turn sends history to the selected provider. |
+| `/help` | Show commands and editing keys. |
+| `/exit` | Exit chat and restore terminal modes. |
+
+Type `/` for command suggestions. Tab applies a suggestion. Use Esc to close a selector. If another process holds the session lock, wait for its turn to finish and submit your draft again. If another process changed the saved provider, use `/resume` to inspect that conversation and its model before sending again.
 
 ## Saved sessions
 
@@ -43,7 +68,7 @@ read -r -p 'Session ID: ' id
 
 `--list-sessions` prints a JSON array of IDs, last activity times and message counts for the current directory. Listing needs no API key and omits prompt text. The working directory is where you launch Rill, independent of `--workspace`.
 
-Rill uses `--model` first, then the saved model, then `RILL_MODEL`, then the default. An explicit model change persists when the turn starts. **The selected provider receives the conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. Rill reads the current system prompt and tool grants anew on every turn. Repeat the workspace flags only when you want to grant access again.
+Rill uses the model you select first, then the saved model, then `RILL_MODEL`, then the default. A model change is recorded with the next saved prompt. **The selected provider receives conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. Rill reads the current system prompt and tool grants anew on every turn. Repeat the workspace flags only when you want to grant access again.
 
 Rill saves plaintext JSONL files under `~/.rill/sessions`. Set `RILL_SESSION_DIR` to an absolute path to use a different private directory. Keep the directory outside source control and separate from workspaces. Use mode `700` for the directory and `600` for its files. Keep secrets out of prompts, commands and tool results. A saved session can contain file contents.
 

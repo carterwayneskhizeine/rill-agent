@@ -4,7 +4,12 @@ umask 077
 here=$(dirname "$(realpath "$0")")
 case ${1:-} in
   model) shift ;;
-  ""|-h|--help) set -- --help ;;
-  *) echo "Usage: rill model --help" >&2; exit 2 ;;
+  chat)
+    shift
+    unset PI_TUI_WRITE_LOG PI_TUI_DEBUG PI_TUI_DEBUG_REDRAW
+    exec node "$here/packages/cli/src/chat.ts" "$@"
+    ;;
+  ""|-h|--help) printf '%s\n' 'Usage: rill model --help' '       rill chat --help'; exit 0 ;;
+  *) echo "Usage: rill model --help or rill chat --help" >&2; exit 2 ;;
 esac
 exec node "$here/packages/cli/src/terminal.ts" "$@"

@@ -37,7 +37,7 @@ Each new integration gives the user another way to put their existing knowledge 
 
 ## Status
 
-The [Phase 1 harness](docs/phase.md#implementation-status) passed [end-to-end acceptance](docs/harness-acceptance.md). Use the [terminal](docs/cli.md#independent-terminal) to talk to a model, resume a conversation or [change and test a file](docs/cli.md#workspace-tools). Saved conversations support automatic compaction. Personal memory and integrations remain [future work](docs/phase.md#next-capabilities).
+The [Phase 1 harness](docs/phase.md#implementation-status) passed [end-to-end acceptance](docs/harness-acceptance.md). Use [`rill chat`](docs/cli.md#interactive-terminal) for a continuous conversation in the terminal or tmux. Use [`rill model`](docs/cli.md#independent-terminal) for a single turn, including scripts and [authorized file changes and checks](docs/cli.md#workspace-tools). Personal memory and integrations remain [future work](docs/phase.md#next-capabilities).
 
 [Rill controls each turn](docs/architecture.md#runtime-flow), including the model, permissions, budgets and final status. The runtime uses published Pi libraries and runs independently of the Pi executable and profile.
 
@@ -45,7 +45,7 @@ The [Phase 1 harness](docs/phase.md#implementation-status) passed [end-to-end ac
 
 - [Architecture](docs/architecture.md): what the system needs to store and run.
 - [Assistant behavior](docs/behavior.md): how Rill remembers, works, follows up, and learns.
-- [Development roadmap](docs/phase.md): the independent harness and how to test it.
+- [Development roadmap](docs/phase.md): the harness, interactive terminal, and later work.
 - [Evaluation](docs/evaluation.md): how to measure whether the assistant is actually useful.
 - [Glossary](docs/glossary.md): terms used in the design.
 - [References](docs/reference/README.md): books, research, and existing products worth studying.

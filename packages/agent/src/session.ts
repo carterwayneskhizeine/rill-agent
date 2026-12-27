@@ -5,11 +5,28 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import lockfile from "proper-lockfile";
 import type { CompactionReport } from "./context.ts";
-import type { ModelResult } from "../../ai/src/model.ts";
+import type { ModelResult, TokenUsage } from "../../ai/src/model.ts";
 
 export type ConversationMessage = Exclude<Message, { role: "system" }>;
 
 export type Session = Awaited<ReturnType<typeof openSession>>;
+
+export interface SessionLocation {
+  cwd?: string;
+  workspace?: string;
+}
+
+export interface SessionState {
+  id: string;
+  revision: string | null;
+  savedModel?: string;
+}
+
+export interface SessionView extends SessionState {
+  messages: ConversationMessage[];
+  summary?: string;
+  usage?: TokenUsage;
+}
 
 export class SessionError extends Error {}
 
@@ -48,8 +65,8 @@ function directory(workspace?: string) {
   return dir;
 }
 
-export async function listSessions() {
-  const sessions = await SessionManager.list(process.cwd(), directory());
+export async function listSessions({ cwd = process.cwd(), workspace }: SessionLocation = {}, signal?: AbortSignal) {
+  const sessions = await SessionManager.list(cwd, directory(workspace), undefined, signal);
   return sessions.filter(s => sessionId.test(s.id)).map(({ id, modified, messageCount }) =>
     ({ id, modified, messageCount }));
 }
@@ -82,10 +99,26 @@ function resume(file: string, dir: string, id: string) {
   return manager;
 }
 
-export async function openSession(id?: string, workspace?: string) {
+export function sessionErrorMessage(error: unknown) {
+  if (error instanceof SessionError) return error.message;
+  if (error instanceof Error && "code" in error && error.code === "ELOCKED") {
+    return "Session is busy. Wait for the current turn to finish.";
+  }
+  return "Cannot open session. Check permissions and transcript integrity.";
+}
+
+export async function readSession(id: string, location: SessionLocation) {
+  const session = await openSession(id, location);
+  try {
+    return session.view;
+  } finally {
+    await session.close();
+  }
+}
+
+export async function openSession(id?: string, { cwd = process.cwd(), workspace }: SessionLocation = {}) {
   if (id !== undefined && !sessionId.test(id)) throw new SessionError("Use a full ID from --list-sessions.");
   const dir = directory(workspace);
-  const cwd = process.cwd();
   const created = id ? undefined : SessionManager.create(cwd, dir);
   const file = id ? SessionManager.findById(cwd, id, dir) : created?.getSessionFile();
   if (!file) throw new SessionError("Unknown session. Run --list-sessions in the original directory.");
@@ -98,7 +131,7 @@ export async function openSession(id?: string, workspace?: string) {
     // Keep entry IDs for the cut without reviving omitted or replaced content.
     const { entries, messages, model } = manager.buildSessionProjection();
     const previous = messages.find(m => m.role === "compactionSummary");
-    const history: SessionMessageEntry[] = [];
+    const history: (SessionMessageEntry & { message: ConversationMessage })[] = [];
     for (const { sourceEntry, messages } of entries) {
       if (sourceEntry.type !== "message") continue;
       for (const message of messages) {
@@ -108,11 +141,19 @@ export async function openSession(id?: string, workspace?: string) {
       }
     }
     const active = history.map(entry => entry.message);
-    const savedModel = model && model.provider + "/" + model.modelId;
+    const savedModel = model ? model.provider + "/" + model.modelId : undefined;
+    const last = manager.getLeafEntry();
+    const view: SessionView = {
+      id: manager.getSessionId(), revision: manager.getLeafId(), savedModel,
+      messages: active, summary: previous?.summary,
+      usage: last?.type === "custom" && last.customType === turnEntry
+        ? (last.data as { usage?: TokenUsage } | undefined)?.usage : undefined,
+    };
     let userId: string | undefined;
+    let turnModel: string | undefined;
     let answered = false;
     return {
-      id: manager.getSessionId(), savedModel, close,
+      view, close,
       history: convertToLlm(previous ? [previous, ...active] : active),
       planCompaction(keepRecentTokens: number) {
         if (!userId || !history.length) return;
@@ -140,16 +181,19 @@ export async function openSession(id?: string, workspace?: string) {
             manager.appendModelChange(selected.provider, selected.id);
           }
           userId = manager.appendMessage(message);
+          turnModel = selected.provider + "/" + selected.id;
         } else {
           manager.appendMessage(message);
           answered = true;
         }
       },
-      finish(turn: string, reason: ModelResult["reason"], compaction?: CompactionReport) {
+      finish(turn: string, reason: ModelResult["reason"], compaction?: CompactionReport,
+          usage?: TokenUsage): SessionState | undefined {
         if (!userId) return;
         // An unanswered request must not become a new instruction on resume.
         if (!answered) manager.appendContextEdit(userId, null);
-        manager.appendCustomEntry(turnEntry, { turn, reason, compaction });
+        const revision = manager.appendCustomEntry(turnEntry, { turn, reason, compaction, usage });
+        return { id: view.id, revision, savedModel: turnModel };
       },
     };
   } catch (error) {

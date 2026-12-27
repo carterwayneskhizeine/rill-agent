@@ -2,7 +2,7 @@ import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works
 import { compile, equal, obj, str } from "@earendil-works/pi-schema";
 import type { ModelAdapter, ModelConnection, ModelRequest, ModelResult, TokenUsage } from "../../ai/src/model.ts";
 import { runAgentLoop, type AgentTool, type AgentToolCall } from "@earendil-works/pi-agent-core";
-import { ContextError, createContext, type ContextOptions } from "./context.ts";
+import { ContextError, createContext, type CompactionReport, type CompactionStatus, type ContextOptions } from "./context.ts";
 import type { ConversationMessage, Session } from "./session.ts";
 
 interface TurnRequest extends ModelRequest, ContextOptions {
@@ -11,6 +11,26 @@ interface TurnRequest extends ModelRequest, ContextOptions {
 }
 
 const parameters = obj({ value: str() });
+const echoName = "echo";
+
+export type ToolOutcome = "ok" | "error" | "blocked";
+export type ToolStatus = "checking" | "running" | ToolOutcome;
+
+export type TurnProgress =
+  | { type: "text"; delta: string }
+  | { type: "reply_end" }
+  | { type: "tool"; id: string; name: string; status: ToolStatus; exitCode?: number }
+  | { type: "usage"; usage: TokenUsage }
+  | { type: "compaction"; status: CompactionStatus; report: CompactionReport };
+
+export function toolNames(workspaceTools: readonly AgentTool<any>[]) {
+  return [echoName, ...workspaceTools.map(tool => tool.name)];
+}
+
+export function toolOutcome(isError: boolean, durationMs?: number): ToolOutcome {
+  if (!isError) return "ok";
+  return durationMs === undefined ? "blocked" : "error";
+}
 
 function addUsage(previous: TokenUsage | undefined, usage: Usage): TokenUsage {
   const sum = {
@@ -26,12 +46,12 @@ function addUsage(previous: TokenUsage | undefined, usage: Usage): TokenUsage {
 }
 
 export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
-    onText: (text: string) => void,
-    workspaceTools: AgentTool<any>[] = []) {
+    emit: (event: TurnProgress) => void,
+    workspaceTools: readonly AgentTool<any>[] = []) {
   const { signal, prompt, systemPrompt = "" } = request;
   const maxCalls = workspaceTools.length ? 8 : 4;
   const counts = { modelCalls: 0, toolCalls: 0 };
-  const toolResults: { name: string; status: "ok" | "error" | "blocked"; exitCode?: number }[] = [];
+  const toolResults: { name: string; status: ToolOutcome; exitCode?: number }[] = [];
   let usage: TokenUsage | undefined;
   let context: ReturnType<typeof createContext> | undefined;
   function finish(reason: ModelResult["reason"], error?: string) {
@@ -39,7 +59,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   }
 
   const echo: AgentTool<typeof parameters> = {
-    name: "echo", label: "Echo", description: "Return the supplied value unchanged.",
+    name: echoName, label: "Echo", description: "Return the supplied value unchanged.",
     parameters,
     async execute(_id, { value }) {
       signal.throwIfAborted();
@@ -49,6 +69,13 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
 
   const tools: AgentTool<any>[] = [echo, ...workspaceTools];
   const validators = new Map(tools.map(tool => [tool.name, compile(tool.parameters)]));
+  const executingTools = tools.map(tool => ({
+    ...tool,
+    execute(...args: Parameters<typeof tool.execute>) {
+      emit({ type: "tool", id: args[0], name: tool.name, status: "running" });
+      return tool.execute(...args);
+    },
+  }));
   const ids = new Set<string>();
   let previous: AgentToolCall[] = [];
   const refusals = new Map<string, string>();
@@ -101,8 +128,9 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
     };
     const budget = createContext({ selected: connection.selected, stream }, request, summary => {
       usage = addUsage(usage, summary);
+      emit({ type: "usage", usage });
       return addUsage(undefined, summary);
-    });
+    }, (status, report) => emit({ type: "compaction", status, report }));
     context = budget;
     const save = (message: ConversationMessage) => {
       try {
@@ -116,7 +144,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
         { role: "system", content: systemPrompt, timestamp: Date.now() },
         { role: "user", content: prompt, timestamp: Date.now() },
       ],
-      { messages: [], tools },
+      { messages: [], tools: executingTools },
       {
         model: connection.selected,
         // Insert history after this turn's system message and tool declarations.
@@ -135,14 +163,18 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
         beforeToolCall: async () => blocked ? { block: true, reason: blocked } : undefined,
       },
       event => {
+        if (event.type === "tool_execution_start") {
+          emit({ type: "tool", id: event.toolCallId, name: event.toolName, status: "checking" });
+        }
         if (event.type === "tool_execution_end") {
-          const status = !event.isError ? "ok" : event.durationMs === undefined ? "blocked" : "error";
+          const status = toolOutcome(event.isError, event.durationMs);
           const name = validators.has(event.toolName) ? event.toolName : "unknown";
           const exitCode = name === "bash" ? event.result.details?.exitCode : undefined;
           toolResults.push({ name, status, exitCode });
           if (status === "blocked") refusals.set(event.toolCallId, blocked ?? "Invalid tool arguments.");
           if (event.isError) blocked ??= "Skipped because a previous tool in this batch failed.";
           else counts.toolCalls++;
+          emit({ type: "tool", id: event.toolCallId, name: event.toolName, status, exitCode });
         }
         if (event.type === "message_end") {
           if (event.message.role === "user") save(event.message);
@@ -150,11 +182,13 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
         }
         if (signal.aborted) return;
         if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-          onText(event.assistantMessageEvent.delta);
+          emit({ type: "text", delta: event.assistantMessageEvent.delta });
         }
         if (event.type !== "message_end" || event.message.role !== "assistant") return;
         const message = event.message;
         usage = addUsage(usage, message.usage);
+        emit({ type: "usage", usage });
+        emit({ type: "reply_end" });
         if (message.stopReason === "aborted") {
           result = { reason: "aborted" };
           return;

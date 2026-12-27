@@ -34,6 +34,12 @@ Use a disposable workspace and synthetic inputs. The terminal must run without i
 
 Phase 1 is complete when the same Rill-owned harness passes these checks without a personal memory store. It is not measured by retrieval accuracy or the number of integrations.
 
+## Phase 2 · Interactive terminal
+
+### Step 1 · Interactive Terminal
+
+[Rill chat](cli.md#interactive-terminal) provides continuous conversations in a Linux terminal or tmux. It saves each conversation and can reopen it by ID or from a selector. Both terminal clients use the completed Phase 1 harness. The [terminal checks](evaluation.md#interactive-terminal-checks) cover interactive use and compatibility with `rill model`.
+
 ## Next capabilities
 
 The next candidates are Skills and MCP integrations. Personal memory requires a separate design and acceptance plan.

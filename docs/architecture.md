@@ -4,19 +4,19 @@ Rill runs its own TypeScript agent harness for one person on one machine. The ha
 
 ## Runtime flow
 
-![The terminal restores optional history. Rill checks each request, compacts when necessary and feeds paired tool results back into the next request.](assets/runtime-flow.svg)
+![Both terminal clients use one turn entry point. Rill locks and restores a saved session, checks each request and feeds paired tool results back into the next request.](assets/runtime-flow.svg)
 
 ### One turn
 
-1. The [terminal](../packages/cli/src/terminal.ts) reads one prompt and the flags for this invocation. A saved session supplies its active history and model under a file lock. A stateless turn starts empty. Both paths use the same loop.
-2. Rill selects a catalog model, binds only its provider key and exposes the tools granted for this turn. Before each reply request Rill assembles the current system instructions, tool declarations, active history and current turn. The [context policy](cli.md#context-and-compaction) can spend one call on a summary of earlier turns. Rill checks that both the summary request and the resulting reply request fit their budgets.
-3. The model streams text to stdout. Only a completed response can start tools. Rill checks the entire batch before dispatch. Pi runs tools sequentially and pairs each result with its call. An execution failure blocks later calls in the batch. Results return to the next budget check.
+1. The terminal client passes its prompt and current tool grants to [the shared turn entry point](../packages/agent/src/execute.ts). The entry point locks a saved session before reading its latest active history and model. A stateless turn starts empty.
+2. Rill selects a catalog model, binds its provider key and exposes the tools granted for this turn. Before each reply request Rill assembles the current system instructions, tool declarations, active history and current turn. The [context policy](cli.md#context-and-compaction) can spend one call on a summary of earlier turns. Rill checks that both the summary request and the resulting reply request fit their budgets.
+3. The harness emits text deltas, tool states, token counts and compaction progress. Only a completed response can start tools. Rill checks the entire batch before dispatch. Pi runs tools sequentially and pairs each result with its call. An execution failure blocks later calls in the batch. Results return to the next budget check.
 4. The [file operations](../packages/tools/src/workspace.ts) read back writes and edits. Bash reports the sandboxed command's exit code. A failed or denied tool makes the turn unsuccessful even if a later model reply says the work succeeded. A clean stop alone cannot establish that the model solved the user's task. The [acceptance checks](harness-acceptance.md#coding-and-compaction) inspect the files and rerun the tests independently.
-5. A saved session records messages as the turn runs and appends the final outcome. The terminal reports [turn diagnostics](cli.md#reading-the-result) on stderr and releases the session lock.
+5. A saved session records messages as the turn runs. The entry point appends the outcome and releases the lock before emitting the final event. `rill model` streams text to stdout and sends [turn diagnostics](cli.md#reading-the-result) to stderr. `rill chat` uses the events to update the transcript and footer.
 
 ### Interruption and recovery
 
-Ctrl+C signals the provider and tools to stop. A partial stream can leave text on stdout. Rill excludes incomplete assistant messages and unanswered prompts from the next request. Completed tool effects can survive a failed turn. Rill disables provider retries and never dispatches a saved call on restart.
+Ctrl+C signals the provider and tools to stop. Chat also accepts Esc and waits for cleanup before accepting the next turn. A partial stream can leave text on screen. Rill excludes incomplete assistant messages and unanswered prompts from the next request. Completed tool effects can survive a failed turn. Rill disables provider retries and never dispatches a saved call on restart.
 
 [Session recovery](../packages/agent/README.md#session-history) requires a recorded outcome and an intact history. Inspect the workspace before asking for another change. A new request with new permissions can change the same file again. Recovery of unattended tasks belongs to [later work](engineering.md#persisted-state-and-recovery).
 
@@ -31,7 +31,8 @@ Rill chooses the model, tools, permissions and checks for each turn. The termina
 | Workspace tools | Rill calls `createReadTool`, `createWriteTool`, `createEditTool` and `createBashTool` from `@earendil-works/pi-coding-agent`. [Rill operations](../packages/tools/README.md) restrict access to the selected workspace, verify saved files and run approved commands under Bubblewrap. |
 | Sessions | The [session adapter](../packages/agent/src/session.ts) uses Pi coding-agent’s `SessionManager` for JSONL storage, discovery, model selection history and reconstruction with `buildSessionProjection()`. Rill chooses the directory and which messages the next turn receives. |
 | Context and compaction | The [context policy](../packages/agent/src/context.ts) uses Pi AI token estimates in agent-core’s `convertToLlm` hook. Rill protects the entire current turn and checks the budget for both summaries and replies. Pi coding-agent [summarizes and restores earlier turns](../packages/agent/README.md#compaction). |
-| Terminal | The [launcher](../rill) starts Node. The terminal uses Node argument parsing, streams and an abort signal. |
+| Single-turn terminal | The [launcher](../rill) starts the [single-turn client](../packages/cli/src/terminal.ts) in Node. The client parses arguments, formats the shared events for streams and signals cancellation. |
+| Interactive terminal | The [chat client](../packages/cli/src/chat.ts) submits prompts, selects a local session or a catalog model, and forwards cancellation. The [view](../packages/cli/src/chat-view.ts) uses public `@earendil-works/pi-tui` exports for input and rendering. `TuiMainScreen` and `ProcessTerminal` handle redraws, resizing and terminal modes. `Editor` and `CombinedAutocompleteProvider` handle multiline input and slash commands. `Input` and `SelectList` handle choices. `Container`, `Text`, `Markdown` and `Loader` display the conversation and live status. `matchesKey`, `isKeyRelease` and `stripTerminalSequences` handle keys and remove terminal escapes from displayed content. |
 
 The [Letta Code example](reference/README.md#additional-design-references) shows how to keep model access separate from turn policy. When a public API cannot enforce a required behavior, keep the smallest possible adapter and document the gap. Preserve the source attribution, license, notices and relevant tests for any adapted code.
 
@@ -57,7 +58,7 @@ Episodic memory is a kind of long-term memory. A dated account of a past project
 
 ## What persists
 
-Session history and current-turn results are part of Phase 1. The remaining records below describe the planned personal assistant.
+The harness saves session history and turn outcomes. The remaining records below describe the planned personal assistant.
 
 | Record | Purpose |
 |---|---|

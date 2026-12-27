@@ -1,56 +1,69 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 724" width="960" height="724" role="img" aria-labelledby="title desc">
-  <title id="title">One turn in the Rill terminal</title>
-  <desc id="desc">Each turn starts with fresh grants and optional saved history. Rill checks the budget before each reply, with at most one summary. The loop returns paired tool results to the budget check. The terminal reports a stop, failure or cancellation.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 752" width="960" height="752" role="img" aria-labelledby="title desc">
+  <title id="title">A shared turn in the Rill terminal</title>
+  <desc id="desc">The single-turn and interactive clients submit prompts to the same harness. Rill locks a saved session and reads fresh history, checks each request, compacts when needed, and pairs tool calls with results. Rill saves the outcome and releases the lock before either client reports completion.</desc>
   <defs>
     <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#46607a"/></marker>
     <style>
       text { font: 16px sans-serif; fill: #304965; text-anchor: middle }
       .head { font: bold 18px sans-serif; fill: #102f49 }
       .label { font: bold 14px sans-serif }
-      path.flow { fill: none; stroke: #46607a; stroke-width: 2; marker-end: url(#arrow) }
+      path.join, path.flow { fill: none; stroke: #46607a; stroke-width: 2 }
+      path.flow { marker-end: url(#arrow) }
     </style>
   </defs>
-  <rect width="960" height="724" rx="16" fill="#f7fafc"/>
-  <text x="480" y="36" class="head">One turn in the Rill terminal</text>
-  <rect x="146" y="60" width="404" height="88" rx="12" fill="#e1edfc"/>
-  <text x="348" y="86" class="head">Read the prompt and flags</text>
-  <text x="348" y="111">Restore optional history. Select the model,</text>
-  <text x="348" y="132">provider key and current tool grants.</text>
-  <rect x="146" y="188" width="404" height="92" rx="12" fill="#e1edfc"/>
-  <text x="348" y="215" class="head">Check the request budget</text>
-  <text x="348" y="241">Count instructions, tools, active history</text>
-  <text x="348" y="263">and the entire current turn.</text>
-  <rect x="660" y="160" width="272" height="148" rx="12" fill="#eee7fc"/>
-  <text x="796" y="189" class="head">Compact once</text>
-  <text x="796" y="216">Summarize earlier turns</text>
-  <text x="796" y="238">within a separate limit.</text>
-  <text x="796" y="263">Save only if the next</text>
-  <text x="796" y="285">request fits.</text>
-  <rect x="146" y="340" width="404" height="86" rx="12" fill="#e1edfc"/>
-  <text x="348" y="373" class="head">Stream the reply through Pi AI</text>
-  <text x="348" y="402">Wait for a complete tool request.</text>
-  <rect x="92" y="506" width="410" height="104" rx="12" fill="#d2f3ee"/>
-  <text x="297" y="536" class="head">Check the batch before dispatch</text>
-  <text x="297" y="565">Run authorized calls in order. Pair each</text>
-  <text x="297" y="588">call with its result, refusal or error.</text>
-  <rect x="546" y="506" width="386" height="104" rx="12" fill="#fceac9"/>
-  <text x="739" y="536" class="head">Report the outcome</text>
-  <text x="739" y="565">Include tool failures in the final status.</text>
-  <text x="739" y="588">Record the outcome for saved sessions.</text>
-  <path class="flow" d="M348 148V185"/>
-  <path class="flow" d="M550 213H657"/>
-  <path class="flow" d="M660 263H553"/>
-  <text x="605" y="202" class="label">Over limit</text>
-  <text x="605" y="253" class="label">Recheck</text>
-  <path class="flow" d="M348 280V337"/>
-  <text x="389" y="316" class="label">Fits</text>
-  <path class="flow" d="M297 426V503"/>
-  <text x="353" y="472" class="label">Tool calls</text>
-  <path class="flow" d="M92 558H42V234H143"/>
-  <text transform="translate(70 382) rotate(-90)" class="label">Paired results</text>
-  <path class="flow" d="M550 384H739V503"/>
-  <text x="637" y="371" class="label">Answer or stop</text>
-  <path d="M32 640H928" stroke="#becddd"/>
-  <text x="480" y="669" class="head">Failure or cancellation can end the turn at any stage.</text>
-  <text x="480" y="696">Check the exit status and workspace before requesting another change.</text>
+  <rect width="960" height="752" rx="16" fill="#f7fafc"/>
+  <text x="480" y="35" class="head">A shared turn in the Rill terminal</text>
+
+  <rect x="88" y="56" width="342" height="65" rx="12" fill="#dcecfb"/>
+  <text x="259" y="82" class="head">rill model</text>
+  <text x="259" y="105">One prompt from arguments or stdin</text>
+  <rect x="530" y="56" width="342" height="65" rx="12" fill="#dcecfb"/>
+  <text x="701" y="82" class="head">rill chat</text>
+  <text x="701" y="105">One prompt from the interactive editor</text>
+
+  <rect x="180" y="158" width="600" height="89" rx="12" fill="#e1edfc"/>
+  <text x="480" y="186" class="head">Open the turn</text>
+  <text x="480" y="211">Lock a saved session and load its latest history.</text>
+  <text x="480" y="232">Select the model and apply the current tool grants.</text>
+  <path class="join" d="M259 121V139H701V121"/>
+  <path class="flow" d="M480 139V155"/>
+
+  <rect x="102" y="290" width="438" height="79" rx="12" fill="#e1edfc"/>
+  <text x="321" y="319" class="head">Check the request budget</text>
+  <text x="321" y="346">Count instructions, tools, history and the current turn.</text>
+  <rect x="650" y="277" width="275" height="100" rx="12" fill="#eee7fc"/>
+  <text x="787" y="306" class="head">Compact once</text>
+  <text x="787" y="331">Summarize earlier turns.</text>
+  <text x="787" y="354">Save the summary if the request fits.</text>
+  <path class="flow" d="M480 247V269H321V287"/>
+  <path class="flow" d="M540 316H647"/>
+  <text x="595" y="304" class="label">Over limit</text>
+  <path class="flow" d="M650 350H543"/>
+  <text x="595" y="341" class="label">Recheck</text>
+
+  <rect x="102" y="416" width="438" height="80" rx="12" fill="#e1edfc"/>
+  <text x="321" y="448" class="head">Stream the reply through Pi AI</text>
+  <text x="321" y="474">Wait for a complete tool request before checking it.</text>
+  <path class="flow" d="M321 369V413"/>
+  <text x="345" y="395" class="label">Fits</text>
+
+  <rect x="102" y="553" width="438" height="93" rx="12" fill="#d2f3ee"/>
+  <text x="321" y="583" class="head">Check and run the tool batch</text>
+  <text x="321" y="608">Run authorized calls in order. Pair each call with</text>
+  <text x="321" y="630">a result, refusal or failure.</text>
+  <path class="flow" d="M321 496V550"/>
+  <text x="369" y="530" class="label">Tool calls</text>
+  <path class="flow" d="M102 600H55V331H99"/>
+  <text transform="translate(42 471) rotate(-90)" class="label">Paired results</text>
+
+  <rect x="610" y="553" width="315" height="93" rx="12" fill="#fceac9"/>
+  <text x="767" y="583" class="head">Finish the turn</text>
+  <text x="767" y="608">Record the outcome and release</text>
+  <text x="767" y="630">the lock for a saved session.</text>
+  <path class="flow" d="M540 454H767V550"/>
+  <text x="653" y="442" class="label">Answer or stop</text>
+
+  <path d="M32 678H928" stroke="#becddd"/>
+  <text x="480" y="704" class="head">Both clients receive the same turn events.</text>
+  <text x="480" y="729">The single-turn client writes to streams. Chat updates the transcript and footer.</text>
 </svg>

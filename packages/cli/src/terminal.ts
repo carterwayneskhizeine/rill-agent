@@ -1,11 +1,7 @@
-import type { Session } from "../../agent/src/session.ts";
-import { runTurn } from "../../agent/src/turn.ts";
-import { realpathSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { contextWindowLimit, executeTurn, prepareWorkspace } from "../../agent/src/execute.ts";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
 import { piAdapter } from "../../ai/src/pi-model.ts";
-import { openWorkspace } from "../../tools/src/workspace.ts";
 
 const help = `Usage: rill model --list
        rill model --list-sessions
@@ -56,9 +52,8 @@ async function main() {
     }
   }
   const adapter = piAdapter();
-  const catalog = adapter.list();
   if (args.values.list) {
-    console.log(catalog.join("\n"));
+    console.log(adapter.list().join("\n"));
     return 0;
   }
   const { workspace, "allow-write": write = false, "allow-bash": commands = [] } = args.values;
@@ -72,61 +67,43 @@ async function main() {
     return 2;
   }
 
-  const limit = process.env.RILL_CONTEXT_WINDOW;
-  if (limit !== undefined && (!/^[1-9][0-9]*$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
-    console.error("Set RILL_CONTEXT_WINDOW to a positive integer.");
+  let limit;
+  try {
+    limit = contextWindowLimit();
+  } catch (error) {
+    console.error((error as Error).message);
     return 2;
   }
-  let root;
+  let access;
   try {
-    if (workspace) root = await openWorkspace(workspace);
+    if (workspace) access = await prepareWorkspace(workspace, write, commands);
   } catch {
     console.error("Cannot open workspace. Use an existing Linux directory.");
     return 2;
   }
-  const turn = randomUUID();
-  const start = performance.now();
   const controller = new AbortController();
   const cancel = () => controller.abort();
-  let session: Session | undefined;
+  let exitCode = 1;
   process.on("SIGINT", cancel);
   try {
-    if (create || id !== undefined) {
-      const { openSession, SessionError } = await import("../../agent/src/session.ts");
-      try {
-        session = await openSession(id, root && realpathSync("/proc/self/fd/" + root.fd));
-      } catch (error) {
-        if (error instanceof SessionError) console.error(error.message);
-        else if (error instanceof Error && "code" in error && error.code === "ELOCKED") {
-          console.error("Session is busy. Wait for the current turn to finish.");
-        } else console.error("Cannot open session. Check permissions and transcript integrity.");
-        return 2;
+    await executeTurn(adapter, {
+      model: args.values.model, prompt, signal: controller.signal, windowLimit: limit, workspace: access,
+      session: create || id !== undefined ? { id } : undefined,
+    }, event => {
+      if (event.type === "text") process.stdout.write(event.delta);
+      if (event.type === "rejected") {
+        console.error(event.error);
+        exitCode = event.exitCode;
       }
-    }
-    const model = args.values.model ?? session?.savedModel ?? process.env.RILL_MODEL ?? "deepseek/deepseek-flash";
-    if (!model || !catalog.includes(model)) {
-      console.error("Select a model from ./rill model --list with --model provider/id or RILL_MODEL.");
-      return 2;
-    }
-    const tools = root ? (await import("../../tools/src/index.ts")).workspaceTools(root, write, commands) : [];
-    const result = await runTurn(adapter, {
-      model, prompt, systemPrompt: process.env.RILL_SYSTEM_PROMPT,
-      sessionId: session?.id ?? turn, signal: controller.signal,
-      session, windowLimit: limit ? Number(limit) : undefined,
-    }, delta => process.stdout.write(delta), tools);
-    session?.finish(turn, result.reason, result.compaction);
-    console.error(JSON.stringify({
-      turn, sessionId: result.modelCalls ? session?.id : undefined, model,
-      elapsedMs: Math.round(performance.now() - start), ...result,
-    }));
-    return result.reason === "stop" ? 0 : result.reason === "aborted" ? 130 : 1;
-  } catch {
-    console.error("Turn interrupted. Check the session and workspace before retrying.");
-    return 1;
+      if (event.type === "finish") {
+        console.error(JSON.stringify(event.report));
+        exitCode = event.report.reason === "stop" ? 0 : event.report.reason === "aborted" ? 130 : 1;
+      }
+    });
+    return exitCode;
   } finally {
     process.off("SIGINT", cancel);
-    await root?.close();
-    await session?.close();
+    await access?.root.close();
   }
 }
 

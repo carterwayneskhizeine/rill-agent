@@ -25,6 +25,27 @@ Run `node --test tests/session.test.ts`. The [session tests](../tests/session.te
 
 For a live check, use a temporary home and a synthetic release code in an early message with repeated filler. Have the model read a color from a temporary file in a later turn. Remove the file and resume with an [8,192-token window](cli.md#context-and-compaction) and no workspace. Ask for both values, then restart and ask again. Inspect the saved summary, original message and final reply. Report estimates separately from provider usage, including cached tokens.
 
+## Interactive terminal checks
+
+Run `node --test tests/chat.test.ts tests/execute.test.ts` on Linux with tmux. The [pseudo-terminal tests](../tests/chat.test.ts) drive the absolute launcher path and check screen contents, provider requests, session entries, and terminal settings before and after each exit. The [shared-entry test](../tests/execute.test.ts) checks the order of stream and tool events and opens the saved session as soon as the final event arrives. The existing suite passed 53 tests before this change; the added checks raise the full suite to 59 tests with no skips when tmux and the sandbox are available.
+
+| Check | Evidence |
+|---|---|
+| Three turns from a directory outside the workspace | The captured requests include the exact multiline Chinese prompt and the earlier turn and tool result. The screen shows Markdown, a fenced code block and the expected text after a resize. |
+| Sessions and model selection | The provider receives the saved session ID and prior conversation after explicit confirmation. A new session receives a single user message. `/resume` and restart restore the selected model, projected transcript and recorded token count. |
+| Tools and usage | The screen shows one status row per call. A read succeeds, an unavailable write is denied, and a missing file fails. A two-call turn shows 12 tokens from two six-token responses. |
+| Compaction | A 4,096-token window forces one summary. The next reply and following turn include that summary. The test verifies a single saved compaction entry and separate token counts for the two turns. |
+| Failure, cancellation and contention | A provider failure leaves one failed request. Esc and Ctrl+C cancel unfinished streams. The draft stays local while a turn holds the lock. Another client sees the latest history when it next sends, and a changed provider requires reopening the session. The seeded file keeps its authorized contents after the later refusal. |
+| Terminal restoration | The shell compares `stty -g` before and after `/exit`, idle Ctrl+C, SIGTERM and an uncaught exception in a tmux pane. |
+
+### Live OpenCode Go run
+
+Set `OPENCODE_GO_API_KEY` and run `node --test tests/chat.live.ts`. The [live test](../tests/chat.live.ts) creates two synthetic Markdown records in an isolated workspace and runs `opencode-go/deepseek-v4.1-flash` in tmux. The test deletes both records before asking the model to recall their values and then asks again after restarting from a different directory. `strace`, when installed, checks both launches for Pi executable or profile access. The default `npm test` uses scripted providers.
+
+On 2026-12-27, the live run completed four turns using six model requests and two successful reads. The model recalled `MAPLE-2046` and `北岸组` after deletion and restart. The saved turns recorded 1,146, 1,458, 862 and 901 tokens. Both of the traced launches finished without accessing a Pi profile or executable, and both shells recovered their original terminal modes.
+
+The live run exercised one provider and one Linux terminal setup. The small-context, forced-failure and contention checks use the scripted provider. Long unattended operation, other terminal emulators and an input method that composes Chinese characters interactively remain unverified.
+
 ## Reporting results
 
 Record the task, starting data and code, model and runtime, tools, permissions, actions, observed result, and how someone can check it. Report skipped, failed, and interrupted trials. Use sample or sanitized records in shared reports; keep the user's personal sources and credentials private.

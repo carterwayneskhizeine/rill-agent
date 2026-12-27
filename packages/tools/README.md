@@ -1,6 +1,6 @@
 # Workspace tools
 
-The [terminal](../cli/src/terminal.ts) loads the [tool set](src/index.ts) only for a workspace turn. Rill selects four individual factories from `@earendil-works/pi-coding-agent` so a grant cannot enable unrelated tools. See the [terminal guide](../../docs/cli.md#workspace-tools) for permissions, platform requirements and an example.
+The [shared turn entry point](../agent/src/execute.ts) prepares the [tool set](src/index.ts) when a terminal client opens a workspace. Rill selects individual factories from `@earendil-works/pi-coding-agent` according to the current grants. See the [terminal guide](../../docs/cli.md#workspace-tools) for permissions, platform requirements and an example.
 
 ## What the adapters enforce
 

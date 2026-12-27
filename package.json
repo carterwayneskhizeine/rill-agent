@@ -4,13 +4,14 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.ts packages/agent/test/*.test.ts packages/tools/test/*.test.ts",
-    "typecheck": "tsc --noEmit --strict --skipLibCheck --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts tests/*.test.ts tests/model-fetch.ts packages/agent/test/*.test.ts packages/tools/test/*.test.ts"
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --erasableSyntaxOnly --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts packages/cli/src/chat.ts tests/*.test.ts tests/*.live.ts tests/*-fetch.ts packages/agent/test/*.test.ts packages/tools/test/*.test.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "*",
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-schema": "*",
+    "@earendil-works/pi-tui": "*",
     "proper-lockfile": "*"
   },
   "devDependencies": {

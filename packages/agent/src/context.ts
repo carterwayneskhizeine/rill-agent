@@ -13,6 +13,8 @@ export interface CompactionReport {
   error?: string;
 }
 
+export type CompactionStatus = "running" | "complete" | "error";
+
 export class ContextError extends Error {}
 
 // Count the actual declarations and content, including text added since the
@@ -31,7 +33,8 @@ export interface ContextOptions {
 }
 
 export function createContext(connection: ModelConnection, { session, windowLimit, signal }: ContextOptions,
-    onSummaryUsage: (usage: Usage) => TokenUsage) {
+    onSummaryUsage: (usage: Usage) => TokenUsage,
+    onCompaction: (status: CompactionStatus, report: CompactionReport) => void) {
   const model = connection.selected;
   const window = Math.min(model.contextWindow, windowLimit ?? Infinity);
   const outputLimit = Math.min(model.maxTokens, Math.floor(window / 4));
@@ -64,6 +67,7 @@ export function createContext(connection: ModelConnection, { session, windowLimi
       tokensBefore: tokens, modelCalls: 0, outputLimit: summaryLimit,
     };
     compaction = attempt;
+    onCompaction("running", { ...attempt });
     try {
       const summary = await generateSummaryWithUsage(
         plan.earlier, model, undefined, undefined, undefined, signal,
@@ -98,10 +102,12 @@ export function createContext(connection: ModelConnection, { session, windowLimi
       if (attempt.tokensAfter > inputLimit) throw new ContextError("Compacted context still exceeds the input budget.");
       plan.save(summary.text, tokens, summary.usage);
       report.estimates.push(attempt.tokensAfter);
+      onCompaction("complete", { ...attempt });
       return compacted;
     } catch (error) {
       attempt.error = signal.aborted ? "Compaction cancelled." :
         error instanceof ContextError ? error.message : "Could not generate or save a summary.";
+      onCompaction("error", { ...attempt });
       throw new ContextError(attempt.error);
     }
   }
