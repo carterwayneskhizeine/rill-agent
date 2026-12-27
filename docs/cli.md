@@ -46,7 +46,7 @@ Chat grants `echo` and `read` in the directory you explicitly select. `--allow-w
 
 The footer reports a turn's speed only when the turn stopped normally after one model request with no tool calls, so cached or multi-request turns are not misreported as comparable speeds.
 
-Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multiline text as usual, and use Up in the empty editor to recall a prompt from this conversation. Tab accepts a visible suggested next message when the editor is empty; otherwise it completes a slash command or belongs to the focused selector. Press Esc or Ctrl+C to cancel an active turn. The editor waits until Rill has saved the outcome and released the session lock. Ctrl+C at idle exits chat. Keep an eye on tool outcomes and turn failures as well as the streamed Markdown reply.
+Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multiline text as usual, and use Up in the empty editor to recall a prompt from this conversation. Tab accepts a visible suggested next message when the editor is empty; otherwise it completes a slash command or belongs to the focused selector. Press Esc or Ctrl+C to cancel an active turn. The editor waits until Rill has saved the outcome and released the session lock. Ctrl+C at idle leaves chat open and shows a reminder to use `/exit`. Keep an eye on tool outcomes and turn failures as well as the streamed Markdown reply.
 
 | Command | Action |
 |---|---|

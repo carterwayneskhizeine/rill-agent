@@ -22,7 +22,7 @@ Chat associates saved conversations with the workspace. Set <PROVIDER>_API_KEY f
 Workspace access starts read-only. --allow-write enables write and edit. Repeat --allow-bash for each exact command.
 Grants apply only to this launch and are never restored from a saved conversation.
 Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message.
-Esc or Ctrl+C cancels a turn. Ctrl+C while idle exits chat.
+Esc or Ctrl+C cancels a turn. Ctrl+C at idle leaves chat open; use /exit to leave.
 Suggested next messages are on by default. --no-suggestions or /suggestions off turns them off.
 They use the selected model once after a successful turn and are never saved unless entered.
 
@@ -334,7 +334,8 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
   screen.addInputListener(key => {
     if (closing || isKeyRelease(key)) return { consume: true };
     if (matchesKey(key, "ctrl+c")) {
-      interrupt(0);
+      if (controller) interrupt(0);
+      else if (!closing) view.notice("Ctrl+C cancels a running turn. Use /exit to leave chat.");
       return { consume: true };
     }
     if (controller && matchesKey(key, "escape")) {

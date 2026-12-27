@@ -140,7 +140,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   assert.deepEqual(saved.filter(entry => entry.type === "model_change").map(entry => entry.provider), ["deepseek", "opencode-go"]);
   assert.equal(saved.filter(entry => entry.customType === "rill.turn").length, 4);
   assert.equal(saved.filter(entry => entry.message?.role === "toolResult").length, 1);
-  restored.keys("C-c");
+  restored.send("/exit");
   await restored.waitFor(/Terminal restored, exit 0/);
   assert.equal(existsSync(join(run.home, ".pi")), false);
 });
@@ -247,7 +247,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   assert.equal(saved.filter(entry => entry.message?.toolName === "echo").length, 0);
   assert.equal(saved.filter(entry => entry.message?.toolName === "write" && !entry.message.isError).length, 1);
   for (const client of [competing, pane]) {
-    client.keys("C-c");
+    client.send("/exit");
     await client.waitFor(/Terminal restored, exit 0/);
   }
 });

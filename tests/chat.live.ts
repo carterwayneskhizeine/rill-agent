@@ -70,7 +70,7 @@ test("OpenCode Go chat reads synthetic notes and recalls their values across a r
   await resumed.waitFor(/Model: opencode-go\/deepseek-v4.1-flash/);
   resumed.send("From the saved conversation, give the exact deployment code and team name again, in that order. Do not read any files.");
   await resumed.waitFor(/in that order\.[\s\S]*MAPLE-2046[\s\S]*北岸组[\s\S]*Ready/, wait);
-  resumed.keys("C-c");
+  resumed.send("/exit");
   await resumed.waitFor(/Terminal restored, exit 0/);
 
   const entries = run.entries(id);

@@ -95,7 +95,7 @@ test("chat starts with branded wide and narrow layouts, shows truthful state, an
   const requests = await waitForRequests(run, list => list.some(request => request.kind === "turn"));
   assert.equal(userText(requests.find(request => request.kind === "turn")), prompt);
   assert.equal(existsSync(join(run.home, ".pi")), false);
-  pane.keys("C-c");
+  pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 
   const plainRun = scripted(t, { NO_COLOR: "1", TERM: "screen" });
@@ -103,7 +103,7 @@ test("chat starts with branded wide and narrow layouts, shows truthful state, an
   const plainScreen = await plain.waitFor(/RILL[\s\S]*Ready/);
   assert.match(plainScreen, /Read-only/);
   assert.match(plainScreen, /Tools: echo, read/);
-  plain.keys("C-c");
+  plain.send("/exit");
   await plain.waitFor(/Terminal restored, exit 0/);
 });
 
@@ -144,7 +144,7 @@ test("chat status shows git branch, detached head, launch grants and model reaso
   assert.match(switched, /Reasoning: default \(supports low, medium, high, xhigh\)/);
   assert.match(switched, /Context window \d+% left · input budget \d+% left/);
   assert.equal(run.requests().filter(request => request.kind === "turn").length, 1);
-  pane.keys("C-c");
+  pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 });
 
@@ -176,7 +176,7 @@ test("chat recalculates context status after compaction, a new conversation and 
   const freshContext = fresh.match(/Context window (\d+)% left · input budget (\d+)% left/)!;
   assert.ok(Number(freshContext[1]) >= Number(after[1]));
   assert.ok(Number(freshContext[2]) >= Number(after[2]));
-  pane.keys("C-c");
+  pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 
   const restored = run.start("context-restore", ["--session", id, "--no-suggestions"], run.home);
@@ -184,7 +184,7 @@ test("chat recalculates context status after compaction, a new conversation and 
   const restoredContext = restoredScreen.match(/Context window (\d+)% left · input budget (\d+)% left/)!;
   assert.equal(Number(restoredContext[1]), Number(after[1]));
   assert.equal(Number(restoredContext[2]), Number(after[2]));
-  restored.keys("C-c");
+  restored.send("/exit");
   await restored.waitFor(/Terminal restored, exit 0/);
 });
 
@@ -217,7 +217,7 @@ test("suggested next messages appear after a successful turn and Tab only fills 
   const turns = secondTurn.filter(request => request.kind === "turn");
   assert.equal(userText(turns[1]), "Check the next detail edited");
   await pane.waitFor(/ACK Check/);
-  pane.keys("C-c");
+  pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
   const saved = run.entries(id);
   assert.equal(saved.flatMap(entry => entry.type === "message" && entry.message.role === "user" ? [entry.message.content] : [])
@@ -279,7 +279,7 @@ test("suggestions yield to typing, slash completion and menus, and can be turned
   await pane.waitFor(/ACK ON/);
   await pane.waitFor(/Suggested next message · Tab accept[\s\S]*Check the next detail/);
   await waitForRequests(run, list => list.filter(request => request.kind === "suggestion").length >= 2);
-  pane.keys("C-c");
+  pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 });
 
@@ -318,7 +318,7 @@ test("failed, timed-out and tool-like suggestions stay silent and do not change 
   assert.ok(requests.filter(request => request.kind === "suggestion").every(request => request.tools.length === 0));
   const id = sessionId(pane.screen());
   assert.ok(!JSON.stringify(run.entries(id)).includes("SUGGESTION TOOL"));
-  pane.keys("C-c");
+  pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 });
 
@@ -375,7 +375,7 @@ test("late suggestions are rejected after a new turn, session switch and model s
   const requests = run.requests();
   assert.ok(requests.filter(request => request.kind === "suggestion").every(request => request.tools.length === 0));
   assert.ok(!JSON.stringify(run.entries(id)).includes("STALE_SUGGESTION"));
-  pane.keys("C-c");
+  pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 });
 
@@ -404,7 +404,7 @@ console.log('check-ok');
   assert.match(JSON.stringify(toolResults), /check-ok/);
   const turnRequest = run.requests().find(request => request.kind === "turn");
   assert.equal(turnRequest.tools.join(), "echo,read,write,edit,bash");
-  pane.keys("C-c");
+  pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 
   const beforeResume = run.requests().length;
@@ -423,7 +423,7 @@ console.log('check-ok');
   const resumedRequests = run.requests().slice(beforeResume);
   assert.ok(resumedRequests.length >= 2);
   for (const request of resumedRequests) assert.equal(request.tools.join(), "echo,read");
-  resumed.keys("C-c");
+  resumed.send("/exit");
   await resumed.waitFor(/Terminal restored, exit 0/);
 });
 
@@ -459,6 +459,6 @@ test("chat shows failed checks and denied commands, and a provider failure after
   const writeRequests = turns.filter(request => userText(request) === "WRITE FILE" && request.messages.at(-1)?.role === "user");
   assert.equal(writeRequests.length, 1);
   assert.ok(!JSON.stringify(cancelled).includes("must-not-write"));
-  pane.keys("C-c");
+  pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 });
