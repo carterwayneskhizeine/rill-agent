@@ -23,6 +23,7 @@ test("brand renders the Rill mark, wordmark, real version and compact narrow var
   const version = rillVersion();
   const packageVersion = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
   assert.equal(version, packageVersion);
+  assert.match(packageVersion, /^\d{2}\.\d{4}\.\d+$/);
   const wide = renderBrand(100, { color: false, version: "9.8.7" }).join("\n");
   assert.match(wide, /████████/);
   assert.match(wide, /RILL/);

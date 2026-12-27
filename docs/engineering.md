@@ -2,6 +2,10 @@
 
 These practices govern development of the planned assistant. They do not add features to the [first-release scope](phase.md). Follow [AGENTS.md](../AGENTS.md) for decisions and repository workflow.
 
+## Version numbers
+
+The package manifest carries a date version in the form `YY.MMDD.N`, such as `26.1227.1`: the two-digit year, the month and day, and the release number for that day starting at 1. The terminal brand line prefixes it with `v`. The first release on a day uses 1, a later release that day increments it, and commits or internal builds between releases do not change it.
+
 ## Keep the code easy to change
 
 - Start by locating the existing code responsible for the behavior. Check the [implementation boundaries](architecture.md#implementation-boundaries) before adding a library. Prefer the public APIs of published packages.
