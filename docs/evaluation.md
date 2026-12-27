@@ -25,6 +25,25 @@ Run `node --test tests/session.test.ts`. The [session tests](../tests/session.te
 
 For a live check, use a temporary home and a synthetic release code in an early message with repeated filler. Have the model read a color from a temporary file in a later turn. Remove the file and resume with an [8,192-token window](cli.md#context-and-compaction) and no workspace. Ask for both values, then restart and ask again. Inspect the saved summary, original message and final reply. Report estimates separately from provider usage, including cached tokens.
 
+## MCP checks
+
+Run `node --test tests/mcp.test.ts` on Linux with tmux. The [tests](../tests/mcp.test.ts) use a [synthetic server](../tests/mcp-server.ts) over real pipes and a scripted provider that records outgoing requests.
+
+- Verify that an omitted or invalid configuration starts no child. Check the child’s environment keys, working directory and literal arguments. Edit the config during chat and check that the original launch grants still apply.
+- Inspect both pages, aliases, optional arguments and paired call IDs. Refuse unlisted tools, malformed arguments, oversized calls, unsupported declarations and excessive discovery. Check that reverse requests for sampling, roots, elicitation and permissions receive method-not-found replies.
+- Force a small context window before and after dispatch. Check error results, omitted resource links, truncation, broken messages, startup failure, timeout and lost replies. After the server writes once and exits without replying, resume without grants and check that the ledger still contains one entry.
+- Drive `/mcp`, interrupt a running tool with Ctrl+C, check that the server PID is gone and send another prompt. Switch conversations and exit, checking terminal restoration.
+
+With `OPENCODE_GO_API_KEY` set and `strace` installed, run `node --test tests/mcp.live.ts`. The [live test](../tests/mcp.live.ts) uses `rill model` and a temporary home. It logs provider requests and server calls separately. On 2026-12-27, `opencode-go/deepseek-v4.1-flash` chose the lookup and record operations from the task description. The test verified the synthetic ledger contained exactly `LIME-831` followed by a newline, and the model returned receipt `R-914`.
+
+| Turn | Requests | Server calls | Tokens including cache reads | Turn time |
+|---|---:|---|---:|---:|
+| Look up P7 and record its code | 3 | lookup, record | 1,799 | 5,434 ms |
+| Interrupt after the server receives the call | 1 | wait, outcome unknown | 620 | 3,071 ms |
+| Resume without MCP and recall the receipt | 1 | none | 617 | 1,164 ms |
+
+All five request records matched the turn counts. The first launch trace showed no Pi profile access or Pi executable. The interrupted launch exited with 130. The test checked server exit after each launch and verified only `echo` remained on resume. The ledger stayed unchanged. This trial covers one model and local synthetic operations. The MCP TUI checks use a scripted provider. No remote server, personal records or production service was used for the tool operations.
+
 ## Project instruction and Skill checks
 
 Run `node --test tests/resources.test.ts tests/resources-cli.test.ts tests/chat-resources.test.ts`. The [resource unit tests](../tests/resources.test.ts) cover the shared loader directly. The [headless checks](../tests/resources-cli.test.ts) start a fresh `rill model` process against the scripted provider in [resources-fetch.ts](../tests/resources-fetch.ts), which records the real request bodies and tools to a temporary file. The [terminal checks](../tests/chat-resources.test.ts) drive `rill chat` in tmux with the same provider and inspect the screen and saved session files.

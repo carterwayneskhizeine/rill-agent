@@ -54,9 +54,9 @@ Both [terminal clients](cli.md#project-instructions-and-skills) reload trusted p
 
 The [resource checks](evaluation.md#project-instruction-and-skill-checks) cover trust, conflicts, malformed files, links, path escape, permission refusal, selection, cancellation, context budget, compaction, session switching and headless mode. The [live run](evaluation.md#live-opencode-go-runs) exercises rule following, automatic Skill and resource loading, an independently checked file task, rule changes and session restore on a synthetic project. Automatic Skill generation, MCP tools, personal memory and background work remain outside this step.
 
-### Step 4 · MCP tools (planned)
+### Step 4 · MCP tools (complete)
 
-Connect to one configured local MCP server and expose its declared tools through the same turn interface. Apply bounded tool discovery, request size, time limits, cancellation and current permissions; display source and outcome in chat. Verify real calls, server failure, malformed results, and isolation between sessions. Remote OAuth, tool search for large catalogs, and serving Rill's own capabilities are separate follow-up choices, not prerequisites for the first MCP integration.
+Both terminal clients can use [one local stdio server](cli.md#local-mcp-tools) for the tools the user names at launch. The [MCP checks](evaluation.md#mcp-checks) cover discovery, execution, the terminal display, interrupted calls and recovery without restoring permissions. Remote servers, OAuth, multiple servers, tool search and serving Rill capabilities remain outside this step.
 
 ### Step 5 · Harness efficiency (planned)
 

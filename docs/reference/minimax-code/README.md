@@ -51,3 +51,9 @@ Rill did not adopt MiniMax's permission rule store, approval classifier or per-c
 Read on 2026-12-28. The local MiniMax Code source in `packages/local-runtime/src/project/instructions.ts` reads the workspace root `AGENTS.md` within a 32 KiB UTF-8 budget. `packages/agent-modules/skills/src/registry.ts` maintains a Skill catalog with scope precedence, diagnostics, cached file metadata and directory watchers. `packages/harness/src/agent-host/tools/agent-skill-preload.ts` uses the same Skill reader for preload and tool calls.
 
 MiniMax records which Skills a conversation has loaded and can use that record to enable tools or preload instructions again. [Rill’s Skill tool](../../../packages/agent/src/skill-tool.ts) tracks loaded names for one turn to avoid repeating a body and to check resource requests. Loading a Skill grants no additional tools. MiniMax serves as a source reference only.
+
+## Local MCP tools
+
+MiniMax Code’s [MCP module](https://github.com/MiniMax-AI/minimax-code/tree/main/packages/agent-modules/mcp/src/runtime) pools SDK connections and manages transport and name assignment. Its stdio adapter starts with the host environment and merges server settings. The [local runtime service](https://github.com/MiniMax-AI/minimax-code/tree/main/packages/local-runtime-v2/src/service/mcp) resolves project and session configuration and maps server tools to runtime names.
+
+Rill uses [Pi’s standalone client](../pi/README.md#local-mcp-client) with a fresh process per turn, one launch configuration and a small explicit environment. This costs one handshake and discovery per turn and leaves no idle server to manage across sessions.

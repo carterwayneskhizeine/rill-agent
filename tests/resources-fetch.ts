@@ -81,6 +81,14 @@ globalThis.fetch = async (url, init) => {
         return;
       }
       const calls = toolCallsIn(body.messages);
+      if (prompt.startsWith("MCP")) {
+        if (last?.role !== "user") finish("MCP_DONE");
+        else if (prompt === "MCP WAIT") tool("mcp__demo__wait", {});
+        else if (prompt === "MCP PRIVATE") tool("mcp__demo__private", { parcel: "P7" });
+        else if (prompt === "MCP INVALID") tool("mcp__demo__lookup", { parcel: 7 });
+        else tool("mcp__demo__lookup", { parcel: prompt === "MCP HUGE" ? "x".repeat(17000) : "P7" });
+        return;
+      }
       if (prompt.startsWith("AUTO")) {
         if (last?.role === "user") tool("skill", { name: "alpha" });
         else finish("AUTO_DONE " + (String(last?.content).includes("BODY_ALPHA") ? "HAS_BODY" : "NO_BODY"));

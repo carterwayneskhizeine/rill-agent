@@ -22,7 +22,7 @@ Each `rill model` invocation runs one turn. By default, Rill starts with no conv
 
 Set `RILL_SYSTEM_PROMPT` to supply trusted instructions for the turn. Rill sends these instructions to the provider on each request. Leave the variable unset for an empty system prompt. A prompt cannot grant tool access. With `--workspace DIR --trust-project`, Rill also loads the [workspace project instructions](#project-instructions-and-skills), and `--skill NAME` loads one discovered Skill for this turn.
 
-Without a workspace, the model can only call `echo`. Try a synthetic value.
+With no workspace, Skills or MCP server, the model can only call `echo`. Try a synthetic value.
 
 ```sh
 ./rill model 'Call the echo tool once with value RILL_42. Reply with only the tool result.'
@@ -55,6 +55,7 @@ Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multi
 | `/resume` | Open the workspace's session list. Filter by ID, then choose with the arrow keys and Enter. |
 | `/model` | Open the model catalog. Filter by `provider/id`, then choose with the arrow keys and Enter. Rill asks for confirmation before changing providers because the next turn sends history to the selected provider. |
 | `/suggestions [on\|off\|status]` | Turn suggested next messages on or off, or show request and token counts for them. |
+| `/mcp` | Show the configured server, connection state and [local MCP tools](#local-mcp-tools). |
 | `/skills` | Refresh and show project-instruction status, discovered Skills with source and path, skipped project Skills and ignored entries. |
 | `/skill NAME` | Select a discovered Skill for the next message after loading and checking its current file. |
 | `/help` | Show commands and editing keys. |
@@ -158,6 +159,47 @@ cat "$demo/cost.mjs" "$demo/check.mjs"
 
 Inspect both files before running any changed code yourself. A workspace write grant covers the entire directory. The request to leave tests alone does not restrict file permissions.
 
+## Local MCP tools
+
+Choose a trusted, already installed stdio server. Save a JSON file outside the workspace, for example `$HOME/.config/rill/mcp.json`. Use a private directory and restrict the file to your account. Replace the example executable, arguments and exact tool names with the ones your server provides.
+
+```json
+{
+  "mcpServers": {
+    "dispatch": {
+      "command": "/opt/dispatch/bin/server",
+      "args": ["--stdio"],
+      "env": { "DISPATCH_MODE": "test" },
+      "allowedTools": ["lookup", "record"],
+      "timeout": 15
+    }
+  }
+}
+```
+
+```sh
+config="$HOME/.config/rill/mcp.json"
+./rill chat --model opencode-go/deepseek-v4.1-flash --workspace "$PWD" --mcp-config "$config"
+./rill model --model opencode-go/deepseek-v4.1-flash --mcp-config "$config" 'Look up parcel P7.'
+```
+
+**The server runs as your account, outside Rill’s workspace and Bash restrictions.** Even when the footer says `Read-only`, an MCP program can change files or contact services with its own access. Inspect the executable, arguments and configuration before granting access. Keep secrets out of tool descriptions, arguments and results because the provider and saved session can receive that data.
+
+Rill starts no server without the flag. The absolute configuration path must identify a regular file without a final symlink or hard links. The file defines exactly one server. `command` must be an absolute executable path. Rill passes `args` directly, uses `/` as the default working directory and accepts an optional absolute `cwd`. The child gets `PATH=/usr/bin:/bin`, `LANG=C.UTF-8` and the literal strings in `env`. Rill does not expand variables, copy provider keys, install packages or build a shell command. Optional `type` must be `stdio`.
+
+`allowedTools` authorizes exact server names for this launch without further prompts. Restart to apply file edits. The footer shows the server and connection state. Before the first turn, `/mcp` shows unverified grants. During a turn it shows discovered names and their model aliases. After shutdown, `closed` and the count describe the last discovery. A missing grant target, duplicate declaration or unsupported input schema stops the turn before the provider request. The status display omits command arguments, environment values and server stderr.
+
+| Limit | Policy |
+|---|---|
+| Configuration | 32 KiB. Server names use up to 48 letters, digits, underscores or hyphens. List 1–24 unique tool names of up to 128 printable ASCII characters without spaces. No wildcard grants. |
+| Discovery | Five seconds including connection, eight pages, 128 advertised tools, 8 KiB per authorized declaration. |
+| Calls | 16 KiB of JSON arguments per call. `timeout` is in seconds from 0.1 to 60, default 15. |
+| Transport and results | 256 KiB per incoming message, 4 KiB of diagnostic tail. Pi keeps up to 20 KiB of result text plus a truncation notice. Structured values become JSON text. Rill omits attachments and links and saves no separate output file. |
+
+Rill accepts object inputs with named properties, required fields and boolean `additionalProperties`. Nested schemas can use objects, arrays with an item schema, strings, numbers, integers and booleans, to six levels below the root. Titles, descriptions, string enums, length and item count bounds, and numeric minimum and maximum are supported. Other keywords, including references, patterns and unions, fail discovery for an authorized tool. Rill preserves optional fields and checks arguments locally.
+
+The [call sequence](architecture.md#local-mcp-calls) uses one server process per turn. The JSON report includes `mcp` status and a server/tool detail for completed calls. A server-reported error counts as failure. If a call loses its reply through cancellation, timeout or connection failure, Rill reports `Outcome unknown` and stops. Check the affected system before asking again. Stopping the process cannot undo an action.
+
 ## Project instructions and Skills
 
 Both terminal clients use the same resource loader on every turn. Project instructions and project Skills require the explicit `--trust-project` flag; it works like the workspace grants for that process only and is never restored from a saved session. `RILL_SYSTEM_PROMPT` remains available for instructions supplied by the caller.
@@ -206,6 +248,6 @@ The JSON summary includes the turn ID, model, elapsed milliseconds, stop reason,
 
 Rill checks a complete batch before dispatch. Invalid arguments or an unavailable tool block the batch. An execution error skips the remaining calls in that batch. Rill pairs each result with its call ID for the next model request. Incomplete streams, duplicate IDs and repeated calls stop the turn. A file change allows another read or check with the same arguments.
 
-Rill allows up to eight model requests and eight tool requests when a workspace or the Skill tool is available, or four of each otherwise. The final model request is reserved for an answer.
+Rill allows up to eight model requests and eight tool requests when a workspace, Skill tool or MCP tool is available, or four of each otherwise. The final model request is reserved for an answer.
 
 Run `npm run typecheck` and `npm test`. The [terminal tests](../tests/model.test.ts) use scripted provider replies. The [session and compaction checks](evaluation.md#session-and-compaction-checks) inspect the requests sent across restarts. The [tool tests](../packages/tools/test/tools.test.ts) inspect real temporary files and process results. Tests that run sandboxed commands skip when Bubblewrap is absent.

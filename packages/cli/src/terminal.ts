@@ -1,11 +1,12 @@
 import { contextWindowLimit, executeTurn, prepareWorkspace } from "../../agent/src/execute.ts";
+import { readMcpConfig } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
 import { piAdapter } from "../../ai/src/pi-model.ts";
 
 const help = `Usage: rill model --list
        rill model --list-sessions
-       rill model [--new-session | --session ID] [--model provider/id] [--workspace DIR [--trust-project] [--allow-write] [--allow-bash COMMAND]...] [--skill NAME] [prompt]
+       rill model [--new-session | --session ID] [--model provider/id] [--mcp-config FILE] [--workspace DIR [--trust-project] [--allow-write] [--allow-bash COMMAND]...] [--skill NAME] [prompt]
 
 Default: deepseek/deepseek-flash. Override with RILL_MODEL. Set <PROVIDER>_API_KEY
 using uppercase letters and underscores, e.g. DEEPSEEK_API_KEY.
@@ -13,8 +14,9 @@ Save a conversation with --new-session. Resume by full ID from the same director
 --model overrides the saved model. Without session flags, no conversation is saved.
 RILL_SYSTEM_PROMPT supplies optional instructions for this turn.
 RILL_CONTEXT_WINDOW can lower the model context window in tokens.
-Only echo is enabled by default. --workspace allows reading files and sending results to the model.
+With no Skills or MCP server, echo is the default tool. --workspace allows reading files and sending results to the model.
 --allow-write enables write and edit. Repeat --allow-bash for each exact read-only check (requires bwrap).
+--mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
 Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS and ~/.agents/skills. --skill NAME loads one for this turn.
 Pipe a prompt on stdin or pass one argument. Ctrl+C cancels the request.
@@ -28,7 +30,7 @@ async function main() {
       "new-session": { type: "boolean" }, session: { type: "string" }, "list-sessions": { type: "boolean" },
       workspace: { type: "string" }, "allow-write": { type: "boolean" },
       "allow-bash": { type: "string", multiple: true },
-      "trust-project": { type: "boolean" }, skill: { type: "string" },
+      "mcp-config": { type: "string" }, "trust-project": { type: "boolean" }, skill: { type: "string" },
     } });
   } catch {
     console.error(help);
@@ -72,8 +74,9 @@ async function main() {
     return 2;
   }
 
-  let limit;
+  let limit, mcp;
   try {
+    mcp = readMcpConfig(args.values["mcp-config"]);
     limit = contextWindowLimit();
   } catch (error) {
     console.error((error as Error).message);
@@ -90,16 +93,17 @@ async function main() {
   const cancel = () => controller.abort();
   let exitCode = 1;
   process.on("SIGINT", cancel);
+  if (mcp) process.on("SIGTERM", cancel);
   try {
     await executeTurn(adapter, {
       model: args.values.model, prompt, signal: controller.signal, windowLimit: limit, workspace: access,
-      trustProject, ...(skill === undefined ? {} : { selectedSkill: skill }),
+      mcp, trustProject, ...(skill === undefined ? {} : { selectedSkill: skill }),
       session: create || id !== undefined ? { id } : undefined,
     }, event => {
       if (event.type === "text") process.stdout.write(event.delta);
       if (event.type === "rejected") {
         console.error(event.error);
-        exitCode = event.exitCode;
+        exitCode = controller.signal.aborted ? 130 : event.exitCode;
       }
       if (event.type === "finish") {
         console.error(JSON.stringify(event.report));
@@ -109,6 +113,7 @@ async function main() {
     return exitCode;
   } finally {
     process.off("SIGINT", cancel);
+    if (mcp) process.off("SIGTERM", cancel);
     await access?.root.close();
   }
 }

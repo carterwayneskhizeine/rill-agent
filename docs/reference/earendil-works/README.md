@@ -25,7 +25,7 @@ The npm scope also contains packages from unrelated earendil-works projects, inc
 | `@earendil-works/pi-coding-agent` | [`packages/coding-agent`](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) | Coding agent CLI with read, bash, edit, write tools and session management. |
 | `@earendil-works/pi-tui` | [`packages/tui`](https://github.com/earendil-works/pi/tree/main/packages/tui) | Terminal user interface library with differential rendering. |
 | `@earendil-works/pi-schema` | [`packages/schema`](https://github.com/earendil-works/pi/tree/main/packages/schema) | JSON Schema validation without eval: drafts 2020-12 and 7, compiled into plain closures. |
-| `@earendil-works/pi-mcp` | [`packages/mcp`](https://github.com/earendil-works/pi/tree/main/packages/mcp) | Standalone Model Context Protocol client for Pi and other applications. |
+| `@earendil-works/pi-mcp` | [`packages/mcp`](https://github.com/earendil-works/pi/tree/main/packages/mcp) | Standalone Model Context Protocol client. See [the public APIs Rill uses](../pi/README.md#local-mcp-client). |
 | `@earendil-works/pi-telemetry` | [`packages/telemetry`](https://github.com/earendil-works/pi/tree/main/packages/telemetry) | Vendor-neutral telemetry contracts and typed schema utilities. |
 | `@earendil-works/pi-durable` | [`packages/durable`](https://github.com/earendil-works/pi/tree/main/packages/durable) | Durable conversation, task, and document runtime for Pi. |
 | `@earendil-works/pi-env` | [`packages/env`](https://github.com/earendil-works/pi/tree/main/packages/env) | Remote execution environments for Pi Durable: a small daemon deployed over SSH and its execution client. |

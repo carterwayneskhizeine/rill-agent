@@ -392,7 +392,8 @@ console.log('check-ok');
   await pane.waitFor(/Write enabled/);
   await pane.waitFor(/Tools: echo, read, write, edit, bash/);
   pane.send("EDIT CHECK");
-  const edited = await pane.waitFor(/Tool edit · Succeeded[\s\S]*Tool bash · Succeeded \(exit 0\)[\s\S]*Edited and checked: check-ok/);
+  // The final text can stream before the harness saves the turn and publishes its session ID.
+  const edited = await pane.waitFor(/Tool edit · Succeeded[\s\S]*Tool bash · Succeeded \(exit 0\)[\s\S]*Edited and checked: check-ok[\s\S]*Ready/);
   const id = sessionId(edited);
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
   const independent = spawnSync("node", ["check.mjs"], { cwd: run.workspace, encoding: "utf8" });

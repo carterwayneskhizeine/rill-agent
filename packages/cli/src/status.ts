@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { sep } from "node:path";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ContextSnapshot } from "../../agent/src/context.ts";
+import type { McpStatus } from "../../agent/src/mcp.ts";
 import type { ProjectInstructions } from "../../agent/src/resources.ts";
 import type { ModelCapabilities, TokenUsage } from "../../ai/src/model.ts";
 
@@ -15,6 +16,7 @@ export interface TurnStatus {
 }
 
 export interface ChatStatus {
+  mcp?: McpStatus;
   workspace: string;
   branch?: string;
   permissions: string;
@@ -138,6 +140,7 @@ export function statusLines(status: ChatStatus, width: number) {
   const fourth = [
     formatProjectInstructions(status.projectInstructions),
     `Skills: ${status.skills ?? 0}`,
+    ...(status.mcp ? [`MCP: ${status.mcp.server} · ${status.mcp.state} · ${status.mcp.tools.length} ${status.mcp.tools.length === 1 ? "tool" : "tools"}`] : []),
     ...(status.selectedSkill ? [`Selected Skill: ${status.selectedSkill.replace(control, " ")}`] : []),
   ].join(" │ ");
   const wrap = (line: string) => wrapTextWithAnsi(line, Math.max(1, width - 2)).map(part => " " + part);

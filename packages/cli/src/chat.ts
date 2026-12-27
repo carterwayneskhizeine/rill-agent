@@ -1,3 +1,4 @@
+import { readMcpConfig, type McpConfig, type McpStatus } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
 import { createInitialSystemMessage } from "@earendil-works/pi-ai";
 import { ProcessTerminal, TuiMainScreen, isKeyRelease, matchesKey } from "@earendil-works/pi-tui";
@@ -22,11 +23,12 @@ import {
   displayPath, formatProjectInstructions, permissionSummary, readGitBranch, type ChatStatus, type TurnStatus,
 } from "./status.ts";
 
-const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
+const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--mcp-config FILE] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
 
 Chat associates saved conversations with the workspace. Set <PROVIDER>_API_KEY for the selected model.
 Workspace access starts read-only. --allow-write enables write and edit. Repeat --allow-bash for each exact command.
 Grants apply only to this launch and are never restored from a saved conversation.
+--mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
 Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS and ~/.agents/skills. Use /skills to list them.
 Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message.
@@ -65,7 +67,7 @@ function suggestionTurn(turn?: TurnMetrics, usage?: TokenUsage, reason?: string)
 
 async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof prepareWorkspace>>, path: string,
     model: string | undefined, initial: SessionView | undefined, windowLimit: number | undefined,
-    suggestionsEnabledInitially: boolean, trustProject: boolean) {
+    suggestionsEnabledInitially: boolean, trustProject: boolean, mcp?: McpConfig) {
   const terminal = new ProcessTerminal();
   const screen = new TuiMainScreen(terminal, true);
   const view = new ChatView(screen, path, submit);
@@ -92,6 +94,8 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
 
   const selectedModel = () => selectModel(override, session?.savedModel);
   const workspace = { root: access.root, path };
+  let mcpStatus: McpStatus | undefined = mcp && { server: mcp.name, state: "idle", tools: [] };
+  let mcpDeclarations: ReturnType<typeof turnToolDeclarations> = [];
   let resources: TurnResources = loadTurnResources({ workspace, trustProject });
   let pendingSkill: PendingSkill | undefined;
 
@@ -112,7 +116,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     const harness = skillTools(pendingSkill?.info.name);
     const system = createInitialSystemMessage(
       buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected),
-      turnToolDeclarations(access.tools, harness),
+      [...turnToolDeclarations(access.tools, harness), ...mcpDeclarations],
     );
     const history = sessionHistory({
       messages: session?.messages ?? [], ...(session?.summary === undefined ? {} : { summary: session.summary }),
@@ -126,7 +130,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
       tools: toolNames(access.tools, harness), model: current, ...(capabilities ? { capabilities } : {}),
       ...(context ? { context } : {}), ...(session ? { session: session.id } : {}),
       ...(turn ? { turn } : {}), suggestions: suggestionsEnabled,
-      projectInstructions: resources.instructions, skills: resources.skills.skills.length,
+      mcp: mcpStatus, projectInstructions: resources.instructions, skills: resources.skills.skills.length,
       ...(pendingSkill ? { selectedSkill: pendingSkill.info.name } : {}),
     };
     view.setStatus(status);
@@ -273,12 +277,17 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     let started = false;
     try {
     await executeTurn(adapter, {
-      prompt, model: override, signal, windowLimit, workspace: access, trustProject,
+      prompt, model: override, signal, windowLimit, workspace: access, trustProject, mcp,
       ...(selectedSkill === undefined ? {} : { selectedSkill }),
       session: { id: session?.id, cwd: path, expectedProvider: modelProvider(session?.savedModel) },
     }, event => {
       if (closing) return;
       switch (event.type) {
+        case "mcp":
+          mcpStatus = event.status;
+          mcpDeclarations = event.declarations;
+          updateStatus();
+          break;
         case "start":
           started = true;
           if (event.session?.revision && event.session.revision !== session?.revision) showSession(event.session, true);
@@ -320,7 +329,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
             };
           }
           const { reason, error } = event.report;
-          if (reason === "aborted") view.notice("Turn cancelled.");
+          if (reason === "aborted") view.notice(error ? "Turn cancelled. " + error : "Turn cancelled.");
           else if (reason !== "stop") view.notice(error ?? "Turn ended before the model completed its answer.");
           break;
         }
@@ -411,6 +420,15 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
       } else {
         view.notice(suggestionStatus());
       }
+    } else if (command === "/mcp" && !args.length) {
+      if (!mcp || !mcpStatus) view.notice("MCP disabled.");
+      else view.notice([
+        `MCP ${mcp.name} · ${mcpStatus.state} · trusted program outside the workspace sandbox`,
+        ...(mcpStatus.error ? [mcpStatus.error] : []),
+        ...(mcpStatus.tools.length
+          ? mcpStatus.tools.map(tool => `${tool.original} → ${tool.name}`)
+          : [`Allowed at launch (unverified): ${mcp.allowedTools.join(", ")}`]),
+      ].join("\n"));
     } else if (command === "/skills" && !args.length) {
       refreshResources();
       updateStatus();
@@ -488,7 +506,7 @@ async function main() {
     ({ values } = parseArgs({ options: {
       model: { type: "string" }, session: { type: "string" }, workspace: { type: "string" },
       "allow-write": { type: "boolean" }, "allow-bash": { type: "string", multiple: true },
-      "trust-project": { type: "boolean" }, "no-suggestions": { type: "boolean" },
+      "mcp-config": { type: "string" }, "trust-project": { type: "boolean" }, "no-suggestions": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     } }));
   } catch {
@@ -514,8 +532,9 @@ async function main() {
     console.error(modelSelectionError);
     return 2;
   }
-  let limit;
+  let limit, mcp;
   try {
+    mcp = readMcpConfig(values["mcp-config"]);
     limit = contextWindowLimit();
   } catch (error) {
     console.error((error as Error).message);
@@ -538,7 +557,7 @@ async function main() {
       return 2;
     }
     return await chat(adapter, access, path, values.model, initial, limit, !values["no-suggestions"],
-      values["trust-project"] ?? false);
+      values["trust-project"] ?? false, mcp);
   } catch {
     console.error("Interactive terminal stopped unexpectedly.");
     return 1;

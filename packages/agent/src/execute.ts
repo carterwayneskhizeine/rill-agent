@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
+import { toToolDeclaration } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ModelAdapter } from "../../ai/src/model.ts";
 import { openWorkspace } from "../../tools/src/workspace.ts";
@@ -9,6 +10,7 @@ import {
   buildTurnSystemPrompt, loadSkillBody, loadTurnResources, resourceSummary, type ResourceSummary, type SelectedSkill,
 } from "./resources.ts";
 import { createSkillTool } from "./skill-tool.ts";
+import { connectMcp, type McpConfig, type McpStatus } from "./mcp.ts";
 import { runTurn, type TurnProgress } from "./turn.ts";
 
 export interface TurnWorkspace {
@@ -24,6 +26,7 @@ interface ExecuteRequest {
   signal: AbortSignal;
   windowLimit?: number;
   workspace?: TurnWorkspace;
+  mcp?: McpConfig;
   trustProject?: boolean;
   selectedSkill?: string;
   session?: { id?: string; cwd?: string; expectedProvider?: string | null };
@@ -35,13 +38,16 @@ export type TurnReport = Awaited<ReturnType<typeof runTurn>> & {
   model: string;
   elapsedMs: number;
   resources: ResourceSummary;
+  mcp?: McpStatus;
 };
 
 type TurnEnd =
   | { type: "finish"; report: TurnReport; session?: SessionView }
   | { type: "rejected"; error: string; exitCode: 1 | 2 };
 
-export type TurnEvent = TurnProgress | TurnEnd | { type: "start"; model: string; session?: SessionView };
+export type TurnEvent = TurnProgress | TurnEnd |
+  { type: "mcp"; status: McpStatus; declarations: ReturnType<typeof toToolDeclaration>[] } |
+  { type: "start"; model: string; session?: SessionView };
 
 export const modelSelectionError = "Select a model from ./rill model --list with --model provider/id or RILL_MODEL.";
 
@@ -81,6 +87,8 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
   const turn = randomUUID();
   const start = performance.now();
   let session: Session | undefined;
+  let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
+  let status: McpStatus | undefined;
   const workspace = request.workspace && { root: request.workspace.root, path: workspacePath(request.workspace.root) };
   try {
     if (request.session) {
@@ -124,21 +132,33 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
       ? [createSkillTool({ skills: resources.skills.skills, ...(selected ? { preloaded: selected.skill.name } : {}) })]
       : [];
     const systemPrompt = buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected);
+    if (request.mcp) {
+      try {
+        mcp = await connectMcp(request.mcp, request.signal, (next, tools) => {
+          status = next;
+          emit({ type: "mcp", status: next, declarations: tools?.map(toToolDeclaration) ?? [] });
+        });
+      } catch {
+        return { type: "rejected", error: status?.error ?? "MCP connection failed.", exitCode: 1 };
+      }
+    }
     emit({ type: "start", model, session: session?.view });
     const result = await runTurn(adapter, {
       model, prompt: request.prompt, systemPrompt,
       sessionId: session?.view.id ?? turn, signal: request.signal, session, windowLimit: request.windowLimit,
-    }, emit, request.workspace?.tools, skillTools);
+    }, emit, request.workspace?.tools, [...skillTools, ...(mcp?.tools ?? [])]);
+    await mcp?.close();
+    mcp = undefined;
     const elapsedMs = Math.round(performance.now() - start);
     const saved = session?.finish(turn, result.reason, result.compaction, result.usage, {
       elapsedMs, modelCalls: result.modelCalls, toolCalls: result.toolCalls,
     });
     return { type: "finish", session: saved, report: {
       turn, sessionId: result.modelCalls ? session?.view.id : undefined, model,
-      elapsedMs, ...result, resources: resourceSummary(resources, selected?.skill.name),
+      elapsedMs, ...result, ...(status ? { mcp: status } : {}), resources: resourceSummary(resources, selected?.skill.name),
     } };
   } finally {
-    await session?.close();
+    try { await mcp?.close(); } finally { await session?.close(); }
   }
 }
 

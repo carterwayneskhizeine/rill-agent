@@ -6,6 +6,7 @@ import { toTokenUsage } from "../../ai/src/model.ts";
 import { runAgentLoop, type AgentTool, type AgentToolCall } from "@earendil-works/pi-agent-core";
 import { ContextError, createContext, type CompactionReport, type CompactionStatus, type ContextOptions } from "./context.ts";
 import type { ConversationMessage, Session } from "./session.ts";
+import { MCP_ARGUMENT_MAX_BYTES } from "./mcp.ts";
 import { skillToolDetail } from "./resources.ts";
 
 interface TurnRequest extends ModelRequest, ContextOptions {
@@ -93,7 +94,8 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   const executingTools = tools.map(tool => ({
     ...tool,
     execute(...args: Parameters<typeof tool.execute>) {
-      emit({ type: "tool", id: args[0], name: tool.name, status: "running" });
+      emit({ type: "tool", id: args[0], name: tool.name, status: "running",
+        ...(tool.name.startsWith("mcp__") ? { detail: tool.label } : {}) });
       return tool.execute(...args);
     },
   }));
@@ -101,6 +103,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   let previous: AgentToolCall[] = [];
   const refusals = new Map<string, string>();
   let blocked: string | undefined;
+  let unknownOutcome: string | undefined;
   // Check the complete batch before Pi dispatches its first call.
   function checkBatch(message: AssistantMessage) {
     const calls = message.content.filter(c => c.type === "toolCall");
@@ -116,7 +119,9 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
       // batch if any member is unavailable or malformed, including a later call.
       const validator = validators.get(call.name);
       if (!validator) blocked = "Denied. Tool not enabled for this turn.";
-      else if (!validator.check(call.arguments)) blocked = "Invalid tool arguments. Check the tool schema.";
+      else if (call.name.startsWith("mcp__") && Buffer.byteLength(JSON.stringify(call.arguments)) > MCP_ARGUMENT_MAX_BYTES) {
+        blocked = "MCP arguments exceed 16 KiB.";
+      } else if (!validator.check(call.arguments)) blocked = "Invalid tool arguments. Check the tool schema.";
       if (previous.some(c => c.name === call.name && equal(c.arguments, call.arguments))) {
         return "Repeated tool request.";
       }
@@ -179,7 +184,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
         identity: { client: "rill" }, sessionId: request.sessionId,
         toolExecution: "sequential",
         // Let Pi pair every call in a cancelled batch before stopping the loop.
-        finishTurn: async () => signal.aborted ? { action: "end" } : undefined,
+        finishTurn: async () => signal.aborted || unknownOutcome ? { action: "end" } : undefined,
         missingToolError: () => "Denied. Tool not enabled for this turn.",
         beforeToolCall: async () => blocked ? { block: true, reason: blocked } : undefined,
       },
@@ -191,10 +196,12 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
           const status = toolOutcome(event.isError, event.durationMs);
           const name = validators.has(event.toolName) ? event.toolName : "unknown";
           const exitCode = name === "bash" ? event.result.details?.exitCode : undefined;
-          const detail = name === "skill" ? skillToolDetail(event.result.details) : undefined;
+          const detail = name === "skill" ? skillToolDetail(event.result.details) :
+            name.startsWith("mcp__") ? event.result.details?.mcp : undefined;
           const text = event.result.content.flatMap((part: { type: string; text?: string }) =>
             part.type === "text" ? [part.text ?? ""] : []).join("");
-          const denied = status !== "ok" && /\bDenied\./.test(text);
+          if (name.startsWith("mcp__") && event.result.details?.unknown) unknownOutcome = text;
+          const denied = !name.startsWith("mcp__") && status !== "ok" && /\bDenied\./.test(text);
           toolResults.push({ name, status, exitCode, ...(detail ? { detail } : {}) });
           if (status === "blocked") refusals.set(event.toolCallId, blocked ?? "Invalid tool arguments.");
           if (event.isError) blocked ??= "Skipped because a previous tool in this batch failed.";
@@ -240,10 +247,11 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   } catch (error) {
     if (error === saveFailure) throw error;
     // Provider exceptions can include credentials and private request bodies.
-    if (signal.aborted) return finish("aborted");
+    if (signal.aborted) return finish("aborted", unknownOutcome);
     return finish("error", error instanceof ContextError ? error.message : result.error ?? failure);
   }
-  if (signal.aborted) return finish("aborted");
+  if (signal.aborted) return finish("aborted", unknownOutcome);
+  if (unknownOutcome) return finish("error", unknownOutcome);
   if (result.reason === "stop" && toolResults.some(r => r.status !== "ok")) {
     return finish("error", "A tool failed or was denied. Check the tool results.");
   }

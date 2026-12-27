@@ -14,6 +14,7 @@ export const commands = [
   { name: "resume", description: "Open a saved conversation" },
   { name: "model", description: "Choose a model from the catalog" },
   { name: "suggestions", description: "Show or turn suggestions on or off" },
+  { name: "mcp", description: "Show the local MCP server and its tools" },
   { name: "skills", description: "List project instructions and available Skills" },
   { name: "skill", description: "Select a Skill for the next message" },
   { name: "help", description: "Show commands and keys" },
@@ -171,9 +172,12 @@ export class ChatView {
     if (session?.summary) this.appendMarkdown("Earlier turns compacted", session.summary);
     for (const message of session?.messages ?? []) {
       if (message.role === "toolResult") {
-        const denied = message.isError && /\bDenied\./.test(messageText(message.content));
+        const denied = !message.toolName.startsWith("mcp__") && message.isError && /\bDenied\./.test(messageText(message.content));
         const exitCode = message.toolName === "bash" ? (message.details as { exitCode?: unknown } | undefined)?.exitCode : undefined;
-        const detail = message.toolName === "skill" ? skillToolDetail(message.details) : undefined;
+        const mcp = message.details as { mcp?: unknown; unknown?: boolean } | undefined;
+        const detail = message.toolName === "skill" ? skillToolDetail(message.details) :
+          message.toolName.startsWith("mcp__") && typeof mcp?.mcp === "string"
+            ? mcp.mcp + (mcp.unknown ? " · Outcome unknown" : "") : undefined;
         this.notice(toolLine(message.toolName, toolOutcome(message.isError, message.durationMs),
           typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : undefined, denied, detail));
       } else {
