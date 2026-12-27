@@ -1,5 +1,29 @@
 # Rill terminal
 
+## Independent terminal
+
+Run one request with Bash, GNU realpath, npm and Node with native TypeScript support. From the repository root, install the dependencies and supply the DeepSeek key through the environment. The example hides input and keeps the key out of shell history.
+
+```sh
+npm install --no-package-lock
+read -rs -p 'DeepSeek API key: ' DEEPSEEK_API_KEY
+echo
+export DEEPSEEK_API_KEY
+./rill model 'Reply with exactly RILL_OK.'
+```
+
+The default model is `deepseek/deepseek-flash`. Run `./rill model --list` to see the Pi AI catalog. Choose an API-key model with `--model provider/id` or set `RILL_MODEL`. The flag takes precedence. Rill looks up the selected provider's uppercase name with hyphens replaced by underscores and the suffix `_API_KEY`. For example, with `ZAI_CODING_CN_API_KEY` set, run this command.
+
+```sh
+echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-flash
+```
+
+Each invocation sends one prompt with a fresh routing ID. Rill streams the reply to stdout and writes a JSON summary to stderr with the turn ID, model, elapsed milliseconds, stop reason and available token counts. Ctrl+C cancels the request and exits with status 130. Only a normal stop returns zero. The command loads no Pi profile, tools or memory.
+
+Run `npm run typecheck` and `npm test` for the independent terminal. The [tests](../tests/model.test.ts) replace network requests with scripted responses.
+
+## Pi terminal
+
 The [launcher](../rill) starts the installed Pi CLI in the directory where you run it. Pi supplies the terminal, model selection, sessions, compaction, native tools, Skills and MCP client. The [Rill extension](../src/extension.ts) adds local memory. This guide covers the Pi implementation used for [comparison](phase.md#implementation-status).
 
 ## Start with a separate profile

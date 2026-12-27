@@ -8,7 +8,7 @@ Personal memory is not part of Phase 1. Do not connect the existing memory exten
 
 ### Implementation status
 
-The [current terminal](cli.md) implements the accepted Pi terminal ticket. Keep it and the earlier experiments available for comparison. The steps below are proposed implementation tickets awaiting owner approval under [AGENTS.md](../AGENTS.md).
+The [independent terminal](cli.md#independent-terminal) implements Step 1. Steps 2–6 await owner approval under [AGENTS.md](../AGENTS.md). The [Pi terminal](cli.md#pi-terminal) and earlier experiments remain available for comparison.
 
 ### Proposed build order
 

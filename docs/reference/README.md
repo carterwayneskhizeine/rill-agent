@@ -12,7 +12,7 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 | Notes | Public source | Read | What to investigate |
 |---|---|---|---|
-| [Pi](pi/README.md) | [Pi documentation](https://docs.pi.dev/latest) and [source](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) | 2026-12-25 | Packaging, extension events, Skill discovery, trust, and the [memory trial](../../experiments/memory/README.md). |
+| [Pi](pi/README.md) | [Pi documentation](https://docs.pi.dev/latest) and [source](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) | 2026-12-27 | [Pi AI](https://github.com/earendil-works/pi/tree/main/packages/ai) model discovery and streaming, packaging, extension events, Skill discovery, trust, and the [memory trial](../../experiments/memory/README.md). |
 | [pi-hermes-memory](pi-hermes-memory/README.md) | [Package description](https://pi.dev/packages/pi-hermes-memory) | 2026-12-18 | How memory and procedures carry over between tasks and projects. |
 | [@bacnh85/pi-selfskills](pi-selfskills/README.md) | [Package description](https://pi.dev/packages/@bacnh85/pi-selfskills) | 2026-12-18 | How to validate, update, and restore a Skill while protecting unrelated files. |
 | [LazyPi](lazypi/README.md) | [LazyPi repository](https://github.com/robzolkos/LazyPi) | 2026-12-18 | Compare catalog entries against memory, progress, and recovery needs. |

@@ -39,7 +39,7 @@ Each new integration gives the user another way to put their existing knowledge 
 
 The current goal is to build [Rill's own agent harness](docs/architecture.md) using selected Pi source and a model adapter based on Letta Code's approach. The [roadmap](docs/phase.md#proposed-build-order) puts the independent harness before personal memory and other assistant features.
 
-The [current terminal](docs/cli.md) requires the installed Pi CLI. Run `./rill --help` from the repository root. Background work and scheduling remain separate experiments.
+The [independent terminal](docs/cli.md#independent-terminal) streams a single model reply without Pi CLI. The [Pi terminal](docs/cli.md#pi-terminal) remains available for comparison. Background work and scheduling remain separate experiments.
 
 ## Documentation
 

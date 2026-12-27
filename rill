@@ -3,9 +3,15 @@ set -euo pipefail
 umask 077
 here=$(dirname "$(realpath "$0")")
 
+if [[ ${1:-} == model ]]; then
+  shift
+  exec node "$here/src/terminal.ts" "$@"
+fi
+
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
   cat <<'HELP'
-Usage: rill [--mcp] [Pi options] [prompt]
+Usage: rill model --help   (independent terminal)
+       rill [--mcp] [Pi options] [prompt]
        rill rebuild
 
 Start a fresh Pi session here, or use --continue, --resume or --session ID.

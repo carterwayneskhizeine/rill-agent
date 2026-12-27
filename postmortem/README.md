@@ -29,3 +29,4 @@ Use these headings; omit a field only when it does not apply.
 | [001](001-memory-citation-is-not-proof.md) | A plausible personal answer cited a nonexistent source | Memory, context, citations | Mitigated; factual support is still not guaranteed |
 | [002](002-memory-checks-interrupted-conversation.md) | A successful memory lookup led to repeated refusals and empty replies | Memory, conversation, tool selection | Resolved for the observed conversation regression |
 | [003](003-historical-record-ranked-above-current-fact.md) | A question about a current value returned historical context instead | Memory, retrieval | Open |
+| [004](004-model-access.md) | Missing provider routing ID and a misdirected test credential | Model access | Routing resolved, credential rotation unconfirmed |
