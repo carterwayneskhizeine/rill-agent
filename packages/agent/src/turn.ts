@@ -10,6 +10,7 @@ import { MCP_ARGUMENT_MAX_BYTES } from "./mcp.ts";
 import { skillToolDetail } from "./resources.ts";
 
 interface TurnRequest extends ModelRequest, ContextOptions {
+  maxCalls?: number;
   systemPrompt?: string;
   onMessage?: Session["append"];
 }
@@ -73,7 +74,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
     workspaceTools: readonly AgentTool<any>[] = [],
     harnessTools: readonly AgentTool<any>[] = []) {
   const { signal, prompt, systemPrompt = "" } = request;
-  const maxCalls = workspaceTools.length || harnessTools.some(tool => tool.name !== "history") ? 8 : 4;
+  const maxCalls = request.maxCalls ?? Infinity;
   const counts = { modelCalls: 0, toolCalls: 0 };
   const toolResults: { name: string; status: ToolOutcome; exitCode?: number; detail?: string }[] = [];
   let usage: TokenUsage | undefined;
@@ -146,6 +147,9 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   let result: ModelResult = { reason: "error", error: failure };
   try {
     signal.throwIfAborted();
+    if (request.maxCalls !== undefined && (!Number.isSafeInteger(maxCalls) || maxCalls < 1)) {
+      return finish("error", "RILL_MAX_CALLS must be a positive integer.");
+    }
     const connection = adapter.open(request);
     if ("error" in connection) return finish("error", connection.error);
     const stream: ModelConnection["stream"] = (transcript, options) => {

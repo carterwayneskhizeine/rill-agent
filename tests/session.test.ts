@@ -363,6 +363,7 @@ test("a second compaction updates only the active history and respects the model
   delete env.RILL_CONTEXT_WINDOW;
   run("ok", 0, "--session", sessionId, "NEWER_RECORD " + "blue ".repeat(3700));
   env.RILL_CONTEXT_WINDOW = "8192";
+  env.RILL_MAX_CALLS = "4";
   const report = run("limit", 1, "--session", sessionId, "limited");
   assert.equal(report.modelCalls, 4);
   assert.equal(report.compaction.modelCalls, 1);

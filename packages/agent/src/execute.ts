@@ -147,6 +147,7 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
     emit({ type: "start", model, session: session?.view });
     const result = await runTurn(adapter, {
       model, prompt: request.prompt, systemPrompt,
+      maxCalls: process.env.RILL_MAX_CALLS === undefined ? undefined : Number(process.env.RILL_MAX_CALLS),
       sessionId: session?.view.id ?? turn, signal: request.signal, session, windowLimit: request.windowLimit,
     }, emit, request.workspace?.tools, [...skillTools, ...(session?.historyTools ?? []), ...(mcp?.tools ?? [])]);
     await mcp?.close();

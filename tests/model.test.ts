@@ -56,7 +56,7 @@ async function run(scenario: string, ...args: string[]) {
     const child = spawn(fileURLToPath(new URL("../rill", import.meta.url)), ["model", ...args], {
       cwd: home, timeout: 10000,
       env: {
-        PATH: home + ":/usr/bin:/bin", HOME: home, SCENARIO: scenario,
+        PATH: home + ":/usr/bin:/bin", HOME: home, SCENARIO: scenario, RILL_MAX_CALLS: scenario === "limit" ? "4" : undefined,
         RILL_SYSTEM_PROMPT: scenario === "echo" ? "synthetic rules" : "",
         NODE_OPTIONS: "--import=" + new URL("./model-fetch.ts", import.meta.url).href,
         DEEPSEEK_API_KEY: scenario === "missing" ? "" : "first-key",

@@ -119,7 +119,7 @@ Rill keeps the original records. Future requests use the latest summary as conve
 
 For an experimental lookup, start a process with `RILL_HISTORY=1` and resume a session that already has a summary. The model can use `history` to search past user text by case-sensitive keyword or read a page by entry ID. The setting applies throughout that process. Leave it unset for ordinary work. The tool cannot open a path, choose another session, read Skill results or grant permissions.
 
-The [history tool](../packages/agent/src/history.ts) considers the latest 512 entries before the turn, skips edited messages and searches the first 65,536 UTF-16 units of each user message. A keyword has at most 64 characters. Search returns up to five IDs with offsets. A page covers up to 768 UTF-16 units from a zero-based offset. Four lookups fit within the existing turn limits only if enough calls remain. An invalid lookup stops the turn. Check the original transcript if the search misses older text.
+The [history tool](../packages/agent/src/history.ts) considers the latest 512 entries before the turn, skips edited messages and searches the first 65,536 UTF-16 units of each user message. A keyword has at most 64 characters. Search returns up to five IDs with offsets. A page covers up to 768 UTF-16 units from a zero-based offset. The history tool permits up to four lookups per turn. An invalid lookup stops the turn. Check the original transcript if the search misses older text.
 
 If the current turn alone is too large, the summary request cannot fit, the summary fails or the shortened request still exceeds the budget, Rill stops. Ctrl+C also cancels a summary. Check any tool effects before retrying. Reduce the input, remove a test limit or select a model with a larger window.
 
@@ -269,6 +269,6 @@ The JSON summary includes the turn ID, model, elapsed milliseconds, stop reason,
 
 Rill checks a complete batch before dispatch. Invalid arguments or an unavailable tool block the batch. An execution error skips the remaining calls in that batch. Rill pairs each result with its call ID for the next model request. Incomplete streams, duplicate IDs and repeated calls stop the turn. A file change allows another read or check with the same arguments.
 
-Rill allows up to eight model requests and eight tool requests when a workspace, Skill tool or MCP tool is available, or four of each otherwise. The final model request is reserved for an answer.
+By default, Rill sets no fixed number of calls per turn. Context checks, repeated request detection, cancellation and individual tool limits still apply. To set a budget for either client, set `RILL_MAX_CALLS` to a positive integer. Rill applies the number separately to model requests (including compaction) and requested tools (including blocked calls). With a budget, the last model request is reserved for an answer.
 
 Run `npm run typecheck` and `npm test`. The [terminal tests](../tests/model.test.ts) use scripted provider replies. The [session and compaction checks](evaluation.md#session-and-compaction-checks) inspect the requests sent across restarts. The [tool tests](../packages/tools/test/tools.test.ts) inspect real temporary files and process results. Tests that run sandboxed commands skip when Bubblewrap is absent.

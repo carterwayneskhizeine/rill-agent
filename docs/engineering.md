@@ -24,7 +24,7 @@ The package manifest carries a date version in the form `YY.MMDD.N`, such as `26
 
 - Use the existing durable task or scheduling interface for persistent work. One task has one owner of its next run and cancellation state. Do not add independent timers that mutate the same records. A timer wakes a worker; a timer is not the durable task record.
 - Cancel timers and outstanding work when their owner stops. Do not overlap runs of the same scheduled action. Failed work backs off so that one failing task cannot starve unrelated work. Test due work, cancellation, crashes, restarts, duplicate delivery, and two tasks acting on related state.
-- Distinguish repeated results from progress before treating a tool loop as stuck. Track the tool, inputs and meaningful outcomes rather than incidental timing or repeated stream events. Keep an overall call, time, or cost limit even when progress continues. Choose limits from observed work, not Alma's constants.
+- Distinguish repeated results from progress before treating a tool loop as stuck. Track the tool, inputs and meaningful outcomes rather than incidental timing or repeated stream events. Honor any user-specified call, time or cost budget even when progress continues. Choose limits from observed work, not Alma's constants.
 - Prefer events or the next due deadline to frequent polling when the interface supports them. If polling is necessary, check cheap eligibility conditions before reading files or calling services. Reuse an unchanged result and avoid repeated reads of the same growing transcript. A state change, not elapsed time alone, justifies a progress message.
 
 ## Verify what users experience

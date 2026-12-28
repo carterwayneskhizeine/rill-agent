@@ -356,6 +356,7 @@ for (const scenario of ["cancel", "duplicate ID", "over budget"]) {
 			}),
 		}, {
 			model: "mock", prompt: "test", sessionId: "test", signal: controller.signal,
+			maxCalls: scenario === "over budget" ? 8 : undefined,
 			onMessage: message => saved.push(message),
 		}, () => {}, [tool]);
 
@@ -369,3 +370,34 @@ for (const scenario of ["cancel", "duplicate ID", "over budget"]) {
 		assert.doesNotMatch(JSON.stringify(result), /private failure/);
 	});
 }
+
+it("finishes ten distinct file checks across eleven requests without a default call limit", async () => {
+	const seen: string[] = [];
+	const parameters = obj({ path: str() });
+	const read: AgentTool<typeof parameters> = {
+		name: "read", label: "Read", description: "Inspect a synthetic file", parameters,
+		async execute(_, { path }) {
+			seen.push(path);
+			return { content: [{ type: "text", text: path }], details: {} };
+		},
+	};
+	const result = await runTurn({
+		list: () => [],
+		open: () => ({
+			selected: createModel(),
+			stream() {
+				const stream = createAssistantMessageEventStream();
+				const id = String(seen.length);
+				const message = seen.length < 10
+					? createAssistantMessage([{ type: "toolCall", name: "read", id, arguments: { path: id + ".txt" } }], "toolUse")
+					: createAssistantMessage([{ type: "text", text: "Done" }]);
+				stream.push({ type: "done", reason: seen.length < 10 ? "toolUse" : "stop", message });
+				return stream;
+			},
+		}),
+	}, { model: "mock", prompt: "check files", sessionId: "test", signal: AbortSignal.timeout(5000) }, () => {}, [read]);
+	assert.equal(result.reason, "stop");
+	assert.equal(result.modelCalls, 11);
+	assert.equal(result.toolCalls, 10);
+	assert.equal(new Set(seen).size, 10);
+});
