@@ -26,16 +26,17 @@ test("brand renders the Rill mark, wordmark, real version and compact narrow var
   assert.match(packageVersion, /^\d{2}\.\d{4}\.\d+$/);
   const wide = renderBrand(100, { color: false, version: "9.8.7" }).join("\n");
   assert.match(wide, /████████/);
-  assert.match(wide, /RILL/);
+  assert.match(wide, /Rill v9\.8\.7/);
+  assert.match(wide, /██████▄   ▀▀   ██   ██\n.*██    ██       ██   ██/);
   assert.match(wide, /v9\.8\.7/);
   assert.match(wide, /Enter send/);
   assert.doesNotMatch(wide, /\x1b/);
   const narrow = renderBrand(30, { color: false, version: "9.8.7" }).join("\n");
-  assert.match(narrow, /▐██ RILL v9\.8\.7/);
+  assert.match(narrow, /▐██ Rill v9\.8\.7/);
   assert.doesNotMatch(narrow, /████████/);
   const compact = renderBrand(100, { mode: "compact", color: false, version: "9.8.7" });
   assert.equal(compact.length, 1);
-  assert.match(compact[0], /▐██ RILL v9\.8\.7/);
+  assert.match(compact[0], /▐██ Rill v9\.8\.7/);
   assert.match(renderBrand(100, { color: true, version: "9.8.7" }).join("\n"), /\x1b\[1m/);
 });
 

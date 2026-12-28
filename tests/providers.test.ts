@@ -151,7 +151,7 @@ test("terminal reflows the mark, user band, Skills and footer at phone and deskt
   for (const width of [40, 60, 80, 120]) {
     pane.resize(width, 36);
     const screen = await pane.waitFor(new RegExp("^─{" + width + "}\\n› Send a message…\\n─{" + width + "}$", "m"));
-    assert.match(screen, width < 60 ? /▐██ RILL/ : /█████████████/);
+    assert.match(screen, width < 60 ? /▐██ Rill/ : /█████████████/);
     assert.match(screen, /Skills: 2/);
     assert.doesNotMatch(screen, /SKILL.md|\[0m/);
     assert.ok(screen.split("\n").every(line => visibleWidth(line) <= width));
@@ -165,7 +165,7 @@ test("terminal reflows the mark, user band, Skills and footer at phone and deskt
     }
   }
   pane.resize(40, 36);
-  await pane.waitFor(/▐██ RILL/);
+  await pane.waitFor(/▐██ Rill/);
   pane.send("/skills");
   await pane.waitFor(/alpha \[user\][\s\S]*Done\n\s*\n\s*beta \[user\]/, { scrollback: true });
   for (const name of ["sample", "second"]) writeFileSync(join(run.workspace, name + ".txt"), name);

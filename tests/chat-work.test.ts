@@ -67,7 +67,7 @@ test("chat starts with branded wide and narrow layouts, shows truthful state, an
   const run = scripted(t);
   writeFileSync(join(run.workspace, "sample.txt"), "fixture");
   const pane = run.start("brand", ["--model", deepseek, "--no-suggestions"]);
-  const wide = await pane.waitFor(/RILL[\s\S]*Ready/);
+  const wide = await pane.waitFor(/Rill[\s\S]*Ready/);
   assert.match(wide, /████████/);
   assert.match(wide, new RegExp("v" + version.replaceAll(".", "\\.")));
   assert.match(wide, /Enter send · Ctrl\+J newline/);
@@ -82,7 +82,7 @@ test("chat starts with branded wide and narrow layouts, shows truthful state, an
   assert.doesNotMatch(wide, /⎇|Full access/);
 
   pane.resize(34, 24);
-  const narrow = await pane.waitFor(/▐██ RILL/);
+  const narrow = await pane.waitFor(/▐██ Rill/);
   assert.match(narrow, new RegExp("v" + version.replaceAll(".", "\\.")));
   assert.doesNotMatch(narrow, /████████/);
   pane.resize(105, 30);
@@ -100,7 +100,7 @@ test("chat starts with branded wide and narrow layouts, shows truthful state, an
 
   const plainRun = scripted(t, { NO_COLOR: "1", TERM: "screen" });
   const plain = plainRun.start("plain", ["--model", deepseek, "--no-suggestions"]);
-  const plainScreen = await plain.waitFor(/RILL[\s\S]*Ready/);
+  const plainScreen = await plain.waitFor(/Rill[\s\S]*Ready/);
   assert.match(plainScreen, /Read-only/);
   assert.match(plainScreen, /Tools: echo, read/);
   plain.send("/exit");

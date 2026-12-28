@@ -37,11 +37,11 @@ const mark = [
 ];
 const wordmark = [
   "",
-  "██████▄   ██   ██       ██",
-  "██    ██  ██   ██       ██",
-  "██████▀   ██   ██       ██",
-  "██  ▀█▄   ██   ██       ██",
-  "██    ██  ██   ███████  ███████",
+  "██████▄   ▀▀   ██   ██",
+  "██    ██       ██   ██",
+  "██████▀   ██   ██   ██",
+  "██  ▀█▄   ██   ██   ██",
+  "██    ██  ██   ██   ██",
   "",
 ];
 const compactMark = "▐██";
@@ -64,7 +64,7 @@ export function renderBrand(width: number, options: BrandOptions = {}): string[]
   const add = (text: string, max = inner) => output.push(pad + truncateToWidth(text, max, "…"));
 
   if (compact) {
-    add(paint.strong(compactMark) + " " + paint.strong("RILL") + " " + paint.quiet(`v${version}`));
+    add(paint.strong(compactMark) + " " + paint.strong("Rill") + " " + paint.quiet(`v${version}`));
     if (options.mode !== "compact") {
       add(paint.quiet("Enter send · Tab suggest · /help"));
     }
@@ -75,7 +75,7 @@ export function renderBrand(width: number, options: BrandOptions = {}): string[]
     add(paint.strong(mark[index]) + "   " + paint.strong(wordmark[index].trimEnd()));
   }
   output.push("");
-  add(paint.strong("RILL") + " " + paint.quiet(`v${version}`) + (width >= 70 ? " · " + paint.quiet(tagline) : ""));
+  add(paint.strong("Rill") + " " + paint.quiet(`v${version}`) + (width >= 70 ? " · " + paint.quiet(tagline) : ""));
   for (const line of wrapHints(inner, paint.quiet)) output.push(pad + line);
   return output;
 }
