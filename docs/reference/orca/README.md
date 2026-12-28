@@ -21,3 +21,4 @@ The [Orca repository](https://github.com/stablyai/orca) contains the relevant co
 - [Hono service](hono-service.md)
 - [Contract packages](contract-packages.md)
 - [Import boundaries](boundary-checks.md)
+- [Current reading: coordination, recovery, and Pi integration (2026-12-28)](current-reading.md)

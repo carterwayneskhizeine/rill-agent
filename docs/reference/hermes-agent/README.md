@@ -101,7 +101,7 @@ sequenceDiagram
     autonumber
     participant Host as Host
     participant Facade as AIAgent.run_conversation
-    participant Loop as conversation_loop
+    participant AgentLoop as conversation_loop
     participant Req as turn_request_assembly
     participant Model as provider transport
     participant Round as run_tool_round
@@ -111,26 +111,26 @@ sequenceDiagram
 
     Host->>Facade: history and new user message
     Facade->>Facade: admit turn lease, bind task and turn ids
-    Facade->>Loop: run_conversation
-    Loop->>DB: append and flush the user row
+    Facade->>AgentLoop: run_conversation
+    AgentLoop->>DB: append and flush the user row
     loop each model request
-        Loop->>Req: assemble_api_request
+        AgentLoop->>Req: assemble_api_request
         Req->>DB: read active history and replay carriers
-        Req-->>Loop: request copy, tools, cache markers
-        Loop->>Model: build request payload and call provider
-        Model-->>Loop: assistant text or tool calls
+        Req-->>AgentLoop: request copy, tools, cache markers
+        AgentLoop->>Model: build request payload and call provider
+        Model-->>AgentLoop: assistant text or tool calls
         alt response has tool calls
-            Loop->>Round: run_tool_round
+            AgentLoop->>Round: run_tool_round
             Round->>DB: persist assistant tool-call row before execution
             Round->>Exec: run calls, with safe calls allowed to overlap
             Exec-->>Round: tool result, refusal, or error JSON
             Round->>DB: persist each tool result row
-            Round-->>Loop: append results and continue
-            Note over Round,DB: Live transcript order stays the model's call order; results become durable as they finish.
+            Round-->>AgentLoop: append results and continue
+            Note over Round,DB: Live transcript order stays the model's call order. Results become durable as they finish.
         else final text
-            Loop->>Loop: response and stop checks, which may continue the turn
-            Loop->>DB: persist the accepted assistant row
-            Loop->>Fin: finalize_turn
+            AgentLoop->>AgentLoop: response and stop checks, which may continue the turn
+            AgentLoop->>DB: persist the accepted assistant row
+            AgentLoop->>Fin: finalize_turn
             Fin-->>Host: final_response, messages, exit reason
         end
     end
@@ -237,7 +237,7 @@ The compression sequence is deliberate:
 1. Prune old tool results without an LLM: deduplicate identical output, stub oversized output, truncate oversized old tool-call arguments, retire older images, and archive full originals under `cache/pruned/` with a pointer the model can read.
 2. Choose boundaries on the pruned copy. Protect the system row plus `protect_first_n` messages, a tail with at least one real user turn, and tool-call/tool-result pairs. `protect_last_n` is a floor, while the tail itself is token-bounded; a summary replaces the middle.
 3. Summarise the original middle on the `compression` auxiliary route, falling back to the main runtime. The summary has sections for Goal, Constraints, Completed Actions, Active State, Blocked, Decisions, Errors/Fixes, Relevant Files, and Critical Context. A prior summary is updated iteratively. Empty, refused, or length-truncated summaries are rejected.
-4. Archive the old rows as inactive in the session store, keep the retained live rows active, install the summary, and rotate the session compression chain. The old transcript is recoverable as history, but it is not sent to the model again as active context.
+4. Archive the old rows as inactive in the session store, keep the retained live rows active, install the summary, and compact in place under the same session id. The old transcript is recoverable as history, but it is not sent to the model again as active context.
 
 Compression has several code-enforced brakes against wasting calls or looping. A summary that would increase the transcript is salvaged or refused and recorded as ineffective. Repeated ineffective compactions trip a breaker that allows one probe after 300 seconds. Three marginal rapid refills within three calls pause elective compaction. A failed summary sets a cooldown, and provider overflow and manual compression bypass the elective pause for bounded attempts. `TurnCompactionGuard` in `agent/turn_compaction_guard.py` records fingerprints of tool output; after two compactions whose output is mostly already seen, it pauses elective in-turn compaction while the request still fits with an output reserve. Provider-overflow recovery and manual `/compress` do not consult that pause. `tests/agent/test_turn_compaction_livelock_guard.py` and `test_compression_rapid_refill.py` cover the intended contract. Truncated assistant output also gets up to four automatic continuation nudges. Those continuations are counted separately from compression attempts and do not reset the compaction guard.
 
@@ -513,7 +513,7 @@ sequenceDiagram
         Worker->>Jobs: record failed, bounded rerun allowed for this class
     else quota or ordinary failure
         Worker->>Jobs: record failed or park for provider window
-        Note over Jobs: failure_streak; no general automatic retry
+        Note over Jobs: failure_streak, no general automatic retry
     else owner dies, gateway shuts down, or user interrupts
         Worker->>Rec: cancel attached work or mark unknown after owner is gone
         Note over Worker: interrupt aborts the active request and attached children, not completed effects
@@ -607,3 +607,54 @@ All links below are pinned to `1261676a9f96ed9251117f53439177242f39067b`.
 ### How far this source was read
 
 The entry hosts, turn facade, loop, turn tool round, tool dispatch, prompt assembly, prompt caching, compression, memory store and manager, session search, background review, usage, ledger, curator, backup, session schema, session persistence, effect fence, dispatch receipts, and cron scheduler were read at the function or call-chain level. The MCP manager and handlers, approval policy, shell-hook runner, terminal backends, checkpoints, process registry, subagent recovery, and gateway delivery ledger were read in targeted sections rather than every line. The bundled developer documentation was read for context and then checked against code where they differed. No pytest file was executed; existing tests are evidence that contracts are written down, not evidence that this checkout passes them.
+
+## Later reading (2026-12-28, commit 33737fd)
+
+A second static reading covered commit `33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c` on `main`, dated 2026-12-27, and compared it with `1261676a9f96ed9251117f53439177242f39067b` from the first reading. There are 1,584 commits between them; most touch the desktop app, web UI, plugin catalog, locales, and provider metadata. This section lists only changes in the harness areas above. No tests, model requests, or agents were run. Paths and line numbers below are at `33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c`.
+
+### Compaction moved into a package and changed two behaviors
+
+The compressor is now split across `agent/compaction/` (`attempt.py`, `assembly.py`, `summary.py`, `stubs.py`, `media.py`, `prepared_compaction.py`, `turn/preflight_flow.py`, `guard.py`, `policy.py`, and `session.py`) while `agent/context_compressor.py` remains the main class and import surface. The old `agent/turn_compaction_guard.py` path is gone; `TurnCompactionGuard` and the turn-start preflight gate now live in `agent/compaction/turn/preflight_flow.py`, and the pure trigger vocabulary and breaker evaluation are in `agent/compaction/guard.py:27-120`. The rule order described in §4 still shows up in the new modules, but two parts of the earlier note are no longer accurate.
+
+- **Compaction is always in place.** `in_place_compaction()` in `agent/compaction/_in_place.py:25-36` always returns True and logs one deprecation warning for a legacy `compression.in_place: false`. Commit `d460d3f2249` deleted the rotating child-session path and the gateway/session handoff that followed a new agent id. The live message list is rewritten under the same durable session id; the replaced rows remain in the store as `active=0, compacted=1` and stay searchable. The earlier sentence about rotating the compression chain is corrected in §4.
+- **Micro-compaction is retired.** `agent/agent_init.py:1307-1320` warns once and ignores old `compression.micro_compact*` keys. Background prepared compaction (`compression.prepare_ahead`, default on at `hermes_cli/config_defaults.py:657`) covers the same goal. `agent/compaction/prepared_compaction.py:1-65` describes the contract: when provider-reported input enters the 12% band below the trigger (`PREPARE_BAND_RATIO = 0.12` at line 75), one background pass plans the same window and summarizes a copy without touching the live transcript; the next threshold compaction splices the completed summary only if the covered rows still match by session, boundaries, and durable message uids. A stale or oversized prepared summary is refused and the compaction summarizes inline. A completed summary is saved on the session row when the agent is released and loaded once by the next agent of that session.
+- **Skill state crosses compaction explicitly.** `agent/compaction/skills.py:1-14` owns which `skill_view` loads become ghosted after a compacted slice, restores `[SKILL_PRUNED: …]` markers the summarizer dropped, and lists the Skill bodies Phase 1 must protect.
+- **Tool images have their own retirement and replay rules.** Older tool images are replaced with a text placeholder in compaction and in the cloned per-call request (`agent/compaction/media.py:153` `_retire_stale_tool_result_images`, line 192 `evict_stale_outbound_tool_images`; the default keeps the three newest, line 45). A row rebuilt from the session database is now counted as image-bearing so compaction retires it correctly (`agent/compaction/media.py` `_rebuilt_row_parts` handling). On a turn rebuilt after restart, `agent/image_replay.py:351` `replay_recent_images` re-sends every retained tool image, not only the newest few; `retain_tool_image` at line 195 stores each through the shared native-media path, and the existing image eviction policy bounds the request.
+
+### Shell-hook approval pins the script bytes
+
+The earlier note only said an allowlist entry or explicit acceptance enables a shell hook. Approval now binds the executed script's content, not just its command string. `record_approval` stores `script_hash_at_approval` and `script_mtime_at_approval` (`agent/shell_hooks/consent.py:172-174`); `script_content_hash` (line 293) computes SHA-256 over the file that will run, and `script_change_since_approval` (lines 301-318) compares it against current bytes. At fire time `agent/shell_hooks/runner.py:25-45` re-checks the allowlist entry and skips a changed script with one warning; a changed `fail_closed` blocking hook blocks the tool call instead of quietly disappearing. An old approval without a hash is compared by mtime once and pinned on its next clean run. Interactive launches ask again for a changed script; `--accept-hooks`, `HERMES_ACCEPT_HOOKS`, and `hooks_auto_accept` refresh the pin instead of refusing. `hermes hooks doctor` reports the mismatch and no longer smoke-runs a script that is not the approved one (`hermes_cli/hooks.py:314-321`).
+
+### MCP OAuth, pagination, and lost replies
+
+- **A failed sign-in no longer destroys the previous grant.** `staged_sign_in` (`tools/mcp/auth/coordinator.py:90`) puts OAuth client and token state for a new attempt in a private temporary directory, seeded from the stored sign-in (`tools/mcp/auth/storage.py:606-622`). Only a completed sign-in publishes it by atomic replace under the refresh fence. If the attempt fails, times out, or is interrupted, the stored grant remains active in this process and other processes. The CLI then asks whether to keep the previous sign-in; without a terminal it keeps it and prints the sign-out command (`hermes_cli/mcp_config.py:1296-1325`, commit `7c2339b3941`). Desktop and dashboard gained sign-out actions with that notice.
+- **Transient refresh failures keep the grant.** A token refresh answered with 429 or 5xx now records a per-refresh-token wait derived from `Retry-After`, capped at one hour (`_MAX_REFRESH_WAIT_SECONDS = 3600.0` at `tools/mcp/auth/coordinator.py:52`, handling around lines 1139-1152), and raises a temporary connection error instead of clearing tokens and forcing a new sign-in. A new interactive sign-in is not blocked by an old `Retry-After`.
+- **`tools/list` timeout is per page.** `_list_all_tools` (`tools/mcp/connection.py:1341-1349`) passes the server's `connect_timeout` to each page in `_paginate_full_list` (line 1554), so an unanswered page no longer holds the server forever while a long but responsive list can complete.
+- **Redirect and registration handling.** The pre-connect client uses `follow_redirects=False` (`tools/mcp/transport.py:152`) and the redirect header stripper in `tools/mcp/errors.py:411-449`; a connection check no longer follows a server redirect with configured API-key headers. An HTML registration error is reduced to a sentence naming the status and likely setting (`_plain_registration_error`, `tools/mcp/auth/coordinator.py:167`).
+- **Lost replies on writes are explicit.** `tools/mcp/lost_reply.py:11-42` defines the message and `reply_lost`: a write-capable tool call that was sent and whose reply timed out, closed, or broke now returns `outcome_uncertain` instead of a generic failure, whether the failure arrives directly, after a stdio-child exit, after an auth reconnect, or after interruption by a new user message (`tools/mcp/handlers.py:420-465` and `850-864`). Hermes does not resend it. A pending approval or other server-written error answer is not classified as a lost reply. This sharpens the §3 statement that an ambiguous MCP write is not replayed.
+
+### Cron transient-provider retry and origin
+
+A recurring cron job that reached zero completed model calls and ended with a transient provider verdict now joins the unreachable-model ladder. `cron/unreachable_retry.py:1-33` and `44-56` define the classes: `server_error`, `overloaded`, and `timeout` use retries after 5, 15, and 30 minutes; a locked session store uses 1 and 5 minutes. The scheduler attaches the classified failure reason through `failed_turn_error` (`cron/unreachable_retry.py:82`, called from `cron/scheduler.py:1980-1994`), and `is_model_unreachable_failure` (line 90) treats those verdicts like a pre-connection network failure only when no model call completed. Rate limits remain with the quota hold; auth, billing, and policy refusals never retry. A pending retry suppresses the failure notice, and `cron.retry_unreachable: false` disables the ladder. Separately, editing a job from inside a cron run now preserves a stored `origin` delivery target instead of replacing it with the run's target (commit `6feba90462a`, `fix(cron): keep a job's own origin when editing it from a cron run`).
+
+### Memory review, search masking, and Manager work
+
+- `MemoryStore.preview_pending_operations` (`tools/memory_tool_store.py:819-843`) resolves a staged write against live entries without committing, producing before/after text, whether the matched entry is still current, and whether the operation is stale. `_preview_pending_operation` (line 309) applies the same single-span patch semantics as the applier; malformed legacy payloads are coerced through `_as_text` (line 35) so one bad pending record cannot break the review list. Desktop gained an interactive review dialog for `/memory pending` (commit `fd982e4d70c`).
+- With an external memory provider, the end-of-turn secret scrub now runs on a separate thread against a copy of the transcript and reuses the previous turn's result for unchanged strings (`agent/memory_manager.py:51-60`, `sync_all` at line 583; commit `a40f6b7edc3`). A later read or write waits for the previous scrub and gives the queued provider call back up to two seconds; a provider that hangs costs that wait once. The default file memory store and the `memory_tool` API are unchanged.
+- `tools/session_search_tool.py` gained a reusable derived-text redaction cache (`DerivedTextCache`, `_redact_tool_calls` at line 316, `_redact_derived_value` at line 333) and now bounds repeated pattern scans while rechecking live profile masking rules. It still makes no model call.
+
+### Skills, file tools, and checkpoints
+
+- The Skill risk scanner now marks code that unpacks base64 and then evaluates the result as a high `packed_code_exec` finding. `tools/skills_guard.py:1059` tracks a variable assigned unpacked data while its enclosing block is open, and `_packed_code_findings` at line 1078 reports it; this blocks a community install unless the user forces it (`30b749250ee`, with follow-ups `1acd2f9455f` and `8769918a1c2`). Hub bundles also drop shipped Python bytecode files.
+- Guarded file-write approvals now render a redacted diff preview before truncating (`tools/builtin/files/guards.py:346` `_file_diff`, line 354 `_protected_instruction_preview`, line 415 `_request_protected_instruction_approval`). Single-line edit anchors that do not match the exact tokens now fail loudly instead of passing through a similarity fallback (`c748744f910`, `e4a3f5a3029`), and a failed write removes its temporary file (`ba5fa98e634`).
+- File checkpoints gained per-file history. `CheckpointedFile` in `agent/checkpoints/file_versions.py:76-219` lists retained versions (`versions` at line 125), reads a blob (`content` at line 152), and restores one version (`restore` at line 180) after refusing if the file changed since the comparison or its current bytes are not proved to be in a checkpoint (`_refuse_changed` at line 208). The gateway exposes these as `rollback.file_history` and `rollback.file_restore` (commit `c6fd00de99b`); whole-workspace restore is unchanged.
+
+### Persistence, performance, and test evidence
+
+- The SQLite schema version remains 35 (`persistence/sqlite/_schema_ddl.py:129`). The DDL diff is additive: `sessions.turn_started_at`, `session_admissions.started_at`, partial indexes for open admissions and worker executions, and reply-hold machinery; `READER_OPTIONAL_COLUMNS` at line 133 lets a read-only open tolerate those columns before the gateway reconciles. Older lineage reads still work, but the new in-place compaction means new compaction events no longer create a child session id.
+- Several hot paths lost work without changing contracts: settled plain tool batches take a fast path validated from the rows themselves (`session_rules/plain_batches.py:25` `plain_run_end`), request tool arrays and keep-alive payloads are copied more cheaply (`9d4ffba920e`), and opening or reading a long chat avoids repeated full-history reads. These are performance changes, not new semantics.
+- 662 files under `tests/` changed or were added in the interval. Examples tied to the changes here include `tests/agent/compaction/` property tests, `tests/tools/test_skills_guard.py`, `tests/agent/test_vision_tool_image_replay.py`, `tests/agent/test_memory_sync_off_turn_thread.py`, and the MCP hook/sign-in tests. They were not executed for this reading.
+
+The strongest conclusions of the first reading still hold: one synchronous turn loop with separate model-stop, turn-end, and task-completion meanings; an enforced approval and tool-dispatch boundary; compaction guards that treat repeated no-evidence work as a stop signal; and explicit uncertain-effect states that are not silently retried. The changes above mostly move compaction into a package, harden approval and MCP security, and extend recovery for provider outages and file-level restores rather than replacing those mechanisms.
+
+Pinned links for this reading: [compaction package](https://github.com/NousResearch/hermes-agent/tree/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/agent/compaction), [compaction policy](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/agent/compaction/prepared_compaction.py), [in-place switch](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/agent/compaction/_in_place.py), [shell-hook consent](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/agent/shell_hooks/consent.py), [shell-hook runner](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/agent/shell_hooks/runner.py), [MCP coordinator](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/tools/mcp/auth/coordinator.py), [MCP handlers](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/tools/mcp/handlers.py), [MCP lost reply](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/tools/mcp/lost_reply.py), [cron retry](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/cron/unreachable_retry.py), [memory store](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/tools/memory_tool_store.py), [Skill guard](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/tools/skills_guard.py), [file versions](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/agent/checkpoints/file_versions.py), [image replay](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/agent/image_replay.py), [schema DDL](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/persistence/sqlite/_schema_ddl.py), and the [developer guide on context compression](https://github.com/NousResearch/hermes-agent/blob/33737fd36bc0ccf8ad97813dcf7e4f0fb78a038c/apps/docs/content/en/developer-guide/context-compression-and-caching.md).

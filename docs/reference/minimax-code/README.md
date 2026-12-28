@@ -57,3 +57,5 @@ MiniMax records which Skills a conversation has loaded and can use that record t
 MiniMax Code’s [MCP module](https://github.com/MiniMax-AI/minimax-code/tree/main/packages/agent-modules/mcp/src/runtime) pools SDK connections and manages transport and name assignment. Its stdio adapter starts with the host environment and merges server settings. The [local runtime service](https://github.com/MiniMax-AI/minimax-code/tree/main/packages/local-runtime-v2/src/service/mcp) resolves project and session configuration and maps server tools to runtime names.
 
 Rill uses [Pi’s standalone client](../pi/README.md#local-mcp-client) with a fresh process per turn, one launch configuration and a small explicit environment. This costs one handshake and discovery per turn and leaves no idle server to manage across sessions.
+
+The [technical report note](technical-report.md) summarizes arXiv:2612.13801 and checks its efficiency claims and mechanisms against this checkout.
