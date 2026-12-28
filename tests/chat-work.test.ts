@@ -73,12 +73,14 @@ test("chat starts with branded wide and narrow layouts, shows truthful state, an
   assert.match(wide, /Enter send · Ctrl\+J newline/);
   assert.match(wide, /~\/knowledge/);
   assert.match(wide, /Read-only/);
-  assert.match(wide, /Tools: echo, read/);
-  assert.match(wide, /Model: deepseek\/deepseek-flash/);
-  assert.match(wide, /Reasoning: default \(supports low, high, max\)/);
-  assert.match(wide, /Context window \d+% left · input budget \d+% left/);
-  assert.match(wide, /Session: new/);
-  assert.match(wide, /Suggestions: off/);
+  assert.doesNotMatch(wide, /Session:|Tools:|Turn tokens:|Suggestions:/);
+  const details = await pane.status(/Suggestions: off/);
+  assert.match(details, /Tools: echo, read/);
+  assert.match(details, /Model: deepseek\/deepseek-flash/);
+  assert.match(details, /Reasoning: default \(supports low, high, max\)/);
+  assert.match(details, /Context window \d+% left · input budget \d+% left/);
+  assert.match(details, /Session: new/);
+  assert.match(details, /Suggestions: off/);
   assert.doesNotMatch(wide, /⎇|Full access/);
 
   pane.resize(34, 24);
@@ -102,7 +104,7 @@ test("chat starts with branded wide and narrow layouts, shows truthful state, an
   const plain = plainRun.start("plain", ["--model", deepseek, "--no-suggestions"]);
   const plainScreen = await plain.waitFor(/Rill[\s\S]*Ready/);
   assert.match(plainScreen, /Read-only/);
-  assert.match(plainScreen, /Tools: echo, read/);
+  assert.doesNotMatch(plainScreen, /Tools:/);
   plain.send("/exit");
   await plain.waitFor(/Terminal restored, exit 0/);
 });
@@ -120,7 +122,9 @@ test("chat status shows git branch, detached head, launch grants and model reaso
     "--model", deepseek, "--allow-write", "--allow-bash", "node check.mjs",
     "--allow-bash", "echo extra", "--no-suggestions",
   ]);
-  const started = await pane.waitFor(/⎇ main[\s\S]*Write enabled/);
+  pane.resize(135, 34);
+  await pane.waitFor(/⎇ main.*Write enabled · Bash allowed/);
+  const started = await pane.status(/Tools: echo, read, write, edit, bash/);
   assert.match(started, /~\/knowledge/);
   assert.match(started, /Bash allowed \(node check\.mjs, echo extra\)/);
   assert.match(started, /Tools: echo, read, write, edit, bash/);
@@ -140,7 +144,8 @@ test("chat status shows git branch, detached head, launch grants and model reaso
   pane.keys("Enter");
   await pane.waitFor(/history to opencode-go on the next turn/);
   pane.keys("Down", "Enter");
-  const switched = await pane.waitFor(/Model: opencode-go\/grok-4\.7/);
+  await pane.waitFor(/Grok 4\.7 · Effort default/);
+  const switched = await pane.status(/Model: opencode-go\/grok-4\.7/);
   assert.match(switched, /Reasoning: default \(supports low, medium, high, xhigh\)/);
   assert.match(switched, /Context window \d+% left · input budget \d+% left/);
   assert.equal(run.requests().filter(request => request.kind === "turn").length, 1);
@@ -149,30 +154,30 @@ test("chat status shows git branch, detached head, launch grants and model reaso
 });
 
 test("chat recalculates context status after compaction, a new conversation and session restore", { skip: !hasTmux }, async t => {
-  const run = scripted(t, { RILL_CONTEXT_WINDOW: "4096" });
+  const run = scripted(t, { RILL_CONTEXT_WINDOW: "4800" });
   const older = "OLDER_RECORD " + "blue ".repeat(1580).trim();
   const initial = run.model(run.workspace, "--new-session", older);
   assert.equal(initial.status, 0, initial.stderr);
   const id = JSON.parse(initial.stderr).sessionId;
   const pane = run.start("context", ["--session", id, "--no-suggestions"]);
-  const beforeScreen = await pane.waitFor(/Context window (\d+)% left · input budget (\d+)% left/);
+  const beforeScreen = await pane.status(/Context window (\d+)% left · input budget (\d+)% left/);
   assert.match(beforeScreen, /Turn tokens: 6/);
   const before = beforeScreen.match(/Context window (\d+)% left · input budget (\d+)% left/)!;
+  assert.match(beforeScreen, new RegExp(`Context ${before[2]}% left`));
 
   pane.paste("COMPACT " + "red ".repeat(750).trim());
   pane.keys("Enter");
   await pane.waitFor(/Compacting earlier turns/);
   run.release("summary");
-  const afterScreen = await pane.waitFor(/Compacted earlier turns[\s\S]*Ready[\s\S]*Turn tokens: 12 \(in 8, out 4\)/);
-  const after = afterScreen.match(/Context window (\d+)% left · input budget (\d+)% left/)!;
+  await pane.waitFor(/Compacted earlier turns[\s\S]*Ready/);
+  const afterScreen = await pane.status(/Turn tokens: 12 \(in 8, out 4\)/);
+  const after = [...afterScreen.matchAll(/Context window (\d+)% left · input budget (\d+)% left/g)].at(-1)!;
   assert.ok(Number(after[1]) > Number(before[1]), `${after[1]} > ${before[1]}`);
   assert.ok(Number(after[2]) > Number(before[2]), `${after[2]} > ${before[2]}`);
+  assert.match(afterScreen, new RegExp(`Context ${after[2]}% left`));
 
   pane.send("/new");
-  const fresh = await waitUntil(() => {
-    const screen = pane.screen();
-    return /Session: new/.test(screen) && /Turn tokens: —/.test(screen) ? screen : undefined;
-  }, "New conversation status") as string;
+  const fresh = await pane.status(/Session: new[\s\S]*Turn tokens: —/);
   const freshContext = fresh.match(/Context window (\d+)% left · input budget (\d+)% left/)!;
   assert.ok(Number(freshContext[1]) >= Number(after[1]));
   assert.ok(Number(freshContext[2]) >= Number(after[2]));
@@ -180,7 +185,7 @@ test("chat recalculates context status after compaction, a new conversation and 
   await pane.waitFor(/Terminal restored, exit 0/);
 
   const restored = run.start("context-restore", ["--session", id, "--no-suggestions"], run.home);
-  const restoredScreen = await restored.waitFor(new RegExp(`Session: ${id}[\\s\\S]*Turn tokens: 12`));
+  const restoredScreen = await restored.status(new RegExp(`Session: ${id}[\\s\\S]*Turn tokens: 12`));
   const restoredContext = restoredScreen.match(/Context window (\d+)% left · input budget (\d+)% left/)!;
   assert.equal(Number(restoredContext[1]), Number(after[1]));
   assert.equal(Number(restoredContext[2]), Number(after[2]));
@@ -198,7 +203,7 @@ test("suggested next messages appear after a successful turn and Tab only fills 
   assert.match(shown, /› Check the next detail/);
   const requests = await waitForRequests(run, list => list.some(request => request.kind === "suggestion"));
   const suggestion = requests.find(request => request.kind === "suggestion");
-  const id = sessionId(shown);
+  const id = run.sessionFiles()[0].slice(-42, -6);
   assert.deepEqual(suggestion.tools, []);
   assert.equal(suggestion.messages.length, 1);
   assert.match(String(suggestion.messages[0].content), /You suggest the next message/);
@@ -259,7 +264,6 @@ test("suggestions yield to typing, slash completion and menus, and can be turned
   assert.doesNotMatch(pane.screen(), /Suggested next message · Tab accept/);
 
   pane.send("/suggestions off");
-  await pane.waitFor(/Suggestions: off/);
   await pane.waitFor(/Suggested next messages are off/);
   const beforeOffTurn = run.requests().length;
   pane.send("OFF TURN");
@@ -316,7 +320,7 @@ test("failed, timed-out and tool-like suggestions stay silent and do not change 
   assert.doesNotMatch(pane.screen(), /Suggested next message · Tab accept|Tool write/);
   const requests = run.requests();
   assert.ok(requests.filter(request => request.kind === "suggestion").every(request => request.tools.length === 0));
-  const id = sessionId(pane.screen());
+  const id = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
   assert.ok(!JSON.stringify(run.entries(id)).includes("SUGGESTION TOOL"));
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
@@ -331,7 +335,7 @@ test("late suggestions are rejected after a new turn, session switch and model s
   pane.send("TURN ONE");
   await pane.waitFor(/ACK TURN/);
   await waitForRequests(run, list => list.some(request => request.kind === "suggestion"));
-  const id = sessionId(pane.screen());
+  const id = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
   const lockFree = run.model(run.workspace, "--session", id, "--model", deepseek, "LOCKFREE");
   assert.equal(lockFree.status, 0, lockFree.stderr);
 
@@ -350,7 +354,7 @@ test("late suggestions are rejected after a new turn, session switch and model s
   await pane.waitFor(/ACK TURN/);
   await waitForRequests(run, list => list.filter(request => request.kind === "suggestion").length >= 3);
   pane.send("/new");
-  await pane.waitFor(/Session: new/);
+  await pane.status(/Session: new/);
   run.release();
   await setTimeout(180);
   assert.doesNotMatch(pane.screen(), /STALE_SUGGESTION|Suggested next message · Tab accept/);
@@ -367,11 +371,11 @@ test("late suggestions are rejected after a new turn, session switch and model s
   pane.keys("Enter");
   await pane.waitFor(/history to opencode-go on the next turn/);
   pane.keys("Down", "Enter");
-  await pane.waitFor(/Model: opencode-go\/grok-4\.7/);
+  await pane.waitFor(/Grok 4\.7 · Effort default/);
   run.release();
   await setTimeout(180);
   assert.doesNotMatch(pane.screen(), /STALE_SUGGESTION|Suggested next message · Tab accept/);
-  assert.match(pane.screen(), /Model: opencode-go\/grok-4\.7/);
+  assert.match(pane.screen(), /Grok 4\.7 · Effort default/);
   const requests = run.requests();
   assert.ok(requests.filter(request => request.kind === "suggestion").every(request => request.tools.length === 0));
   assert.ok(!JSON.stringify(run.entries(id)).includes("STALE_SUGGESTION"));
@@ -389,12 +393,12 @@ console.log('check-ok');
   const pane = run.start("work", [
     "--model", deepseek, "--allow-write", "--allow-bash", "node check.mjs", "--no-suggestions",
   ]);
-  await pane.waitFor(/Write enabled/);
-  await pane.waitFor(/Tools: echo, read, write, edit, bash/);
+  await pane.waitFor(/Write enabled|Write\+Bash/);
+  await pane.status(/Tools: echo, read, write, edit, bash/);
   pane.send("EDIT CHECK");
   // The final text can stream before the harness saves the turn and publishes its session ID.
-  const edited = await pane.waitFor(/Tool edit · Succeeded[\s\S]*Tool bash · Succeeded \(exit 0\)[\s\S]*Edited and checked: check-ok[\s\S]*Ready/);
-  const id = sessionId(edited);
+  await pane.waitFor(/Tool edit · Succeeded[\s\S]*Tool bash · Succeeded \(exit 0\)[\s\S]*Edited and checked: check-ok[\s\S]*Ready/);
+  const id = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
   const independent = spawnSync("node", ["check.mjs"], { cwd: run.workspace, encoding: "utf8" });
   assert.equal(independent.status, 0, independent.stderr);
@@ -410,7 +414,7 @@ console.log('check-ok');
 
   const beforeResume = run.requests().length;
   const resumed = run.start("no-grants", ["--session", id, "--no-suggestions"]);
-  const readOnly = await resumed.waitFor(/Session: /);
+  const readOnly = await resumed.status(/Session: /);
   assert.match(readOnly, /Read-only/);
   assert.match(readOnly, /Tools: echo, read/);
   assert.doesNotMatch(readOnly, /Write enabled|Bash allowed/);
@@ -434,7 +438,7 @@ test("chat shows failed checks and denied commands, and a provider failure after
   const pane = run.start("outcomes", [
     "--model", deepseek, "--allow-write", "--allow-bash", "exit 7", "--no-suggestions",
   ]);
-  await pane.waitFor(/Write enabled/);
+  await pane.waitFor(/Write enabled|Write\+Bash/);
   pane.send("BAD BASH");
   const failed = await pane.waitFor(/Tool bash · Failed \(exit 7\)[\s\S]*A tool failed or was denied/);
   assert.match(failed, /Ready/);

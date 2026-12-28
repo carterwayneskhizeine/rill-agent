@@ -19,7 +19,7 @@ export function piAdapter(thinking?: string) {
       const selected = findModel(models, model);
       if (!selected) return;
       return {
-        contextWindow: selected.contextWindow, maxTokens: selected.maxTokens,
+        name: selected.name, contextWindow: selected.contextWindow, maxTokens: selected.maxTokens,
         reasoning: selected.reasoning, thinkingLevels: getSupportedThinkingLevels(selected),
       };
     },

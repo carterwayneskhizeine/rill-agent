@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { sep } from "node:path";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { basename, sep } from "node:path";
+import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ContextSnapshot } from "../../agent/src/context.ts";
 import type { McpStatus } from "../../agent/src/mcp.ts";
 import type { ProjectInstructions } from "../../agent/src/resources.ts";
@@ -19,7 +19,8 @@ export interface ChatStatus {
   mcp?: McpStatus;
   workspace: string;
   branch?: string;
-  permissions: string;
+  write: boolean;
+  commands: readonly string[];
   tools: readonly string[];
   model: string;
   thinking?: string;
@@ -115,56 +116,61 @@ export function formatContext(snapshot?: ContextSnapshot) {
   return `Context window ${windowLeft} left · input budget ${inputLeft} left`;
 }
 
-export function statusLines(status: ChatStatus, width: number) {
-  if (width < 90) {
-    const inner = Math.max(1, width - 2);
-    const fit = (text: string) => truncateToWidth(text.replace(control, " "), inner, "…");
-    const pair = (left: string, right: string) => {
-      const remaining = inner - visibleWidth(right) - 3;
-      return remaining < 5 ? fit(right) : truncateToWidth(left.replace(control, " "), remaining, "…") + " · " + right;
-    };
-    const level = status.capabilities?.reasoning ? status.thinking ?? "default" : "unsupported";
-    const scope = status.permissions.split(" (")[0];
-    const model = width < 60 ? status.model.slice(status.model.indexOf("/") + 1) : status.model;
-    const budget = status.context?.inputPercentLeft;
-    const rows = [
-      pair(displayPath(status.workspace), scope),
-      pair(model, "Thinking: " + level),
-      pair("Tools: " + status.tools.join(", "), status.turn?.usage ? "Turn tokens: " + status.turn.usage.total :
-        "Suggestions: " + (status.suggestions ? "on" : "off")),
-      pair("Session: " + (status.session?.slice(0, 8) ?? "new"), status.selectedSkill ? "Skill: " + status.selectedSkill.replace(control, " ") :
-        "Skills: " + (status.skills ?? 0) + (budget === undefined ? "" : " · " + budget + "% left")),
-    ];
-    return rows.map(row => " " + row);
-  }
-  const first = [
-    displayPath(status.workspace),
-    ...(status.branch ? [`⎇ ${status.branch}`] : []),
-    status.permissions,
-    `Session: ${status.session ?? "new"}`,
-  ].join(" │ ");
+export function statusReport(status: ChatStatus) {
   const reasoning = reasoningSummary(status.capabilities, status.thinking);
-  const modelLine = `Model: ${status.model}${reasoning ? ` · ${reasoning}` : ""}`;
-  const contextLine = formatContext(status.context);
-  const second = [
-    ...wrapTextWithAnsi(modelLine, Math.max(1, width - 2)).map(part => " " + part),
-    ...wrapTextWithAnsi(contextLine, Math.max(1, width - 2)).map(part => " " + part),
+  return [
+    [displayPath(status.workspace), status.branch && `⎇ ${status.branch}`,
+      permissionSummary(status.write, status.commands)].filter(Boolean).join(" │ "),
+    `Session: ${status.session ?? "new"}`,
+    [`Model: ${status.model}`, reasoning].filter(Boolean).join(" · "),
+    formatContext(status.context),
+    [`Tools: ${status.tools.join(", ") || "none"}`, formatTurn(status.turn),
+      `Suggestions: ${status.suggestions ? "on" : "off"}`].join(" │ "),
+    [formatProjectInstructions(status.projectInstructions), `Skills: ${status.skills ?? 0}`,
+      ...(status.mcp ? [`MCP: ${status.mcp.server} · ${status.mcp.state} · ${status.mcp.tools.length} tool(s)`] : []),
+      ...(status.selectedSkill ? [`Selected Skill: ${status.selectedSkill}`] : [])].join(" │ "),
+  ].map(cleanStatus).join("\n");
+}
+
+function cleanStatus(value: string) {
+  return stripTerminalSequences(value).replace(control, " ").replace(/[\u202a-\u202e\u2066-\u2069]/g, "");
+}
+
+export function statusLines(status: ChatStatus, width: number) {
+  if (width < 2) return [];
+  const inner = width - 1;
+  const divider = " │ ";
+  const path = cleanStatus(displayPath(status.workspace));
+  const branch = status.branch ? `⎇ ${cleanStatus(status.branch)}` : undefined;
+  const bash = status.commands.length > 0;
+  const permissions = [status.write ? "Write enabled" : "Read-only",
+    bash && "Bash allowed", status.mcp && "MCP"].filter(Boolean).join(" · ");
+  const shortPermissions = [status.write ? "Write" : "Read-only",
+    bash && "Bash", status.mcp && "MCP"].filter(Boolean).join("+");
+  const name = cleanStatus(status.capabilities?.name ?? status.model.split("/").at(-1)!);
+  const effort = status.capabilities?.reasoning ? status.thinking ?? "default" : "off";
+  const percent = status.context?.inputPercentLeft;
+  const context = percent === undefined ? "Context unknown" : `Context ${percent}% left`;
+  const model = `✦ ${name} · Effort ${effort}`;
+  const fit = (line: string, limit = inner) => truncateToWidth(line, limit, "…");
+  const fits = (line: string) => visibleWidth(line) <= inner;
+
+  const full = [path, branch, permissions, model, context].filter(Boolean).join(divider);
+  if (fits(full)) return [" " + full];
+  const withoutBranch = [path, permissions, model, context].join(divider);
+  if (fits(withoutBranch)) return [" " + withoutBranch];
+
+  const compactPath = path.includes("/") ? "…/" + basename(path) : path;
+  const shortModel = `${name} · ${effort}`;
+  const shortContext = `Ctx ${percent === undefined ? "?" : percent + "%"}`;
+  const tail = [shortPermissions, shortModel, shortContext].join(divider);
+  const pathRoom = inner - visibleWidth(divider + tail);
+  if (pathRoom >= 5) return [" " + fit(compactPath, pathRoom) + divider + tail];
+
+  const first = divider + shortPermissions;
+  const second = ` · ${effort}` + divider + shortContext;
+  return [
+    " " + fit(fit(compactPath, Math.max(0, inner - visibleWidth(first))) + first),
+    " " + fit(fit(name, Math.max(0, inner - visibleWidth(second))) + second),
   ];
-  if (visibleWidth(modelLine + " │ " + contextLine) <= width - 2) {
-    second.splice(0, second.length,
-      ...wrapTextWithAnsi(`${modelLine} │ ${contextLine}`, Math.max(1, width - 2)).map(part => " " + part));
-  }
-  const third = [
-    `Tools: ${status.tools.map(tool => tool.replace(control, " ")).join(", ") || "none"}`,
-    formatTurn(status.turn),
-    `Suggestions: ${status.suggestions ? "on" : "off"}`,
-  ].join(" │ ");
-  const fourth = [
-    formatProjectInstructions(status.projectInstructions),
-    `Skills: ${status.skills ?? 0}`,
-    ...(status.mcp ? [`MCP: ${status.mcp.server} · ${status.mcp.state} · ${status.mcp.tools.length} ${status.mcp.tools.length === 1 ? "tool" : "tools"}`] : []),
-    ...(status.selectedSkill ? [`Selected Skill: ${status.selectedSkill.replace(control, " ")}`] : []),
-  ].join(" │ ");
-  const wrap = (line: string) => wrapTextWithAnsi(line.replace(control, " "), Math.max(1, width - 2)).map(part => " " + part);
-  return [...wrap(first), ...second, ...wrap(third), ...wrap(fourth)];
 }

@@ -71,7 +71,8 @@ test("restart, switch sessions and switch providers without inheriting instructi
   assert.notEqual(fresh.sessionId, id);
   assert.equal(fresh.model, "deepseek/deepseek-flash");
   assert.deepEqual(requests().at(-1).tools, ["echo"]);
-  assert.deepEqual(requests().at(-1).messages.map((m: { content: string }) => m.content), ["current rules", "unrelated"]);
+  assert.match(requests().at(-1).messages[0].content, /^You are Rill[\s\S]*current rules$/);
+  assert.deepEqual(requests().at(-1).messages.slice(1).map((m: { content: string }) => m.content), ["unrelated"]);
 
   const resumed = run("ok", 0, "--session", id, "what changed?");
   assert.equal(resumed.sessionId, id);
@@ -84,7 +85,7 @@ test("restart, switch sessions and switch providers without inheriting instructi
   const messages = request.messages;
   assert.deepEqual(messages.map((m: { role: string }) => m.role),
     ["system", "user", "assistant", "tool", "assistant", "user"]);
-  assert.equal(messages[0].content, "current rules");
+  assert.match(messages[0].content, /^You are Rill[\s\S]*Additional instructions:\ncurrent rules$/);
   assert.equal(messages[1].content, "private prompt");
   assert.equal(messages[2].tool_calls[0].function.name, "write");
   assert.equal(messages[3].tool_call_id, messages[2].tool_calls[0].id);
@@ -160,8 +161,8 @@ test("provider errors and incomplete calls stay out of the next request", t => {
   assert.doesNotMatch(saved, /first-key|sample.txt|private prompt/);
   assert.match(saved, /"reason":"error"/);
   run("ok", 0, "--session", sessionId, "after");
-  assert.deepEqual(requests().at(-1).messages.map((m: { content: string }) => m.content),
-    ["current rules", "before", "first second", "after"]);
+  assert.deepEqual(requests().at(-1).messages.slice(1).map((m: { content: string }) => m.content),
+    ["before", "first second", "after"]);
 });
 
 test("denials remain paired on resume and the next turn has its own outcome", t => {
@@ -234,7 +235,7 @@ test("compact prior turns once and restore the summary and recent tool pair afte
   assert.equal(summary.session, id);
   assert.deepEqual(summary.tools, []);
   assert.match(JSON.stringify(summary.messages), /OLDER_RECORD/);
-  assert.doesNotMatch(JSON.stringify(summary.messages), /EXCLUDED|RECENT|CURRENT_GOAL|old rules/);
+  assert.doesNotMatch(JSON.stringify(summary.messages), /EXCLUDED|RECENT|CURRENT_GOAL|old rules|You are Rill/);
   assert.equal(summary.maxTokens, report.compaction.outputLimit);
   assert.ok(report.compaction.inputTokens + summary.maxTokens <= 4096);
   assert.equal(next.maxTokens, report.context.outputLimit);
@@ -247,7 +248,7 @@ test("compact prior turns once and restore the summary and recent tool pair afte
   assert.equal(resumed.compaction, undefined);
   for (const request of [next, requests().at(-1)]) {
     assert.deepEqual(request.tools, ["echo"]);
-    assert.equal(request.messages[0].content, "current rules");
+    assert.match(request.messages[0].content, /^You are Rill[\s\S]*Additional instructions:\ncurrent rules$/);
     assert.equal(request.messages[1].role, "user");
     assert.match(JSON.stringify(request.messages[1].content), /HISTORICAL_RULES/);
     assert.equal(request.messages[2].content, "RECENT");
@@ -306,7 +307,7 @@ test("failed summaries stop without replacing history or replaying unanswered pr
     ["summaryFull", /still exceeds/],
   ] as const) {
     const before = requests().length;
-    const prompt = "UNANSWERED " + (scenario === "summaryFull" ? "x".repeat(7900) : scenario);
+    const prompt = "UNANSWERED " + (scenario === "summaryFull" ? "x".repeat(6500) : scenario);
     const report = run(scenario, scenario === "summaryCancel" ? 130 : 1, "--session", sessionId, prompt);
     assert.match(report.compaction.error, error);
     assert.equal(report.modelCalls, 1);

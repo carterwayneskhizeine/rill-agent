@@ -1,3 +1,4 @@
+import { buildTurnSystemPrompt } from "../../agent/src/system-prompt.ts";
 import { readMcpConfig, type McpConfig, type McpStatus } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
 import { createInitialSystemMessage } from "@earendil-works/pi-ai";
@@ -12,7 +13,7 @@ import {
   type SessionView, type TurnMetrics,
 } from "../../agent/src/session.ts";
 import {
-  buildTurnSystemPrompt, loadSkillBody, loadTurnResources, type DiscoveredSkill, type TurnResources,
+  loadSkillBody, loadTurnResources, type DiscoveredSkill, type TurnResources,
 } from "../../agent/src/resources.ts";
 import { createSkillTool } from "../../agent/src/skill-tool.ts";
 import { suggestNextMessage } from "../../agent/src/suggestion.ts";
@@ -22,7 +23,7 @@ import type { TokenUsage } from "../../ai/src/model.ts";
 import { piAdapter } from "../../ai/src/pi-model.ts";
 import { ChatView, commands } from "./chat-view.ts";
 import {
-  displayPath, formatProjectInstructions, permissionSummary, readGitBranch, type ChatStatus, type TurnStatus,
+  displayPath, formatProjectInstructions, readGitBranch, statusReport, type ChatStatus, type TurnStatus,
 } from "./status.ts";
 
 const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--mcp-config FILE] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
@@ -96,7 +97,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   const shutdown = new AbortController();
 
   const selectedModel = () => selectModel(override, session?.savedModel);
-  const workspace = { root: access.root, path };
+  const workspace = { root: access.root, path, write: access.write };
   let mcpStatus: McpStatus | undefined = mcp && { server: mcp.name, state: "idle", tools: [] };
   let mcpDeclarations: ReturnType<typeof turnToolDeclarations> = [];
   let resources: TurnResources = loadTurnResources({ workspace, trustProject });
@@ -123,7 +124,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     const selected = pendingSkill ? { skill: pendingSkill.info, body: pendingSkill.body } : undefined;
     const harness = [...skillTools(pendingSkill?.info.name), ...historyTools(session?.summary)];
     const system = createInitialSystemMessage(
-      buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected, path),
+      buildTurnSystemPrompt(current, resources, selected, workspace),
       [...turnToolDeclarations(access.tools, harness), ...mcpDeclarations],
     );
     const history = sessionHistory({
@@ -134,7 +135,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     ) : undefined;
     const status: ChatStatus = {
       thinking: adapter.thinking(), workspace: path, ...(branch === undefined ? {} : { branch }),
-      permissions: permissionSummary(access.write, access.commands),
+      write: access.write, commands: access.commands,
       tools: toolNames(access.tools, harness), model: current, ...(capabilities ? { capabilities } : {}),
       ...(context ? { context } : {}), ...(session ? { session: session.id } : {}),
       ...(turn ? { turn } : {}), suggestions: suggestionsEnabled,
@@ -142,6 +143,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       ...(pendingSkill ? { selectedSkill: pendingSkill.info.name } : {}),
     };
     view.setStatus(status);
+    return status;
   }
 
   function invalidateSuggestion() {
@@ -485,6 +487,10 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       } else {
         view.notice(suggestionStatus());
       }
+    } else if (command === "/status" && !args.length) {
+      refreshResources();
+      branch = readGitBranch(path);
+      view.notice(statusReport(updateStatus()));
     } else if (command === "/mcp" && !args.length) {
       if (!mcp || !mcpStatus) view.notice("MCP disabled.");
       else view.notice([

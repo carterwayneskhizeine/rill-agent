@@ -74,7 +74,7 @@ globalThis.fetch = async (url, init) => {
   if (request.headers.get("authorization") !== "Bearer " + key ||
       (openCode && !request.headers.get("x-opencode-session")) ||
        (process.env.SCENARIO === "echo" && (body.messages[0].role !== "system" ||
-         body.messages[0].content !== "synthetic rules")) ||
+         !body.messages[0].content.endsWith("Additional instructions:\nsynthetic rules"))) ||
        (!process.env.CAPTURE &&
         body.messages.find((message: { role: string }) => message.role === "user")?.content !== "private prompt")) {
     throw new Error("Unexpected request");

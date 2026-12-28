@@ -45,9 +45,10 @@ test("OpenCode Go chat reads synthetic notes and recalls their values across a r
   const start = performance.now();
 
   const pane = run.start("live", ["--model", opencode, "--no-suggestions"], run.otherCwd, trace("start.trace"));
-  await pane.waitFor(/Tools: echo, read/);
+  await pane.status(/Tools: echo, read/);
   pane.send("请用 read 读取 release.md 并只回答里面的部署代码。请不要猜。");
-  const first = await pane.waitFor(/MAPLE-2046[\s\S]*Ready[\s\S]*Turn tokens: [1-9]\d*/, wait);
+  await pane.waitFor(/MAPLE-2046[\s\S]*Ready/, wait);
+  const first = await pane.status(/Turn tokens: [1-9]\d*/);
   assert.match(first, /Tool read · Succeeded/);
   const id = sessionId(first);
 
@@ -62,12 +63,12 @@ test("OpenCode Go chat reads synthetic notes and recalls their values across a r
   pane.keys("Enter");
   await pane.waitFor(/不要重新读文件[^\n]*\n[^]*?北岸组[^]*?MAPLE-2046[^]*?Ready/, wait);
   pane.resize(68, 21);
-  await pane.waitFor(/Tools: echo, read.*Turn tokens:/);
+  await pane.waitFor(/Read-only[\s\S]*(?:Ctx|Context) \d+%/);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 
   const resumed = run.start("resume", ["--session", id, "--no-suggestions"], run.home, trace("resume.trace"));
-  await resumed.waitFor(/Model: opencode-go\/deepseek-v4.1-flash/);
+  await resumed.waitFor(/DeepSeek V4\.1 Flash 1214/);
   resumed.send("From the saved conversation, give the exact deployment code and team name again, in that order. Do not read any files.");
   await resumed.waitFor(/in that order\.[\s\S]*MAPLE-2046[\s\S]*北岸组[\s\S]*Ready/, wait);
   resumed.send("/exit");
@@ -120,8 +121,8 @@ console.log('check-ok');
     "--model", opencode, "--allow-write", "--allow-bash", "node check.mjs",
   ], run.otherCwd, trace("work.trace"));
   pane.resize(105, 60);
-  await pane.waitFor(/Write enabled/);
-  const started = await pane.waitFor(/Bash allowed \(node check\.mjs\)/);
+  await pane.waitFor(/Write enabled|Write\+Bash/);
+  const started = await pane.status(/Bash allowed \(node check\.mjs\)/);
   assert.match(started, /Tools: echo, read, write, edit, bash/);
   assert.match(started, /Model: opencode-go\/deepseek-v4\.1-flash/);
   assert.match(started, /Reasoning: default \(supports low, high, max\)/);
@@ -137,12 +138,12 @@ console.log('check-ok');
   assert.equal(independent.stdout.trim(), "check-ok");
 
   const suggestionScreen = await pane.waitFor(
-    /Suggested next message · Tab accept[\s\S]*?\n[^\n]*› (?!Send a message…)[^\n]+/, { timeout: 30_000 });
+    /Suggested next message · Tab accept[\s\S]*?\n[^\n]*› (?!Ask Rill anything)[^\n]+/, { timeout: 30_000 });
   const suggestionMatch = suggestionScreen.match(
     /Suggested next message · Tab accept[\s\S]*?\n[^\n]*› ([^\n]+)/);
   assert.ok(suggestionMatch, suggestionScreen);
   const suggestionText = suggestionMatch[1].trim();
-  const id = sessionId(suggestionScreen);
+  const id = run.sessionFiles()[0].slice(-42, -6);
   assert.equal(turnEntries(run, id).length, 1);
 
   pane.keys("Tab");
@@ -165,7 +166,7 @@ console.log('check-ok');
     /Suggestions: on · requests 1 · tokens (\d+) \(in (\d+), out (\d+)\)[\s\S]*?last (\d+)ms/);
   assert.ok(stats, statusScreen);
   pane.send("/suggestions off");
-  await pane.waitFor(/Suggestions: off/);
+  await pane.waitFor(/Suggested next messages are off/);
 
   const followUp = "Read sample.txt and reply with only its color in one lowercase word.";
   pane.send(followUp);
@@ -203,9 +204,7 @@ console.log('check-ok');
   const resumed = run.start("live-resume", ["--session", id, "--no-suggestions"], run.home, trace("resume.trace"));
   // Capture both saved tool blocks together even when the provider added extra reads.
   resumed.resize(105, 60);
-  const restored = await resumed.waitFor(new RegExp(`Read-only[\\s\\S]*Session:\\s+${id}`), {
-    timeout: 20_000, scrollback: true,
-  });
+  const restored = await resumed.status(new RegExp(`Session: ${id}`));
   assert.match(restored, /Tools: echo, read/);
   assert.doesNotMatch(restored, /Write enabled|Bash allowed/);
   assert.match(restored, /Tool edit · Succeeded/);

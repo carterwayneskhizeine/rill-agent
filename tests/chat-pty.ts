@@ -66,6 +66,12 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
     }
     return {
       keys, type, screen, waitFor,
+      async status(pattern = /Project instructions:/) {
+        await waitFor(/Ready/);
+        type("/status");
+        keys("Enter");
+        return waitFor(pattern);
+      },
       styled: () => run("capture-pane", "-pe", "-t", target),
       send(text: string) { type(text); keys("Enter"); },
       paste(text: string) {

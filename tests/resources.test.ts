@@ -1,3 +1,4 @@
+import { buildTurnSystemPrompt } from "../packages/agent/src/system-prompt.ts";
 import assert from "node:assert/strict";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -7,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import { openWorkspace } from "../packages/tools/src/workspace.ts";
 import {
   PROJECT_INSTRUCTIONS_MAX_BYTES, SKILL_MAX_COUNT, SKILL_MAX_BYTES,
-  buildSkillMetadata, buildTurnSystemPrompt, listSkillResources, loadSkillBody, loadSkillResource, loadTurnResources,
+  buildSkillMetadata, listSkillResources, loadSkillBody, loadSkillResource, loadTurnResources,
   resourceSummary, skillToolDetail, verifySkill,
 } from "../packages/agent/src/resources.ts";
 import { createSkillTool } from "../packages/agent/src/skill-tool.ts";
@@ -63,7 +64,7 @@ test("project instructions require trust, reload edits, prefer AGENTS.md and enf
   const claude = join(workspace, "CLAUDE.md");
 
   assert.equal(load(true).instructions.state, "none");
-  assert.equal(buildTurnSystemPrompt("BASE", load(true)), "BASE");
+  assert.doesNotMatch(buildTurnSystemPrompt("test/model", load(true)), /<project_instructions>/);
 
   writeFileSync(agents, "RULE_ONE\n");
   const untrusted = load(false);
@@ -71,15 +72,15 @@ test("project instructions require trust, reload edits, prefer AGENTS.md and enf
   assert.equal(untrusted.instructions.file, "AGENTS.md");
   assert.equal(untrusted.instructions.path, agents);
   assert.equal(untrusted.instructions.content, undefined);
-  assert.equal(buildTurnSystemPrompt("BASE", untrusted), "BASE");
+  assert.doesNotMatch(buildTurnSystemPrompt("test/model", untrusted), /<project_instructions>/);
 
   const loaded = load(true);
   assert.equal(loaded.instructions.state, "loaded");
   assert.equal(loaded.instructions.file, "AGENTS.md");
   assert.equal(loaded.instructions.bytes, "RULE_ONE\n".length);
   assert.equal(loaded.instructions.truncated, undefined);
-  const prompt = buildTurnSystemPrompt("BASE", loaded);
-  assert.match(prompt, /^BASE\n\nProject instructions from AGENTS\.md/);
+  const prompt = buildTurnSystemPrompt("test/model", loaded);
+  assert.match(prompt, /^You are Rill.*\n[\s\S]*Project instructions from AGENTS\.md/);
   assert.match(prompt, /<project_instructions source="AGENTS\.md">\nRULE_ONE/);
   assert.match(prompt, /cannot grant tool access or change Rill's permissions/);
   assert.equal(prompt.split("RULE_ONE").length - 1, 1);
@@ -87,12 +88,12 @@ test("project instructions require trust, reload edits, prefer AGENTS.md and enf
   writeFileSync(claude, "CLAUDE_RULE\n");
   const preferred = load(true);
   assert.equal(preferred.instructions.file, "AGENTS.md");
-  assert.doesNotMatch(buildTurnSystemPrompt("", preferred), /CLAUDE_RULE/);
+  assert.doesNotMatch(buildTurnSystemPrompt("test/model", preferred), /CLAUDE_RULE/);
 
   writeFileSync(agents, "RULE_TWO\n");
   const edited = load(true);
   assert.match(edited.instructions.content ?? "", /RULE_TWO/);
-  assert.doesNotMatch(buildTurnSystemPrompt("", edited), /RULE_ONE/);
+  assert.doesNotMatch(buildTurnSystemPrompt("test/model", edited), /RULE_ONE/);
 
   rmSync(agents);
   const fallback = load(true);
@@ -112,7 +113,7 @@ test("project instructions require trust, reload edits, prefer AGENTS.md and enf
   assert.equal(binary.instructions.state, "rejected");
   assert.match(binary.instructions.reason ?? "", /UTF-8/);
   assert.equal(binary.instructions.content, undefined);
-  assert.equal(buildTurnSystemPrompt("BASE", binary), "BASE");
+  assert.doesNotMatch(buildTurnSystemPrompt("test/model", binary), /<project_instructions>/);
 
   const outside = join(home, "outside.md");
   writeFileSync(outside, "OUTSIDE_RULE\n");
@@ -122,7 +123,7 @@ test("project instructions require trust, reload edits, prefer AGENTS.md and enf
   assert.equal(linked.instructions.state, "rejected");
   assert.match(linked.instructions.reason ?? "", /link/i);
   assert.equal(linked.instructions.content, undefined);
-  assert.doesNotMatch(buildTurnSystemPrompt("BASE", linked), /OUTSIDE_RULE/);
+  assert.doesNotMatch(buildTurnSystemPrompt("test/model", linked), /OUTSIDE_RULE/);
 
   rmSync(agents);
   linkSync(outside, agents);
@@ -243,11 +244,11 @@ test("skill bodies, resources, metadata, tool execution and stale files stay bou
   assert.match(metadata, /&lt;alpha&gt; &amp; &quot;friends&quot;/);
   assert.match(metadata, /<source>project<\/source>/);
   assert.doesNotMatch(metadata, /BODY_ALPHA|NOTE_ALPHA/);
-  const basePrompt = buildTurnSystemPrompt("BASE", resources);
+  const basePrompt = buildTurnSystemPrompt("test/model", resources);
   assert.doesNotMatch(basePrompt, /BODY_ALPHA/);
   const body = loadSkillBody(skill);
   assert.match(body, /BODY_ALPHA\nSecond line/);
-  const selectedPrompt = buildTurnSystemPrompt("BASE", resources, { skill, body });
+  const selectedPrompt = buildTurnSystemPrompt("test/model", resources, { skill, body });
   assert.match(selectedPrompt, /<selected_skill name="alpha" source="project">\nBODY_ALPHA\nSecond line\n<\/selected_skill>/);
   assert.equal(selectedPrompt.split("BODY_ALPHA").length - 1, 1);
 

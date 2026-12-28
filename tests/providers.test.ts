@@ -68,13 +68,13 @@ test("login, replacement, thinking, model switch, restart and logout use fresh c
   const list = await pane.waitFor(/deepseek\/deepseek-flash · local/);
   assert.doesNotMatch(list, /anthropic\//);
   pane.keys("Escape");
-  await pane.waitFor(/› Send a message/);
+  await pane.waitFor(/› Ask Rill anything/);
   pane.send("/thinking");
   await pane.waitFor(/Thinking · current: default/);
   pane.keys("Enter");
-  await pane.waitFor(/Reasoning: off/);
+  await pane.waitFor(/Effort off/);
   pane.send("/thinking high");
-  await pane.waitFor(/Reasoning: high/);
+  await pane.waitFor(/Effort high/);
   const log = join(run.home, "requests");
   assert.ok(!existsSync(log));
   pane.send("Hello");
@@ -83,13 +83,13 @@ test("login, replacement, thinking, model switch, restart and logout use fresh c
   assert.equal(body.reasoning_effort, "high");
   assert.ok(body.messages[0].content.includes(run.workspace));
   pane.send("/thinking max");
-  await pane.waitFor(/Reasoning: max/);
+  await pane.waitFor(/Effort max/);
   pane.send("/thinking medium");
   await pane.waitFor(/Choose a thinking level from off, low, high, max/);
   pane.send("/model opencode-go/grok-4.7");
   await pane.waitFor(/Switch provider/);
   pane.keys("Down", "Enter");
-  await pane.waitFor(/Model: opencode-go\/grok-4.7 · Reasoning: default/);
+  await pane.waitFor(/Grok 4\.7 · Effort default/);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
   const result = run.model(run.workspace, "--thinking", "high", "restart");
@@ -109,7 +109,7 @@ test("login, replacement, thinking, model switch, restart and logout use fresh c
   again.send("/model");
   await again.waitFor(/deepseek\/deepseek-flash · DEEPSEEK_API_KEY/);
   again.keys("Escape");
-  await again.waitFor(/› Send a message/);
+  await again.waitFor(/› Ask Rill anything/);
   again.send("/exit");
   await again.waitFor(/Terminal restored, exit 0/);
   for (const path of [log, ...run.sessionFiles().map(name => join(run.dir, name))]) {
@@ -152,9 +152,10 @@ test("terminal reflows the mark, user band, Skills and footer at phone and deskt
     pane.resize(width, 36);
     // tmux can clip the previous wide frame to exactly 40 columns before SIGWINCH is handled.
     if (width === 40) await pane.waitFor(/▐██ Rill/);
-    const screen = await pane.waitFor(new RegExp("^─{" + width + "}\\n› Send a message…\\n─{" + width + "}$", "m"));
+    const screen = await pane.waitFor(new RegExp("^─{" + width + "}\\n› Ask Rill anything\\n─{" + width + "}$", "m"));
     assert.match(screen, width < 60 ? /▐██ Rill/ : /█████████████/);
-    assert.match(screen, /Skills: 2/);
+    assert.match(screen, /Read-only[\s\S]*(?:Context|Ctx) \d+%/);
+    assert.doesNotMatch(screen, /Skills:|Session:|Tools:/);
     assert.doesNotMatch(screen, /SKILL.md|\[0m/);
     assert.ok(screen.split("\n").every(line => visibleWidth(line) <= width));
     const styled = pane.styled();

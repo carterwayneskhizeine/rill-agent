@@ -1,6 +1,6 @@
 # Rill
 
-Rill is an open-source personal AI assistant that works with one person over time. It learns about the person, helps with their work and daily life, and carries forward what it learns.
+Rill is an open-source personal AI assistant for work and daily life. The project aims to help one person over time and carry forward what it learns.
 
 The project is for people who want to own their assistant rather than depend on one model provider's account, memory system, or agent runtime. Rill keeps personal data and its own working records on storage the user controls. The user can change model providers, extend the assistant, or move their data to another application.
 
@@ -38,6 +38,8 @@ Each new integration gives the user another way to put their existing knowledge 
 ## Status
 
 The [Phase 1 harness](docs/phase.md#implementation-status) passed [end-to-end acceptance](docs/harness-acceptance.md). Use [`rill chat`](docs/cli.md#interactive-terminal) for a continuous terminal conversation with explicit launch-time workspace grants, a footer that fits a phone screen, optional next-message suggestions, and [trusted project instructions and Skills](docs/cli.md#project-instructions-and-skills). Use [`rill model`](docs/cli.md#independent-terminal) for a single turn, including scripts and [authorized file changes and checks](docs/cli.md#workspace-tools). Both clients share [local API keys and model reasoning settings](docs/cli.md#provider-keys-and-thinking). Both clients can call [explicitly authorized tools from one trusted local MCP server](docs/cli.md#local-mcp-tools). Personal memory and remote integrations remain [future work](docs/phase.md#next-capabilities).
+
+Both clients present Rill as the same personal assistant when you change providers. See the [main conversation prompt](docs/cli.md#main-conversation-prompt).
 
 [Rill controls each turn](docs/architecture.md#runtime-flow), including the model, permissions, budgets and final status. The runtime uses published Pi libraries and runs independently of the Pi executable and profile.
 

@@ -32,6 +32,7 @@ export interface ModelConnection {
 }
 
 export interface ModelCapabilities {
+  name?: string;
   contextWindow: number;
   maxTokens: number;
   reasoning: boolean;

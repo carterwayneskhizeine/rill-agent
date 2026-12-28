@@ -20,6 +20,7 @@ export const commands = [
   { name: "login", description: "Save or replace a provider API key" },
   { name: "logout", description: "Remove a local provider API key" },
   { name: "suggestions", description: "Show or turn suggestions on or off" },
+  { name: "status", description: "Show session, permissions, model and usage details" },
   { name: "mcp", description: "Show the local MCP server and its tools" },
   { name: "skills", description: "List project instructions and available Skills" },
   { name: "skill", description: "Select a Skill for the next message" },
@@ -97,7 +98,7 @@ class SecretInput extends Input {
 
 class ComposerEditor extends Editor {
   suggestion?: string;
-  placeholder = "Send a message…";
+  placeholder = "Ask Rill anything";
 
   override render(width: number): string[] {
     const lines = super.render(width);
@@ -159,7 +160,7 @@ class StatusBar implements Component {
 
   render(width: number): string[] {
     if (!this.status) return [];
-    return statusLines(this.status, width);
+    return statusLines(this.status, width).map(line => dim(line));
   }
 }
 
@@ -358,7 +359,7 @@ export class ChatView {
   }
 
   setStatus(status: ChatStatus) {
-    this.bar.setStatus({ ...status, permissions: this.safe(status.permissions) });
+    this.bar.setStatus(status);
     this.screen.requestRender();
   }
 
@@ -381,7 +382,7 @@ export class ChatView {
     this.stopProgress();
     this.status.clear();
     this.status.addChild(new Spacer(1));
-    this.status.addChild(new Text(dim("Ready · Enter sends · /help"), 1, 0));
+    this.status.addChild(new Text(dim("Ready · @ file · / commands"), 1, 0));
     this.screen.requestRender();
   }
 

@@ -1,3 +1,4 @@
+import { buildTurnSystemPrompt } from "./system-prompt.ts";
 import { checkWorkspace } from "../../ai/src/auth.ts";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -8,7 +9,7 @@ import type { ModelAdapter } from "../../ai/src/model.ts";
 import { openWorkspace } from "../../tools/src/workspace.ts";
 import type { Session, SessionView } from "./session.ts";
 import {
-  buildTurnSystemPrompt, loadSkillBody, loadTurnResources, resourceSummary, type ResourceSummary, type SelectedSkill,
+  loadSkillBody, loadTurnResources, resourceSummary, type ResourceSummary, type SelectedSkill,
 } from "./resources.ts";
 import { createSkillTool } from "./skill-tool.ts";
 import { connectMcp, type McpConfig, type McpStatus } from "./mcp.ts";
@@ -91,7 +92,9 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
   let session: Session | undefined;
   let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
   let status: McpStatus | undefined;
-  const workspace = request.workspace && { root: request.workspace.root, path: workspacePath(request.workspace.root) };
+  const workspace = request.workspace && {
+    root: request.workspace.root, path: workspacePath(request.workspace.root), write: request.workspace.write,
+  };
   try {
     if (request.session) {
       const { openSession, sessionErrorMessage } = await import("./session.ts");
@@ -133,7 +136,7 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
     const skillTools = resources.skills.skills.length
       ? [createSkillTool({ skills: resources.skills.skills, ...(selected ? { preloaded: selected.skill.name } : {}) })]
       : [];
-    const systemPrompt = buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected, workspace?.path);
+    const systemPrompt = buildTurnSystemPrompt(model, resources, selected, workspace);
     if (request.mcp) {
       try {
         mcp = await connectMcp(request.mcp, request.signal, (next, tools) => {

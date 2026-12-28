@@ -317,7 +317,7 @@ test("headless model compacts history while keeping current instructions and sel
   addSkill(join(run.workspace, ".agents", "skills", "alpha"), {
     name: "alpha", description: "Alpha procedure", body: "BODY_ALPHA",
   });
-  const env = { RILL_CONTEXT_WINDOW: "2400" };
+  const env = { RILL_CONTEXT_WINDOW: "3100" };
   const base = ["--model", "deepseek/deepseek-flash", "--workspace", run.workspace, "--trust-project"];
   const first = await runModel(run, [...base, "--new-session"], "FILL " + "a".repeat(1600), env);
   assert.equal(first.code, 0, first.err);
@@ -351,7 +351,7 @@ test("headless model applies the context budget to project instructions and unse
   });
   const base = ["--model", "deepseek/deepseek-flash", "--workspace", run.workspace,
     "--trust-project", "--new-session"];
-  const env = { RILL_CONTEXT_WINDOW: "1200" };
+  const env = { RILL_CONTEXT_WINDOW: "2200" };
 
   const tooLarge = await runModel(run, base, "hi", env);
   assert.equal(tooLarge.code, 1);
@@ -436,11 +436,11 @@ test("compaction sends no earlier Skill body or resource result to the summary m
   assert.equal(first.code, 0, first.err);
   assert.match(first.out, /RESOURCE_DONE HAS_NOTE/);
   const second = await runModel(run, [...base, "--session", first.report.sessionId],
-    "FILL " + "a".repeat(1600), { RILL_CONTEXT_WINDOW: "2400" });
+    "FILL " + "a".repeat(1600), { RILL_CONTEXT_WINDOW: "3100" });
   assert.equal(second.code, 0, second.err);
   const before = requests(run).length;
   const third = await runModel(run, [...base, "--session", first.report.sessionId],
-    "FILL " + "b".repeat(1600), { RILL_CONTEXT_WINDOW: "2400" });
+    "FILL " + "b".repeat(1600), { RILL_CONTEXT_WINDOW: "3100" });
   assert.equal(third.code, 0, third.err);
   const later = requests(run).slice(before);
   assert.ok(later.some(request => request.kind === "summary"));

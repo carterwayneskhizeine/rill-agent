@@ -14,7 +14,7 @@ import {
 import type { ModelAdapter, ModelRequest } from "../packages/ai/src/model.ts";
 import { renderBrand, rillVersion } from "../packages/cli/src/brand.ts";
 import {
-  displayPath, formatContext, formatTurn, permissionSummary, readGitBranch, reasoningSummary, statusLines,
+  displayPath, formatContext, formatTurn, permissionSummary, readGitBranch, reasoningSummary, statusLines, statusReport,
   type ChatStatus,
 } from "../packages/cli/src/status.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -73,14 +73,15 @@ test("context estimates use the shared budget and distinguish window from input 
   assert.equal(capped.limits.window, 1000);
   assert.equal(capped.limits.outputLimit, 200);
   assert.equal(capped.limits.inputLimit, 700);
-  const pretty = statusLines({
-    workspace: "/home/me/project", branch: "main", permissions: "Read-only", tools: ["echo", "read"],
+  const status = {
+    workspace: "/home/me/project", branch: "main", write: false, commands: [], tools: ["echo", "read"],
     model: "deepseek/deepseek-flash",
     capabilities: { contextWindow: 1000, maxTokens: 200, reasoning: true, thinkingLevels: ["off", "high"] },
     context: snapshot, session: "abc", suggestions: true,
     turn: { usage: { input: 4, output: 2, cacheRead: 0, cacheWrite: 0, total: 6 }, elapsedMs: 20, reason: "stop",
       modelCalls: 1, toolCalls: 0 },
-  }, 160).join("\n");
+  } as const;
+  const pretty = statusReport({ ...status, capabilities: { ...status.capabilities, thinkingLevels: ["off", "high"] } });
   assert.match(pretty, /\/home\/me\/project/);
   assert.match(pretty, /⎇ main/);
   assert.match(pretty, /Read-only/);
@@ -88,13 +89,16 @@ test("context estimates use the shared budget and distinguish window from input 
   assert.match(pretty, /Model: deepseek\/deepseek-flash · Reasoning: default \(supports high\)/);
   assert.match(pretty, /Context window 97% left · input budget 96% left/);
   assert.match(pretty, /Tools: echo, read │ Turn tokens: 6 \(in 4, out 2\) · 20ms/);
-  const narrow = statusLines({
-    workspace: "/home/me/project", branch: "main", permissions: "Read-only", tools: ["echo", "read"],
-    model: "deepseek/deepseek-flash", session: "abc", suggestions: false,
-  }, 32);
-  assert.ok(narrow.every(line => visibleWidth(line) <= 32));
-  assert.match(narrow.join("\n"), /Session: abc/);
-  assert.match(narrow.join("\n"), /Suggestions: off/);
+  for (const width of [40, 60, 80, 120]) {
+    const rows = statusLines({
+      ...status, workspace: "/home/me/项目🙂/工具箱", write: true, commands: ["echo private"],
+      capabilities: { ...status.capabilities, name: "DeepSeek Flash", thinkingLevels: ["off", "high"] },
+    }, width);
+    assert.ok(rows.length <= 2 && rows.every(line => visibleWidth(line) <= width));
+    assert.match(rows.join("\n"), /Write.*Bash[\s\S]*96%/);
+    assert.doesNotMatch(rows.join("\n"), /Session|Suggestions|private/);
+    if (width === 120) assert.match(rows.join("\n"), /⎇ main.*DeepSeek Flash · Effort default/);
+  }
 });
 
 test("suggestions include only bounded recent user and assistant text", () => {

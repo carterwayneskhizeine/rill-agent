@@ -32,3 +32,4 @@ Use these headings; omit a field only when it does not apply.
 | [004](004-skill-history-and-paths.md) | Skill content survived a turn and a replaced directory escaped the scope | Skill loading and session projection | Resolved for the synthetic reproductions |
 | [005](005-context-recovery.md) | Repeated reads returned stale answers after compaction | Session recovery | Open for ambiguous requests |
 | [006](006-thinking-level.md) | A high reasoning request was recorded as off | Model access and transcript | Resolved for explicit levels |
+| [007](007-assistant-identity.md) | A model inferred its identity and access from workspace context and a Skill | System prompt | Corrected in the final OpenCode Go trial |

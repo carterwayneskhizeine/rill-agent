@@ -52,7 +52,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   const run = scripted(t);
   writeFileSync(join(run.workspace, "sample.txt"), "fixture-value");
   const pane = run.start("chat", ["--model", deepseek, "--no-suggestions"]);
-  await pane.waitFor(/Tools: echo, read/);
+  await pane.status(/Tools: echo, read/);
   pane.type("FIRST 中文");
   pane.keys("C-j");
   pane.paste("pasted English\n第三行");
@@ -60,7 +60,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   const streaming = await pane.waitFor(/Stream head 中文/);
   assert.doesNotMatch(streaming, /REPLY-ONE|Turn tokens: 6|\{"turn"/);
   run.release("first");
-  const first = await pane.waitFor(/Ready[\s\S]*Turn tokens: 6 \(in 4, out 2\)/);
+  const first = await pane.status(/Turn tokens: 6 \(in 4, out 2\)/);
   assert.match(first, /REPLY-ONE/);
   assert.match(first, /const 结果 = 7/);
   assert.doesNotMatch(first, /## Stream|\*\*REPLY/);
@@ -71,13 +71,13 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   const id = sessionId(first);
 
   pane.send("READ next");
-  const read = await pane.waitFor(/Turn tokens: 12 \(in 8, out 4\)/);
+  const read = await pane.status(/Turn tokens: 12 \(in 8, out 4\)/);
   assert.equal(read.match(/Tool read · Succeeded/g)?.length, 1);
   assert.match(read, /Read result: fixture-value/);
   assert.doesNotMatch(read, /\{"turn"/);
   pane.send("RECALL");
-  const third = await pane.waitFor(/Recall matched[\s\S]*Ready/);
-  assert.equal(sessionId(third), id);
+  await pane.waitFor(/Recall matched[\s\S]*Ready/);
+  assert.equal(sessionId(await pane.status(new RegExp(`Session: ${id}`))), id);
   assert.deepEqual(users(run.requests().at(-1)), [firstPrompt, "READ next", "RECALL"]);
   assert.ok(run.requests().every(request => request.tools.join() === "echo,read"));
 
@@ -85,9 +85,9 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   await pane.waitFor(/Ready[^\n]*\n[^\n]*\n\s*›?\s*RECALL/);
   pane.keys("End", "C-u");
   pane.resize(54, 18);
-  const narrow = await pane.waitFor(/Ready[^\n]*\n[-─]{54}/);
-  assert.match(narrow, /Tools: echo, read/);
-  assert.match(narrow, /Turn tokens: 6/);
+  const narrow = await pane.waitFor(/Ready[^\n]*\n[-─]{54}\n[^]*Ctx \d+%/);
+  assert.match(narrow, /Ctx \d+%/);
+  assert.match(narrow, /Read-only/);
   pane.resize(105, 30);
 
   pane.type("/mo");
@@ -97,13 +97,13 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   pane.keys("Enter");
   await chooseModel(pane, opencode);
   pane.keys("Enter");
-  await pane.waitFor(/Model: deepseek\/deepseek-flash/);
+  await pane.waitFor(/DeepSeek V4\.1 Flash ·/);
   assert.equal(run.requests().length, 4);
 
   pane.send("/model");
   await chooseModel(pane, opencode);
   pane.keys("Down", "Enter");
-  await pane.waitFor(/Model: opencode-go\/deepseek-v4.1-flash/);
+  await pane.waitFor(/DeepSeek V4\.1 Flash 1214 ·/);
   assert.equal(run.requests().length, 4);
   pane.send("SWITCH");
   await pane.waitFor(/ACK SWITCH[\s\S]*Ready/);
@@ -112,13 +112,13 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   assert.deepEqual(users(run.requests().at(-1)), [firstPrompt, "READ next", "RECALL", "SWITCH"]);
 
   pane.send("/new");
-  const fresh = await pane.waitFor(/Session: new/);
+  const fresh = await pane.status(/Session: new/);
   assert.doesNotMatch(fresh, /REPLY-ONE|ACK SWITCH/);
   pane.keys("Up");
   assert.doesNotMatch(pane.screen(), /SWITCH|RECALL/);
   pane.send("RECALL");
-  const isolated = await pane.waitFor(/No earlier answer[\s\S]*Ready/);
-  assert.notEqual(sessionId(isolated), id);
+  await pane.waitFor(/No earlier answer[\s\S]*Ready/);
+  assert.notEqual(sessionId(await pane.status(/Session: [0-9a-f-]{36}/)), id);
   assert.deepEqual(users(run.requests().at(-1)), ["RECALL"]);
   assert.equal(run.sessionFiles().length, 2);
 
@@ -126,7 +126,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   await pane.waitFor(/Resume a session/);
   pane.keys("Enter");
   const selected = await pane.waitFor(/ACK SWITCH[\s\S]*Ready/);
-  assert.equal(sessionId(selected), id);
+  assert.equal(sessionId(await pane.status(new RegExp(`Session: ${id}`))), id);
   assert.doesNotMatch(selected, /No earlier answer/);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
@@ -134,8 +134,8 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   const restored = run.start("restore", ["--session", id, "--no-suggestions"], run.home);
   const savedView = await restored.waitFor(/ACK SWITCH[\s\S]*Ready/);
   assert.match(savedView, /Tool read · Succeeded/);
-  assert.match(savedView, /Model: opencode-go\/deepseek-v4.1-flash/);
-  assert.match(savedView, /Turn tokens: 6/);
+  assert.match(savedView, /DeepSeek V4\.1 Flash 1214/);
+  await restored.status(/Turn tokens: 6/);
   const saved = run.entries(id);
   assert.deepEqual(saved.filter(entry => entry.type === "model_change").map(entry => entry.provider), ["deepseek", "opencode-go"]);
   assert.equal(saved.filter(entry => entry.customType === "rill.turn").length, 4);
@@ -146,7 +146,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
 });
 
 test("chat displays compaction and uses the saved summary on the next turn", { skip: !hasTmux }, async t => {
-  const run = scripted(t, "4096");
+  const run = scripted(t, "4800");
   const older = "OLDER_RECORD " + "blue ".repeat(1580).trim();
   const initial = run.model(run.workspace, "--new-session", older);
   assert.equal(initial.status, 0, initial.stderr);
@@ -157,11 +157,12 @@ test("chat displays compaction and uses the saved summary on the next turn", { s
   pane.keys("Enter");
   await pane.waitFor(/Compacting earlier turns/);
   run.release("summary");
-  const after = await pane.waitFor(/Turn tokens: 12 \(in 8, out 4\)/);
+  const after = await pane.status(/Turn tokens: 12 \(in 8, out 4\)/);
   assert.match(after, /Compacted earlier turns \(\d+ → \d+ estimated tokens\)/);
   assert.match(after, /ACK COMPACT/);
   pane.send("CONTINUE");
-  const next = await pane.waitFor(/ACK CONTINUE[\s\S]*Turn tokens: 6/);
+  await pane.waitFor(/ACK CONTINUE[\s\S]*Ready/);
+  const next = await pane.status(/Turn tokens: 6/);
   assert.equal(next.match(/Compacted earlier turns/g)?.length, 1);
   const [, summary, compacted, continued] = run.requests();
   assert.deepEqual(summary.tools, []);
@@ -187,8 +188,8 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   const pane = run.start("failures", ["--session", id, "--no-suggestions"]);
   await pane.waitFor(/Tool write · Succeeded/);
   pane.send("STALE WRITE");
-  const denied = await pane.waitFor(/Tool write · Denied[\s\S]*A tool failed or was denied[\s\S]*Ready/);
-  assert.match(denied, /Turn tokens: 12/);
+  await pane.waitFor(/Tool write · Denied[\s\S]*A tool failed or was denied[\s\S]*Ready/);
+  await pane.status(/Turn tokens: 12/);
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "seeded");
   pane.send("FAIL READ");
   await pane.waitFor(/Tool read · Failed[\s\S]*Ready/);
@@ -238,7 +239,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   competing.send("/resume " + id);
   await competing.waitFor(/Resume a session/);
   competing.keys("Enter");
-  await competing.waitFor(/Model: opencode-go\/deepseek-v4.1-flash/);
+  await competing.waitFor(/DeepSeek V4\.1 Flash 1214 ·/);
   competing.send("AFTER RACE");
   await competing.waitFor(/ACK AFTER[\s\S]*Ready/);
   assert.equal(run.requests().at(-1).session, id);
@@ -291,7 +292,8 @@ test("visible thinking and tool regions stream, toggle, scroll and replay", { sk
   click("Thinking……");
   assert.doesNotMatch(await pane.waitFor(/Visible stream/), /Final only/);
   writeFileSync(join(run.home, "release-thinking"), "");
-  const id = sessionId(await pane.waitFor(/Final only[\s\S]*Ready/));
+  await pane.waitFor(/Final only[\s\S]*Ready/);
+  const id = run.sessionFiles()[0].slice(-42, -6);
   click("Visible stream");
   await pane.waitFor(/Thinking…… ▸ Expand/);
   pane.send("RANGE");
@@ -307,7 +309,7 @@ test("visible thinking and tool regions stream, toggle, scroll and replay", { sk
   await pane.waitFor(/Edited and checked: check-ok[\s\S]*Ready/);
   for (const width of [40, 60, 80, 120]) {
     pane.resize(width, 58);
-    if (width === 40) await pane.waitFor(/deepseek-flash · Thinking: default/);
+    if (width === 40) await pane.waitFor(/default │ Ctx/);
     const frame = await pane.waitFor(new RegExp("^─{" + width + "}$", "m"));
     assert.match(frame, /Thinking……[\s\S]*Tool read[\s\S]*Tool edit[\s\S]*-\s*1 blue[\s\S]*\+\s*1 green/);
     const styled = pane.styled();
@@ -319,7 +321,7 @@ test("visible thinking and tool regions stream, toggle, scroll and replay", { sk
     await pane.waitFor(/Thinking……[\s\S]*more lines/);
   }
   pane.resize(40, 18);
-  await pane.waitFor(/deepseek-flash · Thinking: default/);
+  await pane.waitFor(/default │ Ctx/);
   pane.keys("PageUp");
   assert.doesNotMatch(await pane.waitFor(/8 more lines/), /Ready/);
   pane.keys("PageDown");
