@@ -285,13 +285,13 @@ The package manifest is at `package.json:1-160`; the public export map is in the
 
 ## 7. Value to Rill and Phase 3 lessons
 
-Letta Code should be treated as a source of design evidence, not as a framework to adopt. Its value is that it shows one complete, working-shaped answer to problems Rill will face in Phase 3: durable task coordination, long-running work, memory maintenance, and context recovery. The following lessons can be tested in small Rill changes without importing the codebase.
+Letta Code should be treated as a source of design evidence, not as a framework to adopt. Its value is that it shows one complete, working-shaped answer to problems on Rill's roadmap: durable task coordination, long-running work, memory maintenance, and context recovery. The following lessons can be tested in small Rill changes without importing the codebase.
 
 1. **Keep model/protocol adaptation separate from execution and memory.** Letta Code's local path puts Pi AI behind `LocalPiModelsRuntime` and `PiStreamAdapter`. The turn executor, local store, prompt compiler, tool manager, and recovery logic do not depend on Pi AI's internal agent concepts. Rill already uses Pi packages; this is evidence that a thin provider adapter plus a Letta-style message protocol is a viable boundary. It also avoids making model-provider changes rewrite the session store.
 
 2. **Make context versioned and explicit.** The local backend compiles the system prompt from committed Memory Filesystem files, records a memory revision and a raw prompt hash, and issues a mid-conversation update when committed memory changes (`src/backend/local/local-backend.ts:824-870`; `src/backend/local/system-prompt-compilation.ts:470-502`). Rill can borrow the idea of tracking which memory snapshot produced a prompt and telling the model when the snapshot changed, without adopting git-backed memory.
 
-3. **Treat tool approval as a continuation boundary.** A `requires_approval` stop is not a terminal response. The same turn lease continues after tool results are appended. This gives a single place for cancellation, timeout, recovery, and duplicate-approval protection. Rill's Phase 3 task model should distinguish “model returned a tool call” from “turn finished.”
+3. **Treat tool approval as a continuation boundary.** A `requires_approval` stop is not a terminal response. The same turn lease continues after tool results are appended. This gives a single place for cancellation, timeout, recovery, and duplicate-approval protection. Rill's [saved tasks](../../architecture.md#saved-tasks) keep the two apart: each tool call has its own record, and an attempt gets its outcome only after the turn has ended and the check has run.
 
 4. **Settle interrupted tool calls explicitly.** `settleInterruptedToolCallsForConversation` rolls back an unpersisted assistant tail and writes an error result for every tool call without a result (`src/backend/local/local-store.ts:1469-1515`). This avoids a restart producing a transcript with an unanswered tool call. For Rill, the lesson is to persist an explicit interrupted outcome, not to rely on the next request to infer that a tool never ran.
 

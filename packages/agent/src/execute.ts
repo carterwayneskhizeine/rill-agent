@@ -13,13 +13,33 @@ import {
 } from "./resources.ts";
 import { createSkillTool } from "./skill-tool.ts";
 import { connectMcp, type McpConfig, type McpStatus } from "./mcp.ts";
-import { runTurn, type TurnProgress } from "./turn.ts";
+import { runTurn, type ToolJournal, type TurnProgress } from "./turn.ts";
 
 export interface TurnWorkspace {
   root: FileHandle;
   tools: readonly AgentTool<any>[];
   write: boolean;
   commands: readonly string[];
+}
+
+export interface ExecuteSession {
+  id?: string;
+  cwd?: string;
+  expectedProvider?: string | null;
+  // Called once after the linked session opens and before the first model
+  // request, so a saved task can record the session ID before any effect.
+  onOpen?: (id: string) => Promise<void>;
+  // False for saved tasks: their grants come from the command line only, so
+  // a later attempt without --model uses the default model instead of the
+  // session's saved one. Chat and model keep the saved model.
+  useSavedModel?: boolean;
+  // Wait for the linked transcript when another client holds its lock.
+  waitForLock?: boolean;
+  // Called before each write to the linked session: the messages the turn
+  // saves, the turn outcome and a compaction entry. A saved task uses it to
+  // stop a process that no longer owns the attempt, before its late write
+  // forks the session. A thrown error ends the turn as a rejected one.
+  beforeSessionWrite?: () => void;
 }
 
 interface ExecuteRequest {
@@ -31,7 +51,8 @@ interface ExecuteRequest {
   mcp?: McpConfig;
   trustProject?: boolean;
   selectedSkill?: string;
-  session?: { id?: string; cwd?: string; expectedProvider?: string | null };
+  session?: ExecuteSession;
+  toolJournal?: ToolJournal;
 }
 
 export type TurnReport = Awaited<ReturnType<typeof runTurn>> & {
@@ -74,12 +95,13 @@ export function workspacePath(root: FileHandle) {
   return realpathSync("/proc/self/fd/" + root.fd);
 }
 
-export async function prepareWorkspace(path: string, write = false, commands: readonly string[] = []): Promise<TurnWorkspace> {
+export async function prepareWorkspace(path: string, write = false, commands: readonly string[] = [],
+    hooks?: import("../../tools/src/workspace.ts").WriteHooks): Promise<TurnWorkspace> {
   const root = await openWorkspace(path);
   try {
     checkWorkspace(workspacePath(root));
     const { workspaceTools } = await import("../../tools/src/index.ts");
-    return { root, tools: workspaceTools(root, write, commands), write, commands };
+    return { root, tools: workspaceTools(root, write, commands, hooks), write, commands };
   } catch (error) {
     await root.close();
     throw error;
@@ -102,6 +124,7 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
         session = await openSession(request.session.id, {
           cwd: request.session.cwd,
           workspace: workspace?.path,
+          waitForLock: request.session.waitForLock,
         });
       } catch (error) {
         return { type: "rejected", error: sessionErrorMessage(error), exitCode: 2 };
@@ -112,8 +135,18 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
           request.session.expectedProvider !== modelProvider(session.view.savedModel)) {
         return { type: "rejected", error: "The saved session changed provider. Use /resume before sending again.", exitCode: 2 };
       }
+      if (request.session.onOpen !== undefined) {
+        try {
+          await request.session.onOpen(session.view.id);
+        } catch {
+          return { type: "rejected", error: "Could not record the linked session for the task.", exitCode: 1 };
+        }
+      }
+      if (request.session.beforeSessionWrite !== undefined) {
+        session = checkedSession(session, request.session.beforeSessionWrite);
+      }
     }
-    const model = selectModel(request.model, session?.view.savedModel);
+    const model = selectModel(request.model, request.session?.useSavedModel === false ? undefined : session?.view.savedModel);
     if (!adapter.list().includes(model)) return { type: "rejected", error: modelSelectionError, exitCode: 2 };
     const resources = loadTurnResources({ workspace, trustProject: request.trustProject === true });
     let selected: SelectedSkill | undefined;
@@ -152,6 +185,7 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
       model, prompt: request.prompt, systemPrompt,
       maxCalls: process.env.RILL_MAX_CALLS === undefined ? undefined : Number(process.env.RILL_MAX_CALLS),
       sessionId: session?.view.id ?? turn, signal: request.signal, session, windowLimit: request.windowLimit,
+      toolJournal: request.toolJournal,
     }, emit, request.workspace?.tools, [...skillTools, ...(session?.historyTools ?? []), ...(mcp?.tools ?? [])]);
     await mcp?.close();
     mcp = undefined;
@@ -166,6 +200,31 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
   } finally {
     try { await mcp?.close(); } finally { await session?.close(); }
   }
+}
+
+// The same session with a check before each of its writes.
+function checkedSession(session: Session, beforeWrite: () => void): Session {
+  return {
+    ...session,
+    append(message, selected) {
+      beforeWrite();
+      session.append(message, selected);
+    },
+    finish(...args) {
+      beforeWrite();
+      return session.finish(...args);
+    },
+    planCompaction(keepRecentTokens) {
+      const plan = session.planCompaction(keepRecentTokens);
+      return plan === undefined ? undefined : {
+        ...plan,
+        save(summary, tokensBefore, usage) {
+          beforeWrite();
+          plan.save(summary, tokensBefore, usage);
+        },
+      };
+    },
+  };
 }
 
 export async function executeTurn(adapter: ModelAdapter, request: ExecuteRequest, emit: (event: TurnEvent) => void) {

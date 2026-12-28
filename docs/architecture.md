@@ -4,7 +4,7 @@ Rill runs its own TypeScript agent harness for one person on one machine. The ha
 
 ## Runtime flow
 
-![Both terminal clients use one turn entry point. Rill locks and restores a saved session, discovers authorized MCP tools, checks each request and feeds paired tool results back into the next request.](assets/runtime-flow.svg)
+![Chat, model and foreground tasks share one turn entry point. Rill locks and restores a saved session, discovers authorized MCP tools, checks each request and feeds paired tool results back into the next request.](assets/runtime-flow.svg)
 
 ### One turn
 
@@ -18,7 +18,35 @@ Rill runs its own TypeScript agent harness for one person on one machine. The ha
 
 Ctrl+C signals the provider and tools to stop. Chat also accepts Esc and waits for cleanup before accepting the next turn. A partial stream can leave text on screen. Rill excludes incomplete assistant messages and unanswered prompts from the next request. Completed tool effects can survive a failed turn. Rill disables provider retries and never dispatches a saved call on restart.
 
-[Session recovery](../packages/agent/README.md#session-history) requires a recorded outcome and an intact history. Inspect the workspace before asking for another change. A new request with new permissions can change the same file again. Recovery of unattended tasks belongs to [later work](engineering.md#persisted-state-and-recovery).
+[Session recovery](../packages/agent/README.md#session-history) requires a recorded outcome and an intact history. Inspect the workspace before asking for another change. A new request with new permissions can change the same file again. A [saved task](#saved-tasks) can repair an interrupted transcript under the session lock.
+
+## Saved tasks
+
+The [task client](../packages/cli/src/task.ts) uses one Pi Durable Harness per saved goal. Its root conversation owns one versioned [`rill.task`](../packages/agent/src/task-phase.ts). The Harness reserves the task, restores interrupted work, records waits, handles aborts and stores the terminal receipt. A separate [Rill session](../packages/agent/README.md#session-history) holds the actual model transcript. The custom task calls `executeTurn` directly. No Durable model submission, generation task, second tool dispatcher or worker process is involved.
+
+The task input holds the goal, request ID, creation time, directory, workspace and checks. A versioned Durable document holds the attempt history, session IDs, operation evidence, usage and verdicts. The document survives terminal settlement and cannot claim or schedule work. `runtime.commit` saves a changed checkpoint or terminal result together with the corresponding evidence. A completed receipt identifies the verified attempt. A failed check, missing check or uncertain effect parks the same task on a new signal key. A subsequent command must supply fresh grants to wake it. Signal delivery can publish the previous wait again. The [foreground client](../packages/agent/src/task.ts) waits for a different key or a terminal receipt, as shown in [incident 009](../postmortem/009-durable-resume.md).
+
+### Storage and ownership
+
+Durable's scheduler can run every ready task in its open store. One SQLite file per goal keeps a foreground launch from waking unrelated work with the wrong permissions. SQLite transactions commit document changes and task progress together. Its online backup interface can read a consistent snapshot during a write. The JSONL backend can repair a tail during open and would require a separate strategy for concurrent viewers. SQLite uses WAL with normal synchronization. The tested failure is process death. A machine losing power can lose recent commits.
+
+The request ID identifies a database by a short SHA-256 prefix. A directory lock serializes creation. Rill publishes a closed, initialized database by rename and compares the full ID and input before returning an existing record. A collision or conflicting request fails closed. Durable's conversation request IDs deduplicate model submissions. Custom tasks use this separate admission check because creating a model submission would start another model loop.
+
+Every writer holds a Linux `flock` on the database from before writable open through Harness close. The kernel releases it on exit, including SIGKILL. A suspended process keeps the lock. Another launcher cannot take it by waiting for a timeout. Viewers open the original database read-only and let the adapter initialize a disposable backup. A read-only Harness over that backup neither runs work nor counts restarts. The viewer checks the lock to distinguish a live writer from a crash. Only the writer can reconcile a stored running record.
+
+A concurrent cancel command leaves an empty `.cancel` request beside the database. The writer checks for it during execution and at tool and session boundaries. It invokes `abortTask`, which signals the active invocation and runs the task's abort handler after that invocation stops. A waiting canceller takes the lock after the writer exits and confirms the terminal receipt. A later writer handles an undelivered request before it can run work. A command that times out reports a pending request. Cancellation cannot undo a completed write or retract a request already sent to an MCP server.
+
+### Recording a file change
+
+Before creating a temporary file, the [workspace tool](../packages/tools/src/workspace.ts) supplies the call ID, target, temporary name, old digest or missing/unreadable observation and intended bytes. Rill commits the intent with a digest of the intended bytes, checks cancellation before replacement and records success only after reading the target back. An MCP call records its name and a fingerprint before dispatch and records the returned status afterward. Rill keeps raw arguments and results out of the task evidence. Treat both the database and the linked transcript as private.
+
+### Recovery after a process exits
+
+1. Only `run` can start a new goal. Before contacting a model, the start phase commits an attempt and the recovery checkpoint. Re-entering the initial phase before that commit is safe because it has made no external call. Reopening an interrupted attempt returns to recovery. Durable never replays a Rill turn on its own.
+2. Rill checks the current workspace and command grants. It waits for the linked session lock, checks any known temporary file before cleanup and runs the approved check in the read-only sandbox. A check may run again after a crash. Use a repeatable check.
+3. After the wait and command, Rill reads the current file once for the effect, expected content and missing tool result. Intended bytes prove the requested content is present. Unchanged prior bytes or continued absence can establish an unapplied intent. Other content, a changed verified write or an unreadable target leaves the operation uncertain. Two failed reads never prove equality. These rules cover [incident 008](../postmortem/008-task-recovery.md). An unrelated writer can still change a file after the final observation.
+4. Rill pairs unanswered tool calls in the unfinished turn and records a recovery outcome. The session and task databases commit separately. Repeating repair skips an already closed turn and rechecks the files. A missing transcript that was never written can be replaced with a fresh session. A broken chain or torn last line stops repair.
+5. A lost MCP response has no generic independent proof. An unresolved effect parks execution as `unknown`. A verified interrupted task can complete without contacting a provider. When a further attempt is needed, current permissions control every new call. The journal rejects an identical completed MCP request or an already applied write. Different requests can have equivalent external effects, so an unverified operation still needs an explicit owner decision.
 
 ## Implementation boundaries
 
@@ -74,7 +102,7 @@ Episodic memory is a kind of long-term memory. A dated account of a past project
 
 ## What persists
 
-The harness saves session history and turn outcomes. The remaining records below describe the planned personal assistant.
+The harness saves session history and turn outcomes. Pi Durable stores [saved tasks](#saved-tasks) separately. The remaining records below describe the planned personal assistant.
 
 | Record | Purpose |
 |---|---|
@@ -88,7 +116,7 @@ The harness saves session history and turn outcomes. The remaining records below
 
 ## Portable memory files
 
-The user chooses where their records are stored. Personal source material, records, credentials, and backups do not belong in this public repository. Imported data and saved memory have a documented layout; the user can read, edit, delete, export, back up, and restore them with ordinary tools, without an account at the original provider. The later memory design uses Markdown for authoritative narrative facts, preferences, and notes, and SQLite for authoritative structured records and episodes. A configurable personal knowledge directory can contain an index of topics, personal notes, project notes, and Skills. SQLite stores dated events, structured data, and task records; the search index is derived from the active records. Each datum has one authoritative home. For example, use SQLite to calculate totals from structured transactions, not estimates from vector search or from a separately maintained prose total. Markdown may link to the query or report rather than duplicate the ledger.
+The user chooses where their records are stored. Personal source material, records, credentials, and backups do not belong in this public repository. Imported data and saved memory have a documented layout; the user can read, edit, delete, export, back up, and restore them with ordinary tools, without an account at the original provider. The later memory design uses Markdown for authoritative narrative facts, preferences, and notes, and SQLite for authoritative structured records and episodes. A configurable personal knowledge directory can contain an index of topics, personal notes, project notes, and Skills. The personal database stores dated events and structured data separately from saved tasks. The search index is derived from the active records. Each datum has one authoritative home. For example, use SQLite to calculate totals from structured transactions, not estimates from vector search or from a separately maintained prose total. Markdown may link to the query or report rather than duplicate the ledger.
 
 The personal directory and SQLite database are separate from the public source checkout. A backup includes the authoritative files and database, identifiers and source references needed to interpret them, and records of user corrections or removals. The search index can be rebuilt after a restore. The memory design does not require a separate memory server.
 

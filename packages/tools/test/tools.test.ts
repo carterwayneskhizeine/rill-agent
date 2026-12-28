@@ -1,5 +1,6 @@
 // Adapted from Pi coding-agent's test/tools.test.ts. See ../LICENSE.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { open, link, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -194,3 +195,69 @@ for (const action of ["write", "edit"]) {
     assert.deepEqual(await readdir(workspace), [path]);
   });
 }
+
+// The change hooks a saved task installs on the write tools: the intent runs
+// before anything changes and sees the earlier content, saved runs after the
+// read-back, and a failed write leaves the intent without saved.
+test("write hooks record the intent with the earlier content and the saved after the read-back", async t => {
+  const { workspace, root } = await setup(t);
+  const path = "sample";
+  const file = join(workspace, path);
+  const seen: { phase: string; previous: string | null; temp: string }[] = [];
+  const seenCallIds: string[] = [];
+  const hooks = {
+    forCall(callId: string) {
+      seenCallIds.push(callId);
+      return {
+        async intent(info: { content: string; previous: string | null; temp: string }) {
+          seen.push({ phase: "intent", previous: info.previous, temp: info.temp });
+          // The temporary file of this write does not exist yet.
+          assert.equal(existsSync(join(workspace, info.temp)), false);
+        },
+        async saved() { seen.push({ phase: "saved", previous: null, temp: "" }); },
+      };
+    },
+  };
+  await createWriteTool(root, hooks).execute("call-7", { path, content: "new content" });
+  assert.deepEqual(seenCallIds, ["call-7"]);
+  assert.deepEqual(seen.map(item => item.phase), ["intent", "saved"]);
+  assert.equal(seen[0].previous, null, "no earlier file: previous is null");
+  assert.match(seen[0].temp, /^\.rill-[0-9a-f-]{36}$/);
+  assert.equal(await readFile(file, "utf8"), "new content");
+  // A second write on the existing file sees the earlier content's digest.
+  seen.length = 0;
+  await createWriteTool(root, hooks).execute("call-8", { path, content: "other content" });
+  assert.equal(seen[0].previous, createHash("sha256").update("new content").digest("hex"));
+});
+
+test("a failed edit runs the intent but not the saved hook", async t => {
+  const { workspace, root } = await setup(t);
+  const path = "sample";
+  const file = join(workspace, path);
+  await writeFile(file, "original");
+  let intents = 0, saved = 0;
+  const hooks = {
+    forCall() {
+      return {
+        async intent() { intents++; },
+        async saved() { saved++; },
+      };
+    },
+  };
+  // Another writer changes the file between the temp fill and the rename,
+  // as in the concurrent-change tests: the edit fails after the intent.
+  const handle = await open(file);
+  const prototype = Object.getPrototypeOf(handle) as typeof handle;
+  await handle.close();
+  const fill = prototype.writeFile;
+  t.mock.method(prototype, "writeFile", async function (this: typeof handle, ...args: Parameters<typeof fill>) {
+    await fill.apply(this, args);
+    writeFileSync(file, "independent change");
+  });
+  await assert.rejects(
+    createEditTool(root, hooks).execute("call-9", { path, edits: [{ oldText: "original", newText: "x" }] }),
+    /File changed/);
+  assert.equal(intents, 1);
+  assert.equal(saved, 0);
+  assert.equal(await readFile(file, "utf8"), "independent change");
+});

@@ -1,6 +1,6 @@
 # Rill agent loop
 
-Both terminal clients submit prompts through the [shared entry point](src/execute.ts) and display its events. The [model adapter](../ai/src/pi-model.ts) binds the selected model and credential for the turn. Rill passes that adapter to the [loop](src/turn.ts) and checks each completed batch before execution. See the [terminal guide](../../docs/cli.md) for runnable examples and the active limits.
+All three terminal clients submit prompts through the [shared entry point](src/execute.ts) and display its events. The [model adapter](../ai/src/pi-model.ts) binds the selected model and credential for the turn. Rill passes that adapter to the [loop](src/turn.ts) and checks each completed batch before execution. See the [terminal guide](../../docs/cli.md) for runnable examples and the active limits.
 
 Rill uses the public `runAgentLoop` export of `@earendil-works/pi-agent-core` for one turn. The event callback checks the assistant's entire batch against Pi Schema before dispatch. The `beforeToolCall` hook enforces denials and skips calls after a failure. On cancellation, `finishTurn` stops further model requests after Pi has paired the remaining calls with errors.
 
@@ -27,3 +27,7 @@ Pi coding-agent’s `convertToLlm` wraps the summary as user history. Rill check
 ## Source and license
 
 [The loop tests](test/agent-loop.test.ts) include adaptations of [Pi's agent-core tests](https://github.com/earendil-works/pi/blob/main/packages/agent/test/agent-loop.test.ts) under the [MIT license](LICENSE). The [reference index](../../docs/reference/README.md#pi-and-candidate-extensions) records the reading date.
+
+## Saved tasks
+
+[Task commands](src/task.ts) open Pi Durable and enforce exclusive writer access. The [task definition](src/task-phase.ts) enters the shared turn with the current command's grants. Its [evidence module](src/task-evidence.ts) checks workspace changes and prepares missing tool results. Only task recovery can use `withSessionRepair` to close an interrupted turn under the transcript lock. Read the [recovery sequence](../../docs/architecture.md#recovery-after-a-process-exits) before adding an external operation.

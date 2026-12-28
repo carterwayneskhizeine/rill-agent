@@ -279,3 +279,37 @@ Rill checks a complete batch before dispatch. Invalid arguments or an unavailabl
 By default, Rill sets no fixed number of calls per turn. Context checks, repeated request detection, cancellation and individual tool limits still apply. To set a budget for either client, set `RILL_MAX_CALLS` to a positive integer. Rill applies the number separately to model requests (including compaction) and requested tools (including blocked calls). With a budget, the last model request is reserved for an answer.
 
 Run `npm run typecheck` and `npm test`. The [terminal tests](../packages/ai/test/model.test.ts) use scripted provider replies. The [session and compaction checks](evaluation.md#session-and-compaction-checks) inspect the requests sent across restarts. The [tool tests](../packages/tools/test/tools.test.ts) inspect real temporary files and process results. Tests that run sandboxed commands skip when Bubblewrap is absent.
+
+## Saved tasks
+
+Use Linux with Node's built-in SQLite and `/usr/bin/flock` from util-linux. Install dependencies as in [Independent terminal](#independent-terminal). The following example creates a private temporary home, saves one goal and runs it with a new write grant. It uses the provider key in the environment. Each command starts a new process.
+
+```bash
+export HOME="$(mktemp -d)"
+mkdir "$HOME/work"
+task=$(./rill task create --request-id demo-1 --workspace "$HOME/work" \
+  --expect $'result.txt=ready\n' 'Write ready followed by one newline to result.txt.')
+id=$(node -p 'JSON.parse(process.argv[1]).id' "$task")
+./rill task list
+./rill task run "$id" --workspace "$HOME/work" --allow-write
+./rill task show "$id"
+cat "$HOME/work/result.txt"
+```
+
+Repeat `create` with the same request ID and content to get the same task. Without an explicit ID, Rill derives one from the goal, workspace or current directory, and check. Use another request ID for an intentional repeat. The goal can come from stdin. Keep secrets out of the goal, file expectations and command.
+
+| Command | What to expect |
+|---|---|
+| `create` | Save a pending task. Repeat `--expect PATH=CONTENT` for up to 16 files. A check requires a workspace. |
+| `list` or `show ID` | See a summary or inspect attempts, checks, call and file evidence, session IDs and the Durable record. A live view describes a snapshot. |
+| `run ID` | Start a pending task in the foreground. Only one process can run it. |
+| `resume ID` | Check unfinished work before a new attempt. A verified interrupted write can finish without a model call. |
+| `cancel ID` | Request a permanent stop. If the writer is suspended, the request remains pending until a writer handles it. Check the terminal receipt with `show`. |
+
+Supply the same `--workspace DIR` again on every run and resume. A task created without one can receive file access only to its creation directory. Supply `--allow-write`, exact `--allow-bash COMMAND` grants, `--trust-project`, `--mcp-config FILE`, `--model provider/id` and `--thinking LEVEL` as needed for this invocation. The model defaults follow [Independent terminal](#independent-terminal). A linked session restores neither the selected model nor access.
+
+A saved `--check COMMAND` needs the same `--allow-bash COMMAND` each time. It runs in the [workspace sandbox](#workspace-tools) with a 30-second limit. Choose a repeatable test. Every expectation must match and the command must exit zero. Without a check, a finished turn is `unverified`. Inspect `remaining` and the latest attempt if a check fails. For `unknown`, inspect the actual target or contact the external service before using `resume ID --accept-unknown` with fresh grants. This flag authorizes continuing despite uncertainty and can cause a new external action.
+
+Model text goes to stdout. Read the last JSON line on stderr for the verdict and usage. Exit codes are 0 for verified success, 1 for an unsuccessful result or storage error, 2 for refused starts or invalid arguments and 130 for a cancelled or interrupted run. Ctrl+C interrupts the current attempt. A later `resume` can verify it.
+
+Keep `~/.rill/tasks` private. Preserve the SQLite file and any WAL files together when investigating damage. Never replace a running task's database. Older development JSONL tasks appear as `legacy`. Rill reserves their request IDs and leaves the records untouched. Inspect them with the checkout at `b9d5071` before archiving them. There is no automatic conversion of uncertain external effects. See [recovery](architecture.md#recovery-after-a-process-exits) and [reproducible tests](evaluation.md#saved-task-checks).

@@ -1,6 +1,6 @@
 import { convertToLlm, findCutPoint, SessionManager, type SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import type { Api, Message, Model, Usage } from "@earendil-works/pi-ai";
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
+import fs, { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import lockfile from "proper-lockfile";
@@ -79,6 +79,46 @@ export function sessionHistory(view: Pick<SessionView, "messages" | "summary">):
 const turnEntry = "rill.turn";
 const sessionId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
+// The file system the session lock uses. proper-lockfile removes whatever
+// directory is at the lock path when a lock is released, at process exit
+// included. A process that was stopped while another one took its session
+// over must not remove that other lock: the other process would then stop
+// with a lock error on its next check. This view remembers the modification
+// time this process last set on each lock directory and lets a removal
+// through only while the directory keeps that time. A stale directory this
+// process never refreshed has no remembered time and is removed, as the
+// library's stale check needs.
+const lockFs = (() => {
+  const remembered = new Map<string, number>();
+  const remember = (path: string) => {
+    try { remembered.set(path, statSync(path).mtimeMs); } catch { remembered.delete(path); }
+  };
+  const ours = (path: string): boolean => {
+    const time = remembered.get(path);
+    if (time === undefined) return true;
+    try { return statSync(path).mtimeMs === time; } catch { return false; }
+  };
+  return {
+    ...fs,
+    mkdir(path: string, callback: (error: NodeJS.ErrnoException | null) => void) {
+      fs.mkdir(path, error => { if (!error) remember(path); callback(error); });
+    },
+    utimes(path: string, atime: fs.TimeLike, mtime: fs.TimeLike,
+        callback: (error: NodeJS.ErrnoException | null) => void) {
+      fs.utimes(path, atime, mtime, error => { if (!error) remember(path); callback(error); });
+    },
+    rmdir(path: string, callback: (error: NodeJS.ErrnoException | null) => void) {
+      if (!ours(path)) { queueMicrotask(() => callback(null)); return; }
+      fs.rmdir(path, error => { if (!error) remembered.delete(path); callback(error); });
+    },
+    rmdirSync(path: string) {
+      if (!ours(path)) return;
+      fs.rmdirSync(path);
+      remembered.delete(path);
+    },
+  };
+})();
+
 function contains(parent: string, path: string) {
   const part = relative(parent, path);
   return part !== ".." && !part.startsWith(".." + sep) && !isAbsolute(part);
@@ -117,7 +157,7 @@ export async function listSessions({ cwd = process.cwd(), workspace }: SessionLo
     ({ id, modified, messageCount }));
 }
 
-function resume(file: string, dir: string, id: string) {
+function checkedHistory(file: string, dir: string, id: string, interrupted = false) {
   // Pi accepts partial lines and skips malformed JSON. Never append to a torn
   // line or reconstruct a disconnected branch as a complete conversation.
   const fd = openSync(file, "r");
@@ -132,7 +172,7 @@ function resume(file: string, dir: string, id: string) {
   }
   const manager = SessionManager.open(file, dir);
   const last = manager.getLeafEntry();
-  if (manager.getSessionId() !== id || last?.type !== "custom" || last.customType !== turnEntry) {
+  if (manager.getSessionId() !== id || !interrupted && (last?.type !== "custom" || last.customType !== turnEntry)) {
     throw new SessionError("Missing turn outcome. Check the transcript and workspace before retrying.");
   }
   let parent: string | null = null;
@@ -162,7 +202,119 @@ export async function readSession(id: string, location: SessionLocation) {
   }
 }
 
-export async function openSession(id?: string, { cwd = process.cwd(), workspace }: SessionLocation = {}) {
+// ---------------------------------------------------------------- task repair
+
+// The recovery result for one interrupted tool call, keyed by call ID.
+export interface RecoveryResults {
+  /** The text the repaired session shows as the call's result. */
+  result(callId: string, toolName: string): string | undefined;
+  /** True when the call had ended normally before the process exited. */
+  ended(callId: string): boolean;
+}
+
+// Take the session lock with bounded retries. A lock left by a process that
+// died mid-turn stops refreshing and is taken over by the library's own
+// stale check once its age passes the stale time; retrying until then
+// avoids failing a repair that races a just-killed owner. A live holder
+// keeps refreshing, so the retries end with ELOCKED and the caller reports
+// a busy session instead of taking a live lock over.
+async function waitForSessionLock(file: string, requireCurrent?: () => void) {
+  const deadline = Date.now() + 12_000;
+  for (;;) {
+    requireCurrent?.();
+    try {
+      return await lockfile.lock(file, { realpath: false, fs: lockFs });
+    } catch (error) {
+      if ((error as { code?: string }).code !== "ELOCKED" || Date.now() > deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+}
+
+// True when the file of a saved session exists. A process records the
+// session when it opens and writes the file with the turn's first entry: a
+// process that exits in between leaves a session ID without a file, which no
+// later attempt can open.
+export function hasSessionFile(id: string, { cwd = process.cwd(), workspace }: SessionLocation = {}): boolean {
+  return sessionFile(id, { cwd, workspace }) !== undefined;
+}
+
+function sessionFile(id: string, { cwd = process.cwd(), workspace }: SessionLocation): string | undefined {
+  if (!sessionId.test(id)) return undefined;
+  const file = SessionManager.findById(cwd, id, directory(workspace));
+  return file !== undefined && existsSync(file) ? file : undefined;
+}
+
+// Repair the linked session of a task whose process exited mid-turn, so the
+// next attempt can open it through the ordinary `openSession` path. Appends
+// one result per unanswered tool call of the interrupted turn, omits the
+// turn's prompt when it received no reply, and closes the turn with an
+// `error` outcome. Nothing is changed when the session is already clean: a
+// last entry that is a turn outcome means the process exited after the turn,
+// and a second repair must not append a duplicate outcome.
+export async function withSessionRepair<T>(id: string | undefined, location: SessionLocation,
+    requireCurrent: () => void,
+    use: (repair: (results: RecoveryResults) => void) => Promise<T>): Promise<T> {
+  if (id !== undefined && !sessionId.test(id)) throw new SessionError("Use a full session ID from the task record.");
+  const file = id === undefined ? undefined : sessionFile(id, location);
+  if (id === undefined || file === undefined) return use(() => {});
+  const release = await waitForSessionLock(file, requireCurrent);
+  try {
+    return await use(results => repairInterruptedSession(file, id, location, results));
+  } finally {
+    await release();
+  }
+}
+
+function repairInterruptedSession(file: string, id: string, location: SessionLocation, results: RecoveryResults) {
+  const manager = checkedHistory(file, directory(location.workspace), id, true);
+  const entries = manager.getEntries();
+  const leaf = manager.getLeafEntry();
+  if (leaf?.type === "custom" && leaf.customType === turnEntry) return; // Already clean.
+  // Entries after the last turn outcome all belong to the interrupted turn.
+  let outcomeIndex = -1;
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry.type === "custom" && entry.customType === turnEntry) { outcomeIndex = index; break; }
+  }
+  const openEntries = entries.slice(outcomeIndex + 1);
+  const pairs = new Map<string, { name: string; ended: boolean }>();
+  let promptId: string | undefined;
+  let replied = false;
+  for (const entry of openEntries) {
+    if (entry.type !== "message") continue;
+    const message = entry.message;
+    if (message.role === "assistant") {
+      replied = true;
+      for (const part of message.content) {
+        if (part.type === "toolCall") pairs.set(part.id, { name: part.name, ended: false });
+      }
+    }
+    if (message.role === "toolResult") {
+      replied = true;
+      const pair = pairs.get(message.toolCallId);
+      if (pair) pair.ended = true;
+    }
+    if (message.role === "user" && promptId === undefined) promptId = entry.id;
+  }
+  // finish() omits a prompt only when nothing answered it. The same rule
+  // here: a crash after the assistant's tool-use message was saved keeps
+  // the prompt, and the appended results extend that turn.
+  if (promptId !== undefined && !replied) manager.appendContextEdit(promptId, null);
+  for (const [callId, call] of pairs) {
+    if (call.ended) continue; // A result already reached the file.
+    const text = results.result(callId, call.name) ??
+      "The process exited without saving a tool result. Check the outcome before repeating the call.";
+    manager.appendMessage({
+      role: "toolResult", toolCallId: callId, toolName: call.name,
+      content: [{ type: "text", text }], isError: !results.ended(callId), timestamp: Date.now(),
+    });
+  }
+  manager.appendCustomEntry(turnEntry, { turn: "recovery", reason: "error", interrupted: true });
+}
+
+export async function openSession(id?: string, { cwd = process.cwd(), workspace, waitForLock = false }:
+    SessionLocation & { waitForLock?: boolean } = {}) {
   if (id !== undefined && !sessionId.test(id)) throw new SessionError("Use a full ID from --list-sessions.");
   const dir = directory(workspace);
   const created = id ? undefined : SessionManager.create(cwd, dir);
@@ -170,9 +322,10 @@ export async function openSession(id?: string, { cwd = process.cwd(), workspace 
   if (!file) throw new SessionError("Unknown session. Run --list-sessions in the original directory.");
 
   // Lock before loading the active leaf and keep the lock through the last append.
-  const close = await lockfile.lock(file, { realpath: false });
+  const close = waitForLock ? await waitForSessionLock(file) :
+    await lockfile.lock(file, { realpath: false, fs: lockFs });
   try {
-    const manager = created ?? resume(file, dir, id!);
+    const manager = created ?? checkedHistory(file, dir, id!);
     // Snapshot only the projected history before the loop appends this turn.
     // Keep entry IDs for the cut without reviving omitted or replaced content.
     const build = () => {

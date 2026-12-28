@@ -164,3 +164,45 @@ The totals include the failed MCP call and all three summary requests. Turn time
 The test measures the common prefix of consecutive JSON arrays containing tool names and messages. This proxy excludes provider formatting and tool schemas. The first recovery request shared 3,826 characters with the preceding request on Step 4, 2,408 with shorter summaries and 32 when lookup changed the tool list. Provider cache reads cover the whole turn and can grow on later requests. No monetary cost follows from prefix length alone.
 
 These are single observations per configuration. Runs shared a host and provider cache conditions were uncontrolled. Default usage fell by 2,658 tokens with the same request count. Lookup supplied the original evidence at the cost of an additional model request in this comparison. The [failed trials](../postmortem/005-context-recovery.md) show why a successful edit alone does not establish reliable recovery. The [session regressions](../packages/agent/test/session.test.ts) also force a missing decision in a scripted summary, retrieve it after three restarts and reject IDs from another conversation or an excluded prompt.
+
+## Saved task checks
+
+The [command guide](cli.md#saved-tasks) gives a disposable task. Run these checks from the repository root with a temporary home. The live test needs `OPENCODE_GO_API_KEY` in the environment and skips without it.
+
+```bash
+export HOME="$(mktemp -d)"
+npm install --no-package-lock
+npm run typecheck
+npm test
+bash scripts/check
+git diff --check
+node --test packages/cli/test/task.live.ts
+```
+
+For a failure, compare `rill task show ID` with the actual file, session call/result pairs and the last stderr report. To repeat a single case, use `node --test --test-name-pattern='file changed while resume' packages/cli/test/task.test.ts`. The [provider](../packages/cli/test/task-provider.ts) counts requests and the [preload](../packages/cli/test/task-fetch.ts) injects failures only in test processes.
+
+| Evidence | Required observation |
+|---|---|
+| [Storage tests](../packages/agent/test/durable.test.ts) | Concurrent creates publish one custom task and no model entries. A schema 2 copy migrates on write. Invalid input, incompatible versions, a failed migration and interrupted transactions preserve existing data. Private file and directory checks reject links. |
+| [Foreground launcher tests](../packages/cli/test/task.test.ts) | Fresh processes see the same task. Conflicting IDs and concurrent starts fail. A suspended writer keeps its lock. A viewer cannot advance the task. Cancellation reaches the running process, a resume waiting for its session and a restart after both clients die. |
+| File recovery | Kill before rename, after rename, before the transcript result and during a check. Compare actual bytes and call counts. Verify a partial success keeps its inode even if a new model request proposes the same write. Change the file during a lock wait and during a check. Test unreadable earlier and current files separately and together. See [incident 008](../postmortem/008-task-recovery.md). |
+| External calls and permissions | Kill after the synthetic MCP server receives a call. A lost response stays unknown without replay. Revoke the write grant, change the model and withhold a check command on resume. Repeated signals must not end the wait early, as in [incident 009](../postmortem/009-durable-resume.md). |
+| Ordinary clients | The original session, model, chat PTY, Skills, MCP and compaction cases remain in the full suite. The live task test separately reads the exact checklist bytes including the final newline. |
+
+### Foreground comparison on 2026-12-28
+
+The host ran Ubuntu 26.04.1, Linux 7.0.0-43-generic, Node 26.15.1 with SQLite 3.54.1, npm 12.2.3, TypeScript 7.1.2, util-linux flock 2.41.3 and proper-lockfile 4.1.2. The installed Pi libraries and Chord were 1.12.0. The synthetic MCP server used SDK 1.32.3. The package version stayed at 26.1227.1.
+
+| Checkout | Full suite | Task modules | Who owns the lifecycle |
+|---|---:|---:|---|
+| Clean `a6af62e` | 116 passed in 105.4 s | 0 lines | No saved tasks |
+| Previous Step 1 at `0844564` | 181 passed in 366.4 s | 2,145 lines | One Rill JSONL lifecycle with event replay, PID checks, claims and cancellation records |
+| Durable candidate based on `a6af62e` | 171 passed in 203.8 s | 1,007 lines | One Durable lifecycle. The Rill document holds attempt evidence only. |
+
+Line counts cover `packages/{agent,cli}/src/task*.ts` and exclude shared hooks, tests and the experiment. The package adds direct dependencies on Pi Durable and Chord. The earlier experiment can be inspected with `git show 0844564:docs/reference/pi-durable/integration-experiment.md`. Route B tracked two lifecycles and mapped task IDs between them. The [current design](architecture.md#saved-tasks) removes that mapping, the custom JSONL store, stale owner replacement and separate scheduler. Rill still has to manage permissions, exclusion across processes, the linked transcript and proof of external effects. A snapshot copy for every query costs disk space and time proportional to database size. Cross-task discovery and delivery remain work for [Steps 2–5](phase.md#reusing-durable-in-later-steps).
+
+The test counts differ because the old JSONL parser, event ordering, upgrade hooks and simulated takeover cases exercised mechanisms that no longer run. The new suite tests SQL transactions, real OS locks, Durable signals and evidence instead. During development, a read-only open and premature signal completion failed before the fixes in [incident 009](../postmortem/009-durable-resume.md). Load varied and some suites overlapped. Their durations do not establish relative throughput or a long-term failure rate.
+
+In three alternating fresh-home trials per version, the scripted `writeOnce` task passed six times. Each execution used two requests, one write and 12 synthetic tokens (8 input, 4 output). Median process wall times for creation and execution were 1,043 and 1,373 ms on the previous version and 393 and 1,340 ms on the candidate.
+
+One [live trial](../packages/cli/test/task.live.ts) with `opencode-go/deepseek-v4.1-flash` wrote the exact three-line checklist. The turn took 7,266 ms and the run command took 10,540 ms. Three model requests and two tool calls used 4,068 tokens (1,599 input, 165 output, 2,304 cache reads and no cache writes). Fault injection used a scripted model. No power failure, network filesystem, real external MCP side effect, background service, other live provider or personal data was tested.

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
 import { isAbsolute, dirname } from "node:path";
@@ -11,16 +11,21 @@ export function openWorkspace(path: string) {
   return open(path, directory);
 }
 
-// Resolve one component at a time against an open directory. Renaming a
-// parent or swapping it for a symlink cannot redirect later operations.
-export async function withFile<T>(root: FileHandle, path: string, createParents: boolean,
-    signal: AbortSignal | undefined, use: (file: string) => Promise<T>): Promise<T> {
+export function relativeFile(path: string) {
   const parts = path.split("/");
   const leaf = parts.pop();
   if (!path.isWellFormed() || isAbsolute(path) || path.startsWith("file://") || path.startsWith("~/") || path === "~" ||
        path.includes("\0") || !leaf || leaf === "." || leaf === ".." || parts.includes("..")) {
     throw new Error("Denied. Use a file path relative to the workspace without '..'.");
   }
+  return { parts, leaf };
+}
+
+// Resolve one component at a time against an open directory. Renaming a
+// parent or swapping it for a symlink cannot redirect later operations.
+export async function withFile<T>(root: FileHandle, path: string, createParents: boolean,
+    signal: AbortSignal | undefined, use: (file: string) => Promise<T>): Promise<T> {
+  const { parts, leaf } = relativeFile(path);
   let dir = root;
   try {
     for (const part of parts) {
@@ -88,11 +93,59 @@ async function fileState(file: string) {
   return info;
 }
 
+// The change record a saved task keeps for one write: the previous bytes of
+// the target (hashed before anything changes) and the path of the temporary
+// file the replace goes through. A crash between the two records leaves the
+// temporary file, which holds the intended content, never user data.
+export interface WriteCallHooks {
+  // Called before the temporary file is created, with the intended content,
+  // the hash of the target's current bytes (null when it does not exist,
+  // "unreadable" when it cannot be read) and the temporary file's name.
+  // Throwing rejects the write; nothing has changed yet.
+  intent(info: { content: string; previous: string | null | "unreadable"; temp: string }): Promise<void>;
+  beforeReplace?(): void;
+  // Called after the saved file has been read back and found correct.
+  saved(): Promise<void>;
+}
+
+// Binds the write hooks to one tool call, so the listener can record which
+// call changed which file. The tool creates the binding from the call ID it
+// receives; the hooks themselves run inside the file replace.
+export interface WriteHooks {
+  forCall(callId: string): WriteCallHooks;
+}
+
+export async function digestOf(file: string): Promise<string | null> {
+  try {
+    return await readFile(file, async handle => {
+      const hash = createHash("sha256");
+      for await (const bytes of handle.createReadStream({ autoClose: false })) hash.update(bytes);
+      return hash.digest("hex");
+    });
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "unreadable";
+  }
+}
+
+function tempName(file: string) {
+  return dirname(file) + "/.rill-" + randomUUID();
+}
+
 // Replace only after a complete write. Check the actual file before reporting success.
-export async function writeText(file: string, content: string, signal?: AbortSignal, original?: string) {
+export async function writeText(file: string, content: string, signal?: AbortSignal, original?: string,
+    changes?: WriteCallHooks) {
   checkText(content);
   const info = await fileState(file);
-  const temp = dirname(file) + "/.rill-" + randomUUID();
+  const temp = tempName(file);
+  if (changes) {
+    // One fresh read of the target before anything changes, so a task record
+    // can tell "already applied" from "not applied" after a crash.
+    const previous = info === undefined ? null : await digestOf(file);
+    signal?.throwIfAborted();
+    await changes.intent({
+      content, previous, temp: temp.slice(temp.lastIndexOf("/") + 1),
+    });
+  }
   signal?.throwIfAborted();
   const handle = await open(temp, "wx", 0o600);
   try {
@@ -110,10 +163,12 @@ export async function writeText(file: string, content: string, signal?: AbortSig
       throw new Error("File changed during write. Read it again.");
     }
     signal?.throwIfAborted();
+    changes?.beforeReplace?.();
     await rename(temp, file);
   } catch (error) {
     await unlink(temp).catch(() => {});
     throw error;
   }
   if (await readText(file, signal) !== content) throw new Error("Could not verify the written file.");
+  if (changes) await changes.saved();
 }

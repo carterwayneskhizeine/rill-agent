@@ -13,6 +13,43 @@ interface TurnRequest extends ModelRequest, ContextOptions {
   maxCalls?: number;
   systemPrompt?: string;
   onMessage?: Session["append"];
+  // The saved-task journal. Without it nothing changes: `rill model` and
+  // `rill chat` pass no journal. `beforeCall` runs only for a call the batch
+  // checks passed, before the tool executes; `afterCall` runs once for every
+  // call that reached `tool_execution_end`, including blocked and failed
+  // ones, before the tool result reaches the model.
+  toolJournal?: ToolJournal;
+}
+
+export interface ToolJournalCall {
+  id: string;
+  name: string;
+  /** Validated arguments at `beforeCall`; not carried by the end event. */
+  args?: unknown;
+}
+
+export interface ToolJournal {
+  beforeCall?(call: ToolJournalCall): Promise<{ block: true; reason: string } | undefined>;
+  // `unknown` is true for an MCP call that did not return a result: the
+  // server may or may not have performed the effect.
+  afterCall?(call: ToolJournalCall, result: { status: ToolOutcome; exitCode?: number; unknown?: boolean }): Promise<void>;
+}
+
+// The error a turn reports when the model's turn ended normally but a tool
+// call failed or was refused during it. The model saw the result and stopped.
+export const toolFailureError = "A tool failed or was denied. Check the tool results.";
+
+// The errors the batch check returns when it refuses the model's request
+// before any tool of the batch runs.
+export const batchRefusalErrors = {
+  incomplete: "Incomplete tool request.",
+  limit: "Call limit reached.",
+  invalid: "Invalid tool request.",
+  repeated: "Repeated tool request.",
+} as const;
+const refusedTurnErrors: ReadonlySet<string> = new Set(Object.values(batchRefusalErrors));
+export function isBatchRefusal(error: string | undefined): boolean {
+  return error !== undefined && refusedTurnErrors.has(error);
 }
 
 const parameters = obj({ value: str() });
@@ -128,22 +165,41 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
       return tool.execute(...args);
     },
   }));
+  // The common bookkeeping after a tool call ends: refusal text for blocked
+  // calls, the skip marker after a failure, and the progress event.
+  function noteToolEnd(progress: ToolProgress) {
+    if (progress.status === "blocked") {
+      // A reason the task journal gave this call comes before the batch's.
+      progress.output = signal.aborted ? "Operation aborted"
+        : refusals.get(progress.id) ?? blocked ?? "Invalid tool arguments.";
+      refusals.set(progress.id, progress.output);
+    }
+    if (progress.type === "tool" && progress.status !== "ok") blocked ??= "Skipped because a previous tool in this batch failed.";
+    else counts.toolCalls++;
+    emit(progress);
+  }
+
   const ids = new Set<string>();
   let previous: AgentToolCall[] = [];
   const refusals = new Map<string, string>();
   let blocked: string | undefined;
   let unknownOutcome: string | undefined;
   let historyFailed = false;
+  // Set when a task-journal write fails. The loop then refuses the calls
+  // that remain in the batch and stops before another model request, like an
+  // unknown MCP outcome, instead of continuing.
+  let journalFailed = false;
+  const journalFailure = "Could not update the task record. Check the task file and workspace.";
   // Check the complete batch before Pi dispatches its first call.
   function checkBatch(message: AssistantMessage) {
     const calls = message.content.filter(c => c.type === "toolCall");
     if (!calls.length && message.stopReason !== "toolUse") return;
-    if (!calls.length || message.stopReason !== "toolUse") return "Incomplete tool request.";
-    if (counts.modelCalls >= maxCalls || ids.size + calls.length > maxCalls) return "Call limit reached.";
+    if (!calls.length || message.stopReason !== "toolUse") return batchRefusalErrors.incomplete;
+    if (counts.modelCalls >= maxCalls || ids.size + calls.length > maxCalls) return batchRefusalErrors.limit;
     blocked = undefined;
     for (const call of calls) {
-      if (!call.id || call.argumentsError) return "Invalid tool request.";
-      if (ids.has(call.id)) return "Repeated tool request.";
+      if (!call.id || call.argumentsError) return batchRefusalErrors.invalid;
+      if (ids.has(call.id)) return batchRefusalErrors.repeated;
       ids.add(call.id);
       // Validate raw JSON before Pi's provider-friendly coercion. Refuse the whole
       // batch if any member is unavailable or malformed, including a later call.
@@ -217,9 +273,27 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
         identity: { client: "rill" }, sessionId: request.sessionId,
         toolExecution: "sequential",
         // Let Pi pair every call in a cancelled batch before stopping the loop.
-        finishTurn: async () => signal.aborted || unknownOutcome || historyFailed ? { action: "end" } : undefined,
+        finishTurn: async () => signal.aborted || unknownOutcome || historyFailed || journalFailed ? { action: "end" } : undefined,
         missingToolError: () => "Denied. Tool not enabled for this turn.",
-        beforeToolCall: async () => blocked ? { block: true, reason: blocked } : undefined,
+        // The batch check runs first; the task journal runs only for a call
+        // that passed it, so a blocked call records nothing before execution.
+        beforeToolCall: async context => {
+          if (blocked) return { block: true, reason: blocked };
+          if (journalFailed) {
+            refusals.set(context.toolCall.id, journalFailure);
+            return { block: true, reason: journalFailure };
+          }
+          if (request.toolJournal?.beforeCall === undefined || context.args === undefined) return undefined;
+          const decision = await request.toolJournal.beforeCall({
+            id: context.toolCall.id, name: context.toolCall.name, args: context.args,
+          });
+          if (decision !== undefined) {
+            // The same safe refusal for the live request and the saved transcript.
+            refusals.set(context.toolCall.id, decision.reason);
+            return { block: true, reason: decision.reason };
+          }
+          return undefined;
+        },
       },
       event => {
         if (event.type === "tool_execution_start") {
@@ -232,13 +306,19 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
           if (name === "history" && event.isError) historyFailed = true;
           if (progress.unknown) unknownOutcome = progress.output;
           toolResults.push({ name, status, exitCode, ...(detail ? { detail } : {}) });
-          if (status === "blocked") {
-            progress.output = signal.aborted ? "Operation aborted" : blocked ?? "Invalid tool arguments.";
-            refusals.set(event.toolCallId, progress.output);
+          const journal = request.toolJournal?.afterCall;
+          if (journal !== undefined && name !== "unknown") {
+            // Runs once for every call that reached this point, including
+            // blocked and failed ones, before the result reaches the model.
+            // A failed journal write ends the turn after Pi has paired this
+            // batch, so the session keeps one result per call.
+            return journal({ id: event.toolCallId, name: event.toolName, args: undefined },
+              { status, exitCode, ...(progress.unknown ? { unknown: true } : {}) })
+              .catch(() => { journalFailed = true; })
+              .then(() => { noteToolEnd(progress); });
           }
-          if (event.isError) blocked ??= "Skipped because a previous tool in this batch failed.";
-          else counts.toolCalls++;
-          emit(progress);
+          noteToolEnd(progress);
+          return;
         }
         if (event.type === "message_end") {
           if (event.message.role === "user") save(event.message);
@@ -255,6 +335,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
               emit({ type: "thinking", delta: update.delta, message: update.partial });
             }
           }
+          return;
         }
         if (event.type !== "message_end" || event.message.role !== "assistant") return;
         const message = event.message;
@@ -292,8 +373,9 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
   if (signal.aborted) return finish("aborted", unknownOutcome);
   if (unknownOutcome) return finish("error", unknownOutcome);
   if (historyFailed) return finish("error", "History lookup failed.");
+  if (journalFailed) return finish("error", journalFailure);
   if (result.reason === "stop" && toolResults.some(r => r.status !== "ok")) {
-    return finish("error", "A tool failed or was denied. Check the tool results.");
+    return finish("error", toolFailureError);
   }
   return finish(result.reason, result.error);
 }

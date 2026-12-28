@@ -246,7 +246,7 @@ Alma and Rill both target long-running personal assistance. Alma keeps its recor
 Compare Alma's handling of sessions, provider requests and compaction with the [Pi implementation](../pi/README.md) when testing the [Rill harness](../../architecture.md#runtime-flow).
 
 - The memory store, retrieval, and (later) consolidation: Alma confirms the design is buildable at this scale by a small team, and that the hard parts are the ones Rill's trials already target — dedup quality, time handling, and index coherence.
-- Task records with budgets, status, and recovery: Alma's parameter set (time limits, retry budgets with progress resets, spend caps, approval grants with expiry) is a tested starting point for Rill's [later task work](../../phase.md#next-capabilities).
+- Task records with budgets, status, and recovery: Rill's [saved tasks](../../architecture.md#saved-tasks) record status and recovery but no time or spend budget. Alma's parameter set (time limits, retry budgets with progress resets, spend caps, approval grants with expiry) is a tested starting point if Rill adds budgets to them.
 - The delegation route: Rill can check the result of a delegated task through its own tool interface. Alma's evidence says a CLI-plus-watch loop is enough — herdr watches return results into one main conversation, and Lead's reference-based children avoid copying transcripts. Alma's session-reaping numbers (idle TTL, per-process memory) are the operational parameters Rill's route will need eventually.
 - Skill learning and memory maintenance: future work in Rill, with Alma's gate design available as prior art.
 

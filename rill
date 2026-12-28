@@ -9,7 +9,11 @@ case ${1:-} in
     unset PI_TUI_WRITE_LOG PI_TUI_DEBUG PI_TUI_DEBUG_REDRAW
     exec node "$here/packages/cli/src/chat.ts" "$@"
     ;;
-  ""|-h|--help) printf '%s\n' 'Usage: rill model --help' '       rill chat --help'; exit 0 ;;
-  *) echo "Usage: rill model --help or rill chat --help" >&2; exit 2 ;;
+  task)
+    shift
+    exec node "$here/packages/cli/src/task.ts" "$@"
+    ;;
+  ""|-h|--help) printf '%s\n' 'Usage: rill model --help' '       rill chat --help' '       rill task --help'; exit 0 ;;
+  *) echo "Usage: rill model --help, rill chat --help or rill task --help" >&2; exit 2 ;;
 esac
 exec node "$here/packages/cli/src/terminal.ts" "$@"
