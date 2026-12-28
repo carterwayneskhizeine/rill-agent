@@ -9,6 +9,13 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { piAdapter } from "../packages/ai/src/pi-model.ts";
 
 test("the adapter binds the key at open and passes through the caller's transcript", async t => {
+  const home = mkdtempSync(join(tmpdir(), "rill-adapter-"));
+  const previous = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => {
+    process.env.HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  });
   const variable = "DEEPSEEK_API_KEY";
   const original = process.env[variable];
   t.after(() => {

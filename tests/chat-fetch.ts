@@ -18,7 +18,9 @@ function suggestionMode() {
 
 globalThis.fetch = async (url, init) => {
   const request = new Request(url, init);
-  const { model, messages, tools: declared } = await request.json();
+  const body = await request.json();
+  const { model, messages, tools: declared, reasoning_effort, thinking } = body;
+  assert.doesNotMatch(JSON.stringify(body), /sample-go|sample-ds/);
   const tools = (declared ?? []).map((tool: { function: { name: string } }) => tool.function.name);
   const session = request.headers.get("x-opencode-session");
   const openCode = model === "deepseek-v4.1-flash" || model === "grok-4.7";
@@ -27,7 +29,7 @@ globalThis.fetch = async (url, init) => {
   const prompt = String(messages.findLast((message: { role: string }) => message.role === "user")?.content);
   const suggestion = !tools.length && prompt.startsWith(suggestionMarker);
   const kind = tools.length ? "turn" : suggestion ? "suggestion" : "summary";
-  appendFileSync(join(process.env.HOME!, "requests"), JSON.stringify({ model, messages, tools, session, kind }) + "\n");
+  appendFileSync(join(process.env.HOME!, "requests"), JSON.stringify({ model, messages, tools, session, kind, reasoning_effort, thinking }) + "\n");
 
   const last = messages.at(-1);
   const id = "scripted-" + ++requests;
@@ -123,14 +125,17 @@ globalThis.fetch = async (url, init) => {
       } else if (last?.role === "tool") {
         const pair = messages.at(-2).tool_calls[0];
         assert.equal(last.tool_call_id, pair.id);
-        if (prompt === "READ next") finish("Read result: " + last.content);
+        if (prompt === "READ twice") {
+          if (pair.function.arguments.includes("sample.txt")) tool("read", { path: "second.txt" });
+          else finish("Both files read");
+        } else if (prompt === "READ next") finish("Read result: " + last.content);
         else if (prompt === "STALE WRITE") { assert.match(last.content, /Denied/); finish("Write was refused"); }
         else if (prompt === "FAIL READ") { assert.match(last.content, /does not exist/); finish("Read failed"); }
         else if (prompt === "EDIT CHECK") {
           if (pair.function.name === "edit") tool("bash", { command: "node check.mjs" });
           else finish("Edited and checked: " + last.content);
         } else finish("Tool finished");
-      } else if (prompt === "READ next") {
+      } else if (prompt === "READ next" || prompt === "READ twice") {
         tool("read", { path: "sample.txt" });
       } else if (prompt === "FAIL READ") {
         tool("read", { path: "missing.txt" });

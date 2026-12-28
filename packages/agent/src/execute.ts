@@ -1,3 +1,4 @@
+import { checkWorkspace } from "../../ai/src/auth.ts";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -75,6 +76,7 @@ export function workspacePath(root: FileHandle) {
 export async function prepareWorkspace(path: string, write = false, commands: readonly string[] = []): Promise<TurnWorkspace> {
   const root = await openWorkspace(path);
   try {
+    checkWorkspace(workspacePath(root));
     const { workspaceTools } = await import("../../tools/src/index.ts");
     return { root, tools: workspaceTools(root, write, commands), write, commands };
   } catch (error) {
@@ -131,7 +133,7 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
     const skillTools = resources.skills.skills.length
       ? [createSkillTool({ skills: resources.skills.skills, ...(selected ? { preloaded: selected.skill.name } : {}) })]
       : [];
-    const systemPrompt = buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected);
+    const systemPrompt = buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected, workspace?.path);
     if (request.mcp) {
       try {
         mcp = await connectMcp(request.mcp, request.signal, (next, tools) => {

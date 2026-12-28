@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { sep } from "node:path";
-import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ContextSnapshot } from "../../agent/src/context.ts";
 import type { McpStatus } from "../../agent/src/mcp.ts";
 import type { ProjectInstructions } from "../../agent/src/resources.ts";
@@ -22,6 +22,7 @@ export interface ChatStatus {
   permissions: string;
   tools: readonly string[];
   model: string;
+  thinking?: string;
   capabilities?: ModelCapabilities;
   context?: ContextSnapshot;
   session?: string;
@@ -66,11 +67,11 @@ export function permissionSummary(write: boolean, commands: readonly string[]) {
   return parts.join(" · ");
 }
 
-export function reasoningSummary(capabilities?: ModelCapabilities) {
+export function reasoningSummary(capabilities?: ModelCapabilities, thinking = "default") {
   if (!capabilities) return;
   if (!capabilities.reasoning) return "Reasoning: unsupported";
   const levels = capabilities.thinkingLevels.filter(level => level !== "off");
-  return levels.length ? `Reasoning: default (supports ${levels.join(", ")})` : "Reasoning: unsupported";
+  return levels.length ? `Reasoning: ${thinking} (supports ${levels.join(", ")})` : "Reasoning: unsupported";
 }
 
 function formatElapsed(elapsedMs: number) {
@@ -115,13 +116,34 @@ export function formatContext(snapshot?: ContextSnapshot) {
 }
 
 export function statusLines(status: ChatStatus, width: number) {
+  if (width < 90) {
+    const inner = Math.max(1, width - 2);
+    const fit = (text: string) => truncateToWidth(text.replace(control, " "), inner, "…");
+    const pair = (left: string, right: string) => {
+      const remaining = inner - visibleWidth(right) - 3;
+      return remaining < 5 ? fit(right) : truncateToWidth(left.replace(control, " "), remaining, "…") + " · " + right;
+    };
+    const level = status.capabilities?.reasoning ? status.thinking ?? "default" : "unsupported";
+    const scope = status.permissions.split(" (")[0];
+    const model = width < 60 ? status.model.slice(status.model.indexOf("/") + 1) : status.model;
+    const budget = status.context?.inputPercentLeft;
+    const rows = [
+      pair(displayPath(status.workspace), scope),
+      pair(model, "Thinking: " + level),
+      pair("Tools: " + status.tools.join(", "), status.turn?.usage ? "Turn tokens: " + status.turn.usage.total :
+        "Suggestions: " + (status.suggestions ? "on" : "off")),
+      pair("Session: " + (status.session?.slice(0, 8) ?? "new"), status.selectedSkill ? "Skill: " + status.selectedSkill.replace(control, " ") :
+        "Skills: " + (status.skills ?? 0) + (budget === undefined ? "" : " · " + budget + "% left")),
+    ];
+    return rows.map(row => " " + row);
+  }
   const first = [
     displayPath(status.workspace),
     ...(status.branch ? [`⎇ ${status.branch}`] : []),
     status.permissions,
     `Session: ${status.session ?? "new"}`,
   ].join(" │ ");
-  const reasoning = reasoningSummary(status.capabilities);
+  const reasoning = reasoningSummary(status.capabilities, status.thinking);
   const modelLine = `Model: ${status.model}${reasoning ? ` · ${reasoning}` : ""}`;
   const contextLine = formatContext(status.context);
   const second = [
@@ -143,6 +165,6 @@ export function statusLines(status: ChatStatus, width: number) {
     ...(status.mcp ? [`MCP: ${status.mcp.server} · ${status.mcp.state} · ${status.mcp.tools.length} ${status.mcp.tools.length === 1 ? "tool" : "tools"}`] : []),
     ...(status.selectedSkill ? [`Selected Skill: ${status.selectedSkill.replace(control, " ")}`] : []),
   ].join(" │ ");
-  const wrap = (line: string) => wrapTextWithAnsi(line, Math.max(1, width - 2)).map(part => " " + part);
+  const wrap = (line: string) => wrapTextWithAnsi(line.replace(control, " "), Math.max(1, width - 2)).map(part => " " + part);
   return [...wrap(first), ...second, ...wrap(third), ...wrap(fourth)];
 }

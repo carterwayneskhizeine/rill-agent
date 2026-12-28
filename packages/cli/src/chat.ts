@@ -17,7 +17,8 @@ import {
 import { createSkillTool } from "../../agent/src/skill-tool.ts";
 import { suggestNextMessage } from "../../agent/src/suggestion.ts";
 import { toolNames, turnToolDeclarations } from "../../agent/src/turn.ts";
-import type { ModelAdapter, TokenUsage } from "../../ai/src/model.ts";
+import { sources, updateKey } from "../../ai/src/auth.ts";
+import type { TokenUsage } from "../../ai/src/model.ts";
 import { piAdapter } from "../../ai/src/pi-model.ts";
 import { ChatView, commands } from "./chat-view.ts";
 import {
@@ -26,7 +27,7 @@ import {
 
 const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--mcp-config FILE] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
 
-Chat associates saved conversations with the workspace. Set <PROVIDER>_API_KEY for the selected model.
+Chat associates saved conversations with the workspace. Use /login or set <PROVIDER>_API_KEY for the selected model.
 Workspace access starts read-only. --allow-write enables write and edit. Repeat --allow-bash for each exact command.
 Grants apply only to this launch and are never restored from a saved conversation.
 --mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
@@ -66,7 +67,7 @@ function suggestionTurn(turn?: TurnMetrics, usage?: TokenUsage, reason?: string)
   };
 }
 
-async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof prepareWorkspace>>, path: string,
+async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<ReturnType<typeof prepareWorkspace>>, path: string,
     model: string | undefined, initial: SessionView | undefined, windowLimit: number | undefined,
     suggestionsEnabledInitially: boolean, trustProject: boolean, mcp?: McpConfig) {
   const terminal = new ProcessTerminal();
@@ -113,10 +114,15 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
   function updateStatus() {
     const current = selectedModel();
     const capabilities = adapter.capabilities?.(current);
+    const thinking = adapter.thinking();
+    if (thinking && (!capabilities?.reasoning || !capabilities.thinkingLevels.includes(thinking))) {
+      adapter.setThinking();
+      view.notice("The selected model does not support that thinking level. Using its default.");
+    }
     const selected = pendingSkill ? { skill: pendingSkill.info, body: pendingSkill.body } : undefined;
     const harness = [...skillTools(pendingSkill?.info.name), ...historyTools(session?.summary)];
     const system = createInitialSystemMessage(
-      buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected),
+      buildTurnSystemPrompt(process.env.RILL_SYSTEM_PROMPT ?? "", resources, selected, path),
       [...turnToolDeclarations(access.tools, harness), ...mcpDeclarations],
     );
     const history = sessionHistory({
@@ -126,7 +132,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
       system ? [system, ...history] : history, capabilities.contextWindow, capabilities.maxTokens, windowLimit,
     ) : undefined;
     const status: ChatStatus = {
-      workspace: path, ...(branch === undefined ? {} : { branch }),
+      thinking: adapter.thinking(), workspace: path, ...(branch === undefined ? {} : { branch }),
       permissions: permissionSummary(access.write, access.commands),
       tools: toolNames(access.tools, harness), model: current, ...(capabilities ? { capabilities } : {}),
       ...(context ? { context } : {}), ...(session ? { session: session.id } : {}),
@@ -195,15 +201,64 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
     screen.requestRender(true);
   }
 
-  function chooseModel(filter: string) {
-    view.choose("Choose a model · filter by provider/id", adapter.list().map(id => ({ value: id, label: id })), item => {
-      const choose = () => { override = item.value; invalidateSuggestion(); updateStatus(); };
-      const provider = modelProvider(item.value);
+  function chooseThinking(level: string) {
+    const capabilities = adapter.capabilities?.(selectedModel());
+    const levels = capabilities?.thinkingLevels;
+    if (!capabilities?.reasoning || !levels?.some(item => item !== "off")) {
+      view.notice("This model does not support thinking settings.");
+      return;
+    }
+    if (!level) {
+      view.choose("Thinking · current: " + (adapter.thinking() ?? "default"),
+        levels.map(value => ({ value, label: value })), item => chooseThinking(item.value));
+    } else if (levels.includes(level) || level === "default") {
+      adapter.setThinking(level === "default" ? undefined : level);
+      updateStatus();
+    } else view.notice("Choose a thinking level from " + levels.join(", ") + ".");
+  }
+
+  function manageKey(login: boolean, configured: Map<string, string>) {
+    const providers = login ? adapter.providers : [...configured.keys()];
+    if (!providers.length) return view.notice("No configured providers. Use /login.");
+    view.choose(login ? "Choose a provider" : "Remove a local API key", providers.map(value => ({
+      value, label: value, description: configured.get(value),
+    })), ({ value }) => {
+      const save = (key?: string) => {
+        try {
+          updateKey(value, key);
+          const source = sources([value]).get(value);
+          view.notice(login ? `Saved a local API key for ${value}. Use /model to choose a model.` :
+            `Removed the local key for ${value}.` + (source ? ` Still available via ${source}.` : " Use /login to reconnect."));
+        } catch (error) { view.notice((error as Error).message); }
+      };
+      if (login) view.secret(value, save);
+      else if (configured.get(value) !== "local") view.notice(`${value} is still available via ${configured.get(value)}. No local key to remove.`);
+      else save();
+    }, "");
+  }
+
+  function chooseModel(filter: string, configured: Map<string, string>) {
+    const switchTo = (id: string) => {
+      const choose = () => { override = id; invalidateSuggestion(); updateStatus(); };
+      const provider = modelProvider(id);
       if (provider === modelProvider(selectedModel())) choose();
       else view.choose(`Rill will send this session’s history to ${provider} on the next turn. Switch provider?`, [
         { value: "cancel", label: "Cancel" }, { value: "switch", label: `Switch to ${provider}` },
       ], choice => { if (choice.value === "switch") choose(); });
-    }, filter);
+    };
+    const models = adapter.list();
+    if (filter.includes("/")) {
+      if (!models.includes(filter)) return view.notice("Unknown model. Use /model.");
+      const provider = modelProvider(filter)!;
+      if (!configured.has(provider)) return view.notice(`${provider} is not configured. Use /login.`);
+      return switchTo(filter);
+    }
+    if (!configured.size) return view.notice("No configured providers. Use /login.");
+    const items = models.flatMap(value => {
+      const source = configured.get(modelProvider(value)!);
+      return source ? [{ value, label: value + " · " + source }] : [];
+    });
+    view.choose("Choose a model · filter by provider/id", items, item => switchTo(item.value), filter);
   }
 
   function chooseSession(filter: string) {
@@ -355,8 +410,8 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
       lines.push(`Skills (${skills.length}):`);
       for (const skill of skills) {
         const selected = pendingSkill?.info.name === skill.name ? " · selected for next message" : "";
-        const description = skill.description.length > 200 ? skill.description.slice(0, 197) + "…" : skill.description;
-        lines.push(`  ${skill.name} [${skill.source}] ${displayPath(skill.displayPath)}${selected} — ${description}`);
+        lines.push("");
+        lines.push(`  ${skill.name} [${skill.source}] ${displayPath(skill.displayPath)}${selected}\n  ${skill.description}`);
       }
     }
     if (projectSkipped) lines.push("Project skills are not loaded. Start with --trust-project to allow them.");
@@ -400,7 +455,15 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
       return;
     }
     const [command, ...args] = text.split(/\s+/);
-    if (command === "/model") chooseModel(args.join(" "));
+    if (command === "/thinking" || command === "/thinning") chooseThinking(args.join(" "));
+    else if (command === "/model" || command === "/login" || command === "/logout") {
+      try {
+        const configured = sources(adapter.providers);
+        if (command === "/model") chooseModel(args.join(" "), configured);
+        else if (args.length) view.notice("Use /login or /logout without arguments.");
+        else manageKey(command === "/login", configured);
+      } catch (error) { view.notice((error as Error).message); }
+    }
     else if (command === "/resume") chooseSession(args.join(" "));
     else if (command === "/new" && !args.length) {
       override = selectedModel();
@@ -443,6 +506,11 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
   }
 
   view.showSession(initial);
+  try {
+    if (!sources(adapter.providers).has(modelProvider(selectedModel())!)) {
+      view.notice("The current provider has no usable key. Use /login or /model.");
+    }
+  } catch (error) { view.notice((error as Error).message); }
   view.ready();
   updateStatus();
   screen.addInputListener(key => {
@@ -485,6 +553,7 @@ async function chat(adapter: ModelAdapter, access: Awaited<ReturnType<typeof pre
         await terminal.drainInput(250);
       } finally {
         screen.stop();
+        process.stdout.write("\x1b[0m");
       }
     } finally {
       if (process.stdin.isRaw !== wasRaw) process.stdin.setRawMode(wasRaw);
@@ -545,7 +614,7 @@ async function main() {
   try {
     access = await prepareWorkspace(values.workspace, values["allow-write"] ?? false, commands);
   } catch {
-    console.error("Cannot open workspace. Use an existing Linux directory.");
+    console.error("Cannot open workspace. Use an existing Linux directory that does not contain ~/.rill.");
     return 2;
   }
   try {

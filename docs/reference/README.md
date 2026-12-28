@@ -21,6 +21,14 @@ The [Rill harness](../architecture.md#implementation-boundaries) uses the public
 | [@bacnh85/pi-selfskills](pi-selfskills/README.md) | [Package description](https://pi.dev/packages/@bacnh85/pi-selfskills) | 2026-12-18 | How to validate, update, and restore a Skill while protecting unrelated files. |
 | [LazyPi](lazypi/README.md) | [LazyPi repository](https://github.com/robzolkos/LazyPi) | 2026-12-18 | Compare catalog entries against memory, progress, and recovery needs. |
 
+### Terminal layout and provider selection
+
+Source reading on 2026-12-28 covered [Pi](https://github.com/earendil-works/pi/tree/main/packages) and [MiniMax Code](https://github.com/MiniMax-AI/minimax-code/tree/main/packages/tui/src/tui). Paths below are relative to each repository.
+
+- MiniMax Code’s `packages/tui/src/tui/shell/welcome/hero.ts` chooses a wordmark by width. Under the same TUI directory, `shell/composer.ts` fits hints around the editor, `shell/workspace-status-line.ts` limits the status area and `transcript/view.ts` pads each user line before applying the background. Rill uses these layout ideas with its own SVG silhouette and Pi’s public `visibleWidth`, `wrapTextWithAnsi` and `truncateToWidth` so resizing recomputes each row.
+- Pi’s `packages/coding-agent/src/modes/interactive/components/model-selector.ts` combines search and selection. Pi’s `packages/coding-agent/src/modes/interactive/interactive-mode.ts` separates provider choice from secret input and distinguishes stored keys from environment access on logout. Rill builds those interactions with the public components implemented in `packages/tui/src/components/input.ts` and `packages/tui/src/components/select-list.ts` to keep the existing terminal lifecycle.
+- Pi’s `packages/coding-agent/src/core/agent-session.ts` consults model capabilities before setting reasoning. Rill uses the public helper from `packages/ai/src/models.ts` and rejects unsupported explicit choices so the footer reflects the request. Pi’s `packages/coding-agent/src/core/auth-storage.ts` locks a provider update and resolves file aliases. Rill needs to reject aliases, isolate its own credentials and publish a complete replacement atomically. The [architecture](../architecture.md#implementation-boundaries) describes the narrower writer.
+
 ## Additional design references
 
 The detailed source readings of Pi, Hermes Agent, and Orca are included in their respective folders. The dates below identify the original readings. The earlier notes describe observed source and, for Orca, past runtime measurements; they do not establish test results for Rill or change its architecture. Those readings were written for an earlier research project and record its design and questions, not Rill's.

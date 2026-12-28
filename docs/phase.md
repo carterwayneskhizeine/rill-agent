@@ -58,6 +58,10 @@ The [resource checks](evaluation.md#project-instruction-and-skill-checks) cover 
 
 Both terminal clients can use [one local stdio server](cli.md#local-mcp-tools) for the tools the user names at launch. The [MCP checks](evaluation.md#mcp-checks) cover discovery, execution, the terminal display, interrupted calls and recovery without restoring permissions. Remote servers, OAuth, multiple servers, tool search and serving Rill capabilities remain outside this step.
 
+### Terminal layout and model management (complete on Linux with tmux)
+
+The [terminal checks](evaluation.md#phone-width-and-provider-checks) cover phone widths, model selection, reasoning settings and [local API keys](cli.md#provider-keys-and-thinking). Both clients identify the authorized project in the current instructions and keep the same tool grants. The tests use synthetic workspaces. Physical Termux and SSH input still need a device trial.
+
 ### Step 5 · Harness efficiency (in progress)
 
 The [release task](evaluation.md#release-task) compares three successive summaries, restarts and recovery of an earlier decision. Repeat the comparison on varied files and ambiguous follow-up requests before enabling retrieval by default. Check missed constraints, uncertain tool effects, stream completeness and repeated calls before considering a change to the loop.

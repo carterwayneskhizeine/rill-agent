@@ -636,9 +636,10 @@ export function formatSelectedSkill(skill: DiscoveredSkill, body: string): strin
   ].join("\n");
 }
 
-export function buildTurnSystemPrompt(base: string, resources: TurnResources, selected?: SelectedSkill): string {
+export function buildTurnSystemPrompt(base: string, resources: TurnResources, selected?: SelectedSkill, workspace?: string): string {
   const parts: string[] = [];
   if (base) parts.push(base);
+  if (workspace) parts.push(`The current project is the authorized workspace at ${JSON.stringify(workspace)}. Use relative file paths and only the tools granted this turn.`);
   const instructions = resources.instructions;
   if (instructions.state === "loaded" && instructions.content !== undefined && instructions.content.trim()) {
     parts.push([

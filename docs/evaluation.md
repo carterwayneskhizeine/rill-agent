@@ -81,6 +81,14 @@ On 2026-12-27, `npm test` passed all 92 tests with no skips when tmux and Bubble
 | Idle Ctrl+C | Ctrl+C during an active turn cancels and restores the prompt. Ctrl+C at idle shows `Ctrl+C cancels a running turn. Use /exit to leave chat.` and leaves chat open; `/exit` closes it. |
 | Existing interface | `rill model`, sessions, compaction, provider switches and the original terminal tests keep their behavior and request counts. |
 
+### Phone width and provider checks
+
+Run `node --test tests/providers.test.ts` with tmux. The [tests](../tests/providers.test.ts) resize one conversation to 40, 60, 80 and 120 columns, wait for the editor borders to match the new width and inspect the pane with and without ANSI attributes. Check the white background, resets, mixed Chinese and emoji, long Skill descriptions, compact footer, repeated reads and shell restoration. The plain runs set `NO_COLOR` and `TERM=dumb` separately.
+
+The [scripted provider](../tests/chat-fetch.ts) checks synthetic authorization headers and rejects a key in a request body. The test checks the captured reasoning field in both clients, the resolved workspace in the system message, session files, provider replacement and removal, environment fallback, restart, permissions, lock contention and unsafe files. The [Bash](../packages/tools/test/tools.test.ts) and [MCP](../tests/mcp.test.ts) checks inspect child environments. The original streaming test now waits for `Ready` before inspecting the saved ID because usage arrives before the session commit.
+
+On 2026-12-28, a Linux tmux trial used `opencode-go/deepseek-v4.1-flash` with suggestions disabled. A temporary project contained only a README with the synthetic project name Maple-72. After `/thinking high`, a Chinese request to inspect the current project and read the README produced one successful read and the answer `Maple-72`. The footer showed high and 1,192 turn tokens. The same conversation redrew at all four widths. Both [live chat tests](../tests/chat.live.ts) also passed, including restart, file editing, Bash verification, suggestion generation and removal of earlier grants. This trial used the configured environment key. Local login used synthetic keys. A physical Android keyboard, Termux and an SSH connection remain untested.
+
 ### Live OpenCode Go runs
 
 Set `OPENCODE_GO_API_KEY` and run `node --test tests/chat.live.ts`. Both live tests use a temporary synthetic workspace and home, a real tmux terminal and `opencode-go/deepseek-v4.1-flash`. `strace`, when installed, checks each launch for Pi executable or profile access. The default `npm test` uses scripted providers.

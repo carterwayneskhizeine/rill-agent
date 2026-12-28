@@ -12,7 +12,7 @@ export DEEPSEEK_API_KEY
 ./rill model 'Reply with exactly RILL_OK.'
 ```
 
-The default model is `deepseek/deepseek-flash`. Run `./rill model --list` to see the Pi AI catalog. Choose an API-key model with `--model provider/id` or set `RILL_MODEL`. The flag takes precedence. Rill looks up the selected provider's uppercase name with hyphens replaced by underscores and the suffix `_API_KEY`. A missing or blank key stops the turn before the first request. Rill never substitutes a different provider’s key. For example, with `ZAI_CODING_CN_API_KEY` set, run this command.
+The default model is `deepseek/deepseek-flash`. Run `./rill model --list` to see the Pi AI catalog. Choose an API-key model with `--model provider/id` or set `RILL_MODEL`. The flag takes precedence. Both clients follow the same [key lookup rules](#provider-keys-and-thinking). For example, with `ZAI_CODING_CN_API_KEY` set, run this command.
 
 ```sh
 echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-flash
@@ -20,7 +20,7 @@ echo 'Reply with exactly RILL_OK.' | ./rill model --model zai-coding-cn/glm-5.3-
 
 Each `rill model` invocation runs one turn. By default, Rill starts with no conversation history and saves no transcript. Rill streams model text to stdout and writes a JSON summary to stderr. Press Ctrl+C to cancel. See [reading the result](#reading-the-result) for exit codes.
 
-Set `RILL_SYSTEM_PROMPT` to supply trusted instructions for the turn. Rill sends these instructions to the provider on each request. Leave the variable unset for an empty system prompt. A prompt cannot grant tool access. With `--workspace DIR --trust-project`, Rill also loads the [workspace project instructions](#project-instructions-and-skills), and `--skill NAME` loads one discovered Skill for this turn.
+Set `RILL_SYSTEM_PROMPT` to supply trusted instructions for the turn. Rill sends these instructions to the provider on each request. Leave the variable unset to omit these extra instructions. When you grant a workspace, the provider receives its resolved path so the model understands which project you mean. File tools still require relative paths. A prompt cannot grant tool access. With `--workspace DIR --trust-project`, Rill also loads the [workspace project instructions](#project-instructions-and-skills), and `--skill NAME` loads one discovered Skill for this turn.
 
 With no workspace, Skills or MCP server, the model can only call `echo`. Try a synthetic value.
 
@@ -30,9 +30,21 @@ With no workspace, Skills or MCP server, the model can only call `echo`. Try a s
 
 Look for `RILL_42`, `modelCalls: 2`, `toolCalls: 1` and a normal stop.
 
+## Provider keys and thinking
+
+Start `./rill chat --workspace /path/to/project` without a key and enter `/login`. Filter the provider list, select a provider with Enter and paste the key only when the hidden input appears. Press Enter to save or Esc to cancel. Repeat to replace that provider’s key. Never paste a key into the message editor or a slash command.
+
+Rill stores plaintext keys by provider in `~/.rill/auth.json` (0600) inside `~/.rill` (0700). Keep that directory outside the workspace. Protect backups and run only trusted local MCP servers because programs running as your user can read your files. Rill leaves the Pi profile alone. This login supports API keys only.
+
+The local key takes precedence over the selected provider’s environment variable. The variable name uses uppercase letters, replaces hyphens with underscores and ends in `_API_KEY`, as in `OPENCODE_GO_API_KEY`. Rill trims the environment value. A usable key contains 1 to 8,192 printable ASCII characters without spaces. The picker checks this format locally. Only a provider request can establish whether the provider accepts the key and grants access to a particular model. A missing key stops the request.
+
+`/logout` removes one local entry. The command reports any remaining environment source. Unset that variable in the launching shell and restart chat to stop using it. Revoke a compromised key with the provider. Removing the local copy cannot invalidate a remote key or cancel a request already sent.
+
+Use `/thinking high` in chat or `./rill model --thinking high 'Explain this result'` for one invocation. Pi supplies the supported levels for the selected model. With no override Rill leaves reasoning to Pi. Chat keeps the setting across turns and conversations in this process. An incompatible model switch resets the setting with a notice. Use `/thinking default` to clear it yourself. A restart or a new headless invocation starts without an override. Sessions store the model choice separately.
+
 ## Interactive terminal
 
-Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#independent-terminal) for the chosen model. The launcher's absolute path works from any directory.
+Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#provider-keys-and-thinking) for the chosen model. The launcher's absolute path works from any directory.
 
 ```sh
 /path/to/rill-agent/rill chat --model opencode-go/deepseek-v4.1-flash --workspace /path/to/project
@@ -43,7 +55,9 @@ Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#inde
 
 Chat saves the conversation automatically. The workspace's resolved directory identifies its conversations, even when you launch Rill elsewhere. Chat can also open a `rill model` session created while running from that directory. The startup screen shows the terminal Rill mark based on [the logo](assets/rill-logo.svg), the package version and common shortcuts. It collapses to a compact line in a narrow terminal and drops color when `NO_COLOR` is set or `TERM=dumb`. A saved conversation opens with the active history, including any compaction summary; the session file keeps the original entries.
 
-Chat grants `echo` and `read` in the directory you explicitly select. `--allow-write` adds `write` and `edit`. Each repeatable `--allow-bash COMMAND` adds one exact command. These are the same tools and [workspace restrictions](#workspace-tools) as `rill model`. Workspace access starts read-only. A launch grants access for that process only: a resumed conversation never restores earlier grants, so supply the flags again when you want them. The footer shows the workspace path with the home directory shortened to `~`, the git branch or `detached @commit` when present (omitted outside a git work tree), the permission scope (`Read-only`, `Write enabled`, `Bash allowed (commands)`), the session ID, the selected model and supported reasoning levels, context remaining, enabled tools, previous-turn tokens and elapsed time, whether suggestions are on, the current project-instruction status, the discovered Skill count and any selected Skill. The instructions line reports `none`, `loaded (bytes)`, `not loaded (use --trust-project)` or a rejected file. The context line shows the model's context window and the [input budget](#context-and-compaction) separately and updates after compaction, a model switch and session restore. Rill shows `unknown` when it lacks model metadata. Git status uses a few fixed read-only `git` queries and never adds a tool grant or runs model-requested commands.
+Chat grants `echo` and `read` in the directory you explicitly select. `--allow-write` adds `write` and `edit`. Each repeatable `--allow-bash COMMAND` adds one exact command. These are the same tools and [workspace restrictions](#workspace-tools) as `rill model`. Workspace access starts read-only. A launch grants access for that process only: a resumed conversation never restores earlier grants, so supply the flags again when you want them. Below 90 columns the footer uses four lines and shortens the session ID. The remaining percentage refers to the input budget. Below 60 columns the header uses the compact logo. Chat wraps each user message inside a white band with black text or uses a plain margin when color is disabled. Consecutive successful reads share a count. Errors and refusals keep their own rows.
+
+On wide screens the footer shows the workspace path with the home directory shortened to `~`, the git branch or `detached @commit` when present (omitted outside a git work tree), the permission scope (`Read-only`, `Write enabled`, `Bash allowed (commands)`), the session ID, the selected model and supported reasoning levels, context remaining, enabled tools, previous-turn tokens and elapsed time, whether suggestions are on, the current project-instruction status, the discovered Skill count and any selected Skill. The instructions line reports `none`, `loaded (bytes)`, `not loaded (use --trust-project)` or a rejected file. The context line shows the model's context window and the [input budget](#context-and-compaction) separately and updates after compaction, a model switch and session restore. Rill shows `unknown` when it lacks model metadata. Git status uses a few fixed read-only `git` queries and never adds a tool grant or runs model-requested commands.
 
 The footer reports a turn's speed only when the turn stopped normally after one model request with no tool calls, so cached or multi-request turns are not misreported as comparable speeds.
 
@@ -53,7 +67,10 @@ Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multi
 |---|---|
 | `/new` | Start with an empty conversation and keep the selected model. The next turn saves a new session. |
 | `/resume` | Open the workspace's session list. Filter by ID, then choose with the arrow keys and Enter. |
-| `/model` | Open the model catalog. Filter by `provider/id`, then choose with the arrow keys and Enter. Rill asks for confirmation before changing providers because the next turn sends history to the selected provider. |
+| `/login` | Save or replace a [local provider key](#provider-keys-and-thinking). |
+| `/logout` | Choose a configured provider to remove its local key or inspect its environment source. |
+| `/thinking [level]` | Choose a supported reasoning level or set it directly. `/thinning` is an alias. |
+| `/model [provider/id]` | Select a model directly or list models with configured keys and their sources. Filter by `provider/id`, then choose with the arrow keys and Enter. Rill asks for confirmation before changing providers because the next turn sends history to the selected provider. |
 | `/suggestions [on\|off\|status]` | Turn suggested next messages on or off, or show request and token counts for them. |
 | `/mcp` | Show the configured server, connection state and [local MCP tools](#local-mcp-tools). |
 | `/skills` | Refresh and show project-instruction status, discovered Skills with source and path, skipped project Skills and ignored entries. |

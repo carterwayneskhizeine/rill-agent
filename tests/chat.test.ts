@@ -60,7 +60,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   const streaming = await pane.waitFor(/Stream head 中文/);
   assert.doesNotMatch(streaming, /REPLY-ONE|Turn tokens: 6|\{"turn"/);
   run.release("first");
-  const first = await pane.waitFor(/Turn tokens: 6 \(in 4, out 2\)/);
+  const first = await pane.waitFor(/Ready[\s\S]*Turn tokens: 6 \(in 4, out 2\)/);
   assert.match(first, /REPLY-ONE/);
   assert.match(first, /const 结果 = 7/);
   assert.doesNotMatch(first, /## Stream|\*\*REPLY/);

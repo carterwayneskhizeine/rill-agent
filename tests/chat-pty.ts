@@ -66,6 +66,7 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
     }
     return {
       keys, type, screen, waitFor,
+      styled: () => run("capture-pane", "-pe", "-t", target),
       send(text: string) { type(text); keys("Enter"); },
       paste(text: string) {
         const result = tmux(["load-buffer", "-b", name, "-"], text);

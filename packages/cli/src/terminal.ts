@@ -6,10 +6,11 @@ import { piAdapter } from "../../ai/src/pi-model.ts";
 
 const help = `Usage: rill model --list
        rill model --list-sessions
-       rill model [--new-session | --session ID] [--model provider/id] [--mcp-config FILE] [--workspace DIR [--trust-project] [--allow-write] [--allow-bash COMMAND]...] [--skill NAME] [prompt]
+       rill model [--new-session | --session ID] [--model provider/id] [--thinking LEVEL] [--mcp-config FILE] [--workspace DIR [--trust-project] [--allow-write] [--allow-bash COMMAND]...] [--skill NAME] [prompt]
 
 Default: deepseek/deepseek-flash. Override with RILL_MODEL. Set <PROVIDER>_API_KEY
-using uppercase letters and underscores, e.g. DEEPSEEK_API_KEY.
+using uppercase letters and underscores, e.g. DEEPSEEK_API_KEY, or use /login in chat.
+--thinking LEVEL applies a supported reasoning level to this invocation.
 Save a conversation with --new-session. Resume by full ID from the same directory.
 --model overrides the saved model. Without session flags, no conversation is saved.
 RILL_SYSTEM_PROMPT supplies optional instructions for this turn.
@@ -26,7 +27,7 @@ async function main() {
   let args;
   try {
     args = parseArgs({ allowPositionals: true, options: {
-      model: { type: "string" }, list: { type: "boolean" }, help: { type: "boolean", short: "h" },
+      model: { type: "string" }, thinking: { type: "string" }, list: { type: "boolean" }, help: { type: "boolean", short: "h" },
       "new-session": { type: "boolean" }, session: { type: "string" }, "list-sessions": { type: "boolean" },
       workspace: { type: "string" }, "allow-write": { type: "boolean" },
       "allow-bash": { type: "string", multiple: true },
@@ -56,7 +57,7 @@ async function main() {
       return 1;
     }
   }
-  const adapter = piAdapter();
+  const adapter = piAdapter(args.values.thinking);
   if (args.values.list) {
     console.log(adapter.list().join("\n"));
     return 0;
@@ -86,7 +87,7 @@ async function main() {
   try {
     if (workspace) access = await prepareWorkspace(workspace, write, commands);
   } catch {
-    console.error("Cannot open workspace. Use an existing Linux directory.");
+    console.error("Cannot open workspace. Use an existing Linux directory that does not contain ~/.rill.");
     return 2;
   }
   const controller = new AbortController();

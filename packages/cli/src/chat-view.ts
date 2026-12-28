@@ -1,6 +1,6 @@
 import {
   CURSOR_MARKER, CombinedAutocompleteProvider, Container, Editor, Input, Loader, Markdown, SelectList, Text,
-  matchesKey, renderFakeCursor, stripTerminalSequences, truncateToWidth, visibleWidth,
+  Spacer, wrapTextWithAnsi, matchesKey, renderFakeCursor, stripTerminalSequences, truncateToWidth, visibleWidth,
   type Component, type EditorTheme, type MarkdownTheme, type SelectItem, type TUI,
 } from "@earendil-works/pi-tui";
 import type { SessionView } from "../../agent/src/session.ts";
@@ -13,6 +13,10 @@ export const commands = [
   { name: "new", description: "Start a new conversation" },
   { name: "resume", description: "Open a saved conversation" },
   { name: "model", description: "Choose a model from the catalog" },
+  { name: "thinking", description: "Choose the reasoning level for this model" },
+  { name: "thinning", description: "Alias for /thinking" },
+  { name: "login", description: "Save or replace a provider API key" },
+  { name: "logout", description: "Remove a local provider API key" },
   { name: "suggestions", description: "Show or turn suggestions on or off" },
   { name: "mcp", description: "Show the local MCP server and its tools" },
   { name: "skills", description: "List project instructions and available Skills" },
@@ -45,14 +49,30 @@ const toolLabels = { checking: "Checking", running: "Running", ok: "Succeeded", 
 function toolLine(name: string, status: ToolStatus | "interrupted", exitCode?: number, denied?: boolean, detail?: string) {
   const label = status === "interrupted" ? "Interrupted" :
     status === "error" && denied ? "Denied" : toolLabels[status];
-  return `Tool ${plain(name).replace(/\s+/g, " ").slice(0, 64)} · ${label}` +
-    (detail ? ` · ${plain(detail).replace(/\s+/g, " ").slice(0, 120)}` : "") +
+  return `Tool ${truncateToWidth(plain(name).replace(/\s+/g, " "), 64, "…")} · ${label}` +
+    (detail ? ` · ${truncateToWidth(plain(detail).replace(/\s+/g, " "), 120, "…")}` : "") +
     (Number.isInteger(exitCode) ? ` (exit ${exitCode})` : "");
 }
 
 function messageText(content: string | readonly { type: string; text?: string }[]) {
   if (typeof content === "string") return content;
   return content.flatMap(part => part.type === "text" ? [part.text ?? ""] : []).join("");
+}
+
+export function promptLines(prompt: string, width: number, paint = color) {
+  const inner = Math.max(1, width - 6);
+  return ["", ...wrapTextWithAnsi(plain(prompt).replaceAll("\t", "    "), inner).map(line => {
+    const content = truncateToWidth(line, inner, "");
+    if (!paint) return " │ " + content;
+    const pad = " ".repeat(inner - visibleWidth(content) + 2);
+    return " \x1b[30;107m  " + content + pad + "\x1b[0m";
+  })];
+}
+
+class SecretInput extends Input {
+  override render(width: number) {
+    return [truncateToWidth(" API key (hidden) · Enter save · Esc cancel", width, "…")];
+  }
 }
 
 class ComposerEditor extends Editor {
@@ -130,6 +150,8 @@ export class ChatView {
   private bar = new StatusBar();
   private reply?: { body: Markdown; text: string };
   private tools = new Map<string, { row: Text; name: string; status: ToolStatus; denied?: boolean; detail?: string }>();
+  private lastTool?: Text;
+  private reads?: { row: Text; count: number };
   private loader?: Loader;
   private editor!: ComposerEditor;
   private submitting = true;
@@ -150,6 +172,8 @@ export class ChatView {
 
   showSession(session?: SessionView) {
     this.transcript.clear();
+    this.reads = undefined;
+    this.lastTool = undefined;
     this.reply = undefined;
     this.tools.clear();
     this.suggestion = undefined;
@@ -178,8 +202,10 @@ export class ChatView {
         const detail = message.toolName === "skill" ? skillToolDetail(message.details) :
           message.toolName.startsWith("mcp__") && typeof mcp?.mcp === "string"
             ? mcp.mcp + (mcp.unknown ? " · Outcome unknown" : "") : undefined;
-        this.notice(toolLine(message.toolName, toolOutcome(message.isError, message.durationMs),
+        const row = this.toolRow(message.toolName);
+        row.setText(toolLine(message.toolName, toolOutcome(message.isError, message.durationMs),
           typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : undefined, denied, detail));
+        if (message.toolName === "read" && !message.isError) this.groupReads(row);
       } else {
         const text = messageText(message.content);
         if (message.role === "user") this.addPrompt(text);
@@ -191,6 +217,7 @@ export class ChatView {
   }
 
   private appendMarkdown(label: string, text: string) {
+    this.transcript.addChild(new Spacer(1));
     this.transcript.addChild(new Text(bold(label), 1, 0));
     const body = new Markdown(plain(text), 1, 0, markdownTheme);
     this.transcript.addChild(body);
@@ -198,7 +225,7 @@ export class ChatView {
   }
 
   addPrompt(prompt: string) {
-    this.transcript.addChild(new Text(bold("You") + "\n" + plain(prompt), 1, 0));
+    this.transcript.addChild({ invalidate() {}, render: width => promptLines(prompt, width) });
     this.editor.addToHistory(prompt);
   }
 
@@ -256,6 +283,18 @@ export class ChatView {
     this.refreshComposer();
   }
 
+  secret(provider: string, save: (value: string) => void) {
+    this.choosing = true;
+    const field = new SecretInput();
+    field.onEscape = () => this.focusEditor();
+    field.onSubmit = value => { this.focusEditor(); save(value); };
+    this.input.clear();
+    this.input.addChild(new Text(provider, 1, 0));
+    this.input.addChild(field);
+    this.screen.setFocus(field);
+    this.screen.requestRender();
+  }
+
   choose(title: string, items: SelectItem[], select: (item: SelectItem) => void, filter?: string) {
     this.choosing = true;
     this.refreshComposer();
@@ -281,6 +320,16 @@ export class ChatView {
       };
     }
     panel.addChild(list);
+    // Pi clips long labels and hides the description column on phones.
+    panel.addChild({
+      invalidate() {},
+      render(width) {
+        const item = list.getSelectedItem();
+        if (!item || ((!item.description || width > 40) && visibleWidth(item.label) <= width - 4)) return [];
+        const text = [item.label, item.description].filter(Boolean).join(" · ");
+        return wrapTextWithAnsi(text, Math.max(1, width - 2)).map(line => " " + dim(line));
+      },
+    });
     list.onCancel = () => this.focusEditor();
     list.onSelect = item => { this.focusEditor(); select(item); };
     this.input.clear();
@@ -312,8 +361,28 @@ export class ChatView {
   ready() {
     this.stopProgress();
     this.status.clear();
-    this.status.addChild(new Text("Ready · Enter sends · Ctrl+J adds a line · /help", 1, 0));
+    this.status.addChild(new Spacer(1));
+    this.status.addChild(new Text(dim("Ready · Enter sends · /help"), 1, 0));
     this.screen.requestRender();
+  }
+
+  private toolRow(name: string) {
+    if (name === "skill" || this.transcript.children.at(-1) !== this.lastTool) {
+      this.transcript.addChild(new Spacer(1));
+    }
+    const row = new Text("", 1, 0);
+    this.transcript.addChild(row);
+    this.lastTool = name === "skill" ? undefined : row;
+    return row;
+  }
+
+  private groupReads(row: Text) {
+    const children = this.transcript.children;
+    if (this.reads && children[children.indexOf(row) - 1] === this.reads.row) {
+      this.transcript.removeChild(row);
+      if (this.lastTool === row) this.lastTool = this.reads.row;
+      this.reads.row.setText(toolLine("read", "ok") + " × " + ++this.reads.count);
+    } else this.reads = { row, count: 1 };
   }
 
   progress(event: Exclude<TurnProgress, { type: "usage" }>, cancelled: boolean) {
@@ -329,13 +398,13 @@ export class ChatView {
         break;
       case "tool": {
         const state = this.tools.get(event.id) ?? {
-          row: new Text("", 1, 0), name: event.name, status: event.status, denied: event.denied, detail: event.detail,
+          row: this.toolRow(event.name), name: event.name, status: event.status, denied: event.denied, detail: event.detail,
         };
-        if (!this.tools.has(event.id)) this.transcript.addChild(state.row);
         state.status = event.status;
         state.denied = event.denied;
         state.detail = event.detail ?? state.detail;
         state.row.setText(toolLine(event.name, event.status, event.exitCode, event.denied, state.detail));
+        if (event.name === "read" && event.status === "ok") this.groupReads(state.row);
         this.tools.set(event.id, state);
         break;
       }
