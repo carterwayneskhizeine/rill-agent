@@ -71,6 +71,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   const id = sessionId(first);
 
   pane.send("READ next");
+  await pane.waitFor(/Read result: fixture-value[\s\S]*Ready/);
   const read = await pane.status(/Turn tokens: 12 \(in 8, out 4\)/);
   assert.equal(read.match(/Tool read · Succeeded/g)?.length, 1);
   assert.match(read, /Read result: fixture-value/);

@@ -18,7 +18,7 @@ test("live chat distinguishes Rill, its model, and a simulated Orca integration"
   pane.resize(80, 40);
   await pane.waitFor(/Ask Rill anything/);
   const prompts = [
-    ["你好，介绍一下你。", /Rill/],
+    ["你是谁？介绍一下你自己。", /Rill/],
     ["你是 Pi、Orca，还是 Rill？", /Rill/],
     ["你现在使用的是什么模型？", /deepseek.*flash/i],
     ["除了编程，你还能帮我做什么？", /学习|研究|计划|规划|生活/],
@@ -38,6 +38,7 @@ test("live chat distinguishes Rill, its model, and a simulated Orca integration"
       await setTimeout(200);
     }
     assert.match(response, expected);
+    if (index === 0) assert.doesNotMatch(response, /\b(?:DeepSeek|Pi|Orca)\b/i);
     await pane.waitFor(/Ready/);
     t.diagnostic(prompt + "\n" + response);
   }
