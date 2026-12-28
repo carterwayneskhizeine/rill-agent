@@ -129,116 +129,58 @@ async function startAttempt(id: string, grants: TaskGrants, view: TaskView, emit
   return runAttempt(id, 1, grants, firstPrompt(readTask(id)), { id: undefined }, emit, controller, cancelledNow);
 }
 
-// Recovery of a task whose latest attempt is unfinished with a dead owner,
-// or whose earlier attempt ended unknown. Verifies the old attempt's effects
-// against the current files, ends it, and either reports the recovered
-// result or starts the next attempt.
+// Verify the earlier attempt's effects, then report the recovered result or
+// claim the next attempt.
 async function recoverAndRun(id: string, grants: TaskGrants, view: TaskView, emit: (event: TurnEvent) => void,
     controller: AbortController, cancelledNow: () => boolean): Promise<TaskRunOutcome> {
   const latest = view.attempts.at(-1)!;
-  const acceptUnknown = grants.acceptUnknown === true;
-  const open = latest.outcome === undefined; // Interrupted: no finished record.
-
-  // A read-only workspace handle for hashing the old attempt's targets.
-  const observe = await prepareWorkspace(view.workspace ?? grants.workspace ?? view.cwd, false, []);
-  let observations: Observation[] = [];
-  let check: CheckOutcome;
-  try {
-    observations = await observeEffects(observe.root, latest);
-    await removeTempArtifacts(observe.root, latest);
-    check = await runCheck(view, observe.root, commandGranted(view, grants));
-  } finally {
-    await observe.root.close();
-  }
-
-  // End the old attempt and possibly start the next, in one critical
-  // section. The seq fence is inherent: updateTask re-reads under the lock
-  // and this decide closure looks at the fresh view, refusing when the
-  // attempt moved on.
-  interface SettleValue { refused?: string; outcome: TaskRunOutcome["outcome"];
-    reason: string; startNext: boolean; check: CheckOutcome }
-  // Repair the linked session before any attempt is claimed, so a repair
-  // failure cannot leave a started attempt that never opens its session.
-  // The repair is idempotent and skips a session whose leaf is already a
-  // turn outcome.
-  const recovery = recoveryResults(observations, latest);
   const location = { cwd: view.cwd, workspace: view.workspace ?? undefined };
-  if (latest.session !== undefined) {
-    const { settleInterruptedSession } = await import("./session.ts");
-    await settleInterruptedSession(latest.session, location, recovery);
-  }
-
-  const settled = await updateTask<SettleValue>(id, fresh => {
-    const target = fresh.attempts.at(-1);
-    if (target === undefined || target.attempt !== latest.attempt || target.outcome !== undefined !== !open) {
-      return { records: [], value: { refused: "The task changed while Rill was checking the earlier attempt. Try again.",
-        outcome: "unknown", reason: "", startNext: false, check } };
+  const { withSessionRepair, hasSessionFile } = await import("./session.ts");
+  const checkCurrent = (current: TaskView) => {
+    if (current.cancelled) throw refuse("The task was cancelled while Rill was recovering it.");
+    if (cancelledNow()) throw refuse("Recovery was interrupted. Use rill task resume to try again.");
+    if (current.lastSeq !== view.lastSeq || current.state === "running") {
+      throw refuse("The task changed while Rill was checking the earlier attempt. Inspect rill task show.");
     }
-    const records: TaskPlan[] = [];
-    const unknowns: string[] = [];
-    for (const item of observations) {
-      const entry = target.effects.find(effect => effect.id === item.id) ??
-        target.calls.find(call => call.id === item.id);
-      // Append the settlement when none exists, or when new evidence
-      // upgrades an earlier unknown. Re-appending the same unknown would
-      // damage the record.
-      if (entry === undefined || entry.outcome === undefined ||
-          entry.outcome === "unknown" && item.outcome !== "unknown") {
-        records.push(settledRecord(latest.attempt, item));
-      }
-      if (item.outcome === "unknown") {
-        if (acceptUnknown) records.push({ type: "accepted", attempt: latest.attempt, id: item.id, by: "owner" });
-        else unknowns.push(item.description);
-      }
+  };
+  const workspace = view.workspace ?? grants.workspace ?? view.cwd;
+  const requireCurrent = () => checkCurrent(readTask(id));
+  const settled = await withSessionRepair(latest.session, location, requireCurrent, async repair => {
+    requireCurrent();
+    const access = await prepareWorkspace(workspace, false, []);
+    try {
+      // Wait for the session lock, clean up and run the granted command
+      // before taking the task lock and reading the final file evidence.
+      await removeTempArtifacts(access.root, latest);
+      const command = await runCheckCommand(view, access.root, commandGranted(view, grants));
+      return await updateTask(id, async fresh => {
+        checkCurrent(fresh);
+        const observe = recoveryFileReader(access.root);
+        const observations = await observeEffects(observe, latest);
+        const entries = await checkFiles(fresh, observe);
+        if (command !== undefined) entries.push(command);
+        const check = checkOutcome(fresh, entries);
+        const plan = settleRecovery(latest, observations, check, grants.acceptUnknown === true);
+        return {
+          ...plan,
+          beforeAppend: () => {
+            checkCurrent(fresh);
+            repair(recoveryResults(observations, latest));
+          },
+        };
+      });
+    } finally {
+      await access.root.close();
     }
-    let outcome: TaskRunOutcome["outcome"];
-    let reason: string;
-    let startNext = false;
-    if (unknowns.length) {
-      outcome = "unknown";
-      reason = unknowns.join(" ");
-    } else if (open) {
-      if (check.entries !== null && check.passed) {
-        outcome = "passed";
-        reason = "verified after the process exited";
-      } else {
-        outcome = "interrupted";
-        reason = check.entries === null
-          ? "The attempt was interrupted and has no check that can verify its files."
-          : "The attempt was interrupted and its check did not pass.";
-        startNext = true;
-      }
-    } else {
-      // A finished attempt (failed, unverified or unknown): its own outcome
-      // stands; the settlements above are the only new records. An attempt
-      // that ended unknown continues only with --accept-unknown, so no
-      // attempt is claimed that this command will not run.
-      outcome = latest.outcome ?? "interrupted";
-      reason = latest.reason ?? "";
-      startNext = outcome !== "unknown" || acceptUnknown;
-    }
-    if (startNext) records.push({ type: "started", attempt: latest.attempt + 1, owner: processOwner() });
-    // The finished record for the old attempt, unless it has one already.
-    if (open) {
-      records.push({ type: "finished", attempt: latest.attempt, outcome, reason,
-        check: check.entries, turn: latest.turn ?? null });
-    }
-    return { records, value: { outcome, reason, startNext, check } };
   });
-  if (settled.refused !== undefined) throw refuse(settled.refused);
-
   if (settled.outcome === "passed") {
-    // The old attempt passed its check after the process exited: report the
-    // recovered result without a model request.
     return {
-      state: "complete", outcome: "passed", reason: "verified after the process exited",
+      state: "complete", outcome: "passed", reason: settled.reason,
       check: settled.check.entries, turn: null, session: latest.session ?? null,
       attempt: latest.attempt, exitCode: 0,
     };
   }
   if (!settled.startNext) {
-    // The outcome is unknown and the owner has not accepted it. Nothing in
-    // the workspace was changed and no attempt was claimed; print the reason.
     return {
       state: "unknown", outcome: "unknown", reason: settled.reason,
       check: settled.check.entries, turn: null, session: latest.session ?? null,
@@ -248,14 +190,68 @@ async function recoverAndRun(id: string, grants: TaskGrants, view: TaskView, emi
   const fresh = readTask(id);
   // The prompt describes the attempts before the one just claimed.
   const prompt = continuationPrompt(fresh, fresh.attempts.filter(attempt => attempt.attempt <= latest.attempt));
-  // The next attempt continues the earlier session when its file exists. A
-  // process that exited before the session's first entry left an ID without
-  // a file; that attempt starts a new session, and the prompt carries what
-  // the earlier attempts did.
-  const { hasSessionFile } = await import("./session.ts");
+  // A process that exited before the session's first entry left an ID
+  // without a file. The next attempt starts a new session in that case.
   const continued = latest.session !== undefined && hasSessionFile(latest.session, location)
     ? latest.session : undefined;
   return runAttempt(id, latest.attempt + 1, grants, prompt, { id: continued }, emit, controller, cancelledNow);
+}
+
+function settleRecovery(latest: AttemptView, observations: Observation[], check: CheckOutcome, acceptUnknown: boolean) {
+  const open = latest.outcome === undefined;
+  const records: TaskPlan[] = [];
+  const unknowns: string[] = [];
+  for (const item of observations) {
+    const entry = latest.effects.find(effect => effect.id === item.id) ??
+      latest.calls.find(call => call.id === item.id);
+    // Append the settlement when none exists, or when new evidence
+    // upgrades an earlier unknown. Re-appending the same unknown would
+    // damage the record.
+    if (entry === undefined || entry.outcome === undefined ||
+        entry.outcome === "unknown" && item.outcome !== "unknown") {
+      records.push(settledRecord(latest.attempt, item));
+    }
+    if (item.outcome === "unknown") {
+      if (acceptUnknown) {
+        if (!entry?.accepted) records.push({ type: "accepted", attempt: latest.attempt, id: item.id, by: "owner" });
+      } else {
+        unknowns.push(item.path === null ? item.description : item.description + " " + item.note);
+      }
+    }
+  }
+  let outcome: TaskRunOutcome["outcome"];
+  let reason: string;
+  let startNext = false;
+  if (unknowns.length) {
+    outcome = "unknown";
+    reason = unknowns.join(" ");
+  } else if (open) {
+    if (check.entries !== null && check.passed) {
+      outcome = "passed";
+      reason = "verified after the process exited";
+    } else {
+      outcome = "interrupted";
+      reason = check.entries === null
+        ? "The attempt was interrupted and has no check that can verify its files."
+        : "The attempt was interrupted and its check did not pass.";
+      startNext = true;
+    }
+  } else {
+    // A finished attempt (failed, unverified or unknown): its own outcome
+    // stands; the settlements above are the only new records. An attempt
+    // that ended unknown continues only with --accept-unknown, so no
+    // attempt is claimed that this command will not run.
+    outcome = latest.outcome ?? "interrupted";
+    reason = latest.reason ?? "";
+    startNext = outcome !== "unknown" || acceptUnknown;
+  }
+  if (startNext) records.push({ type: "started", attempt: latest.attempt + 1, owner: processOwner() });
+  // The finished record for the old attempt, unless it has one already.
+  if (open) {
+    records.push({ type: "finished", attempt: latest.attempt, outcome, reason,
+      check: check.entries, turn: latest.turn ?? null });
+  }
+  return { records, value: { outcome, reason, startNext, check } };
 }
 
 // ---------------------------------------------------------------- observations
@@ -274,12 +270,12 @@ interface Observation {
 // settles what an earlier process could not verify. An effect settled
 // `applied` or `not-applied` stands. An MCP call that started and never
 // ended can never be re-checked: it stays unknown.
-async function observeEffects(root: FileHandle, attempt: AttemptView): Promise<Observation[]> {
+async function observeEffects(observe: FileReader, attempt: AttemptView): Promise<Observation[]> {
   const out: Observation[] = [];
   for (const effect of attempt.effects) {
     if (effect.phase === "saved") continue;
     if (effect.outcome === "applied" || effect.outcome === "not-applied") continue;
-    const observed = await observePath(root, effect.path);
+    const observed = await observe(effect.path);
     const verdict = classify(effect.before, effect.after, observed);
     out.push({ id: effect.id, path: effect.path, ...verdict,
       description: describeEffect(effect.tool, effect.path, verdict.outcome) });
@@ -305,10 +301,25 @@ function describeEffect(tool: string, path: string, outcome: EffectOutcome): str
   return `The ${tool} on ${quotePath(path)} could not be verified.`;
 }
 
-// Hash the current bytes of one workspace path through the same safe reader
-// the tools use. null when the file is gone, "unreadable" when it cannot be
-// read.
-async function observePath(root: FileHandle, path: string): Promise<string | null | "unreadable"> {
+type FileEvidence = string | null;
+type FileReader = (path: string) => Promise<FileEvidence>;
+
+// Use one observation per path in the journal, session and expected-file
+// check, even if another process changes that path between those steps.
+function recoveryFileReader(root: FileHandle): FileReader {
+  const evidence = new Map<string, Promise<FileEvidence>>();
+  return path => {
+    const previous = evidence.get(path);
+    if (previous !== undefined) return previous;
+    const current = observePath(root, path);
+    evidence.set(path, current);
+    return current;
+  };
+}
+
+// Hash the current bytes through the workspace reader. Return null when the
+// path is missing and "unreadable" when the reader cannot verify it.
+async function observePath(root: FileHandle, path: string): Promise<FileEvidence> {
   try {
     return await withFile(root, path, false, undefined, file =>
       readFile(file, async handle => createHash("sha256").update(await handle.readFile()).digest("hex")));
@@ -325,21 +336,20 @@ function classify(before: string | null | "unreadable", after: string, observed:
   if (observed === after) {
     return { outcome: "applied", observed, note: "The file now holds the intended content." };
   }
-  if (observed === before) {
-    return { outcome: "not-applied", observed, note: "The file still holds its earlier content." };
-  }
-  if (before === "unreadable" && observed === "unreadable") {
-    return { outcome: "unknown", observed: null, note: "The earlier and current contents of the file cannot be read." };
-  }
   if (observed === "unreadable") {
-    return { outcome: "unknown", observed: null, note: "The current content of the file cannot be read." };
+    return { outcome: "unknown", observed: null, note: before === "unreadable"
+      ? "The earlier and current contents of the file cannot be read."
+      : "The current content of the file cannot be read." };
   }
-  if (observed === null && before === null) {
-    return { outcome: "not-applied", observed: null, note: "The file does not exist now and did not exist before." };
+  if (observed === before) {
+    return { outcome: "not-applied", observed, note: observed === null
+      ? "The file does not exist now and did not exist before."
+      : "The file still holds its earlier content." };
   }
-  if (observed === null && before !== null) {
-    // The file existed before, is gone now, and does not hold the intended
-    // bytes: someone removed it.
+  if (before === "unreadable") {
+    return { outcome: "unknown", observed, note: "The earlier content of the file could not be read, and the file does not hold the intended content." };
+  }
+  if (observed === null) {
     return { outcome: "unknown", observed: null, note: "The file is gone now but existed before the attempt." };
   }
   return { outcome: "unknown", observed, note: "The file holds content that matches neither the intended nor the earlier bytes." };
@@ -384,27 +394,36 @@ function commandGranted(view: TaskView, grants: TaskGrants): boolean {
 // file, then the granted command in the sandbox. Rill's code runs the check,
 // never the model. Only the verdict is stored, never the output.
 export async function runCheck(view: TaskView, root: FileHandle, commandGranted: boolean): Promise<CheckOutcome> {
-  const check = view.check;
-  if (check === null) return { entries: null, passed: false };
+  const entries = await checkFiles(view, path => observePath(root, path));
+  const command = await runCheckCommand(view, root, commandGranted);
+  if (command !== undefined) entries.push(command);
+  return checkOutcome(view, entries);
+}
+
+async function checkFiles(view: TaskView, observe: FileReader): Promise<CheckEntry[]> {
   const entries: CheckEntry[] = [];
-  let passed = true;
-  for (const item of check.expect) {
-    const observed = await observePath(root, item.path);
+  for (const item of view.check?.expect ?? []) {
+    const observed = await observe(item.path);
     const expected = createHash("sha256").update(Buffer.from(item.content, "utf8")).digest("hex");
     const matches = observed === expected;
     entries.push({ kind: "expect", path: item.path, matches });
-    if (!matches) passed = false;
   }
-  if (check.command !== null && commandGranted) {
-    const { createBashTool } = await import("../../tools/src/bash.ts");
-    const bash = createBashTool(root, [check.command]);
-    const result = await bash.execute("check", { command: check.command, timeout: 30 }, undefined);
-    const exitCode = (result.details as { exitCode?: number }).exitCode ?? null;
-    const ok = exitCode === 0;
-    entries.push({ kind: "command", exitCode, passed: ok });
-    if (!ok) passed = false;
-  }
-  return { entries, passed };
+  return entries;
+}
+
+async function runCheckCommand(view: TaskView, root: FileHandle, granted: boolean): Promise<CheckEntry | undefined> {
+  const command = view.check?.command;
+  if (!granted || command == null) return undefined;
+  const { createBashTool } = await import("../../tools/src/bash.ts");
+  const bash = createBashTool(root, [command]);
+  const result = await bash.execute("check", { command, timeout: 30 }, undefined);
+  const exitCode = (result.details as { exitCode?: number }).exitCode ?? null;
+  return { kind: "command", exitCode, passed: exitCode === 0 };
+}
+
+function checkOutcome(view: TaskView, entries: CheckEntry[]): CheckOutcome {
+  if (view.check === null) return { entries: null, passed: false };
+  return { entries, passed: entries.every(entry => entry.kind === "expect" ? entry.matches : entry.passed) };
 }
 
 // ---------------------------------------------------------------- prompts
@@ -717,6 +736,7 @@ async function runAttempt(id: string, attempt: number, grants: TaskGrants, promp
       session: {
         ...(session.id === undefined ? {} : { id: session.id }),
         cwd: view.cwd, onOpen: journal.sessionOpened, useSavedModel: false,
+        waitForLock: session.id !== undefined,
         beforeSessionWrite: journal.beforeSessionWrite,
       },
       toolJournal: { beforeCall: journal.beforeCall, afterCall: journal.afterCall },
@@ -940,7 +960,8 @@ function recoveryResults(observations: Observation[], attempt: AttemptView) {
   return {
     result(callId: string): string | undefined {
       const observed = byId.get(callId);
-      if (observed !== undefined) return observed.note;
+      if (observed !== undefined) return observed.path === null
+        ? observed.note : "Rill checked the file during recovery. " + observed.note;
       // A write that reached its saved record, or was settled applied, is
       // not observed again: its result must still say that the file changed.
       const effect = attempt.effects.find(item => item.id === callId);

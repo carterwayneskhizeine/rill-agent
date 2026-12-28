@@ -33,3 +33,4 @@ Use these headings; omit a field only when it does not apply.
 | [005](005-context-recovery.md) | Repeated reads returned stale answers after compaction | Session recovery | Open for ambiguous requests |
 | [006](006-thinking-level.md) | A high reasoning request was recorded as off | Model access and transcript | Resolved for explicit levels |
 | [007](007-assistant-identity.md) | A model inferred its identity and access from workspace context and a Skill | System prompt | Corrected in the final OpenCode Go trial |
+| [008](008-task-recovery.md) | Task recovery used old file evidence and rejected an unreadable file's result | Saved tasks | Resolved for the CLI reproductions |

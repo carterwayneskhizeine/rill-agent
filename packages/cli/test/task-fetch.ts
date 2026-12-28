@@ -11,14 +11,17 @@
 //     result reaches the session file.
 // - TASK_LIVENESS_PATCH: make every process except this one look gone to the
 //   synchronous liveness probe (the probe reads /proc/<pid>/stat).
+// - TASK_SESSION_WAIT: signal when proper-lockfile stats an existing session
+//   lock during acquisition, without changing the lock or the retry time.
 import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { scriptedProvider } from "./task-provider.ts";
 
 const killMode = process.env.TASK_KILL_MODE;
 const livenessPatch = process.env.TASK_LIVENESS_PATCH === "1";
+const sessionWait = process.env.TASK_SESSION_WAIT;
 
-if (killMode || livenessPatch) {
+if (killMode || livenessPatch || sessionWait) {
   // syncBuiltinESMExports makes the patched fs visible to modules that
   // import from "node:fs" / "node:fs/promises" — verified in a scratch
   // experiment on this machine.
@@ -27,6 +30,25 @@ if (killMode || livenessPatch) {
   // an await import is frozen. Patch the object, then
   // syncBuiltinESMExports makes it visible to named imports.
   const fs = (await import("node:fs")).default;
+
+  if (sessionWait) {
+    const realStat = fs.stat;
+    let signalled = false;
+    fs.stat = ((path: unknown, ...args: unknown[]) => {
+      if (!signalled && args.length === 1 && typeof args[0] === "function" &&
+          String(path).endsWith(".jsonl.lock") && String(path).includes("/.rill/sessions/")) {
+        const callback = args[0];
+        return realStat(path as string, (error, info) => {
+          if (!error) {
+            signalled = true;
+            writeFileSync(sessionWait, "waiting");
+          }
+          callback(error, info);
+        });
+      }
+      return Reflect.apply(realStat, fs, [path, ...args]);
+    }) as typeof fs.stat;
+  }
 
   if (livenessPatch) {
     const own = fs.readFileSync("/proc/self/stat", "utf8");

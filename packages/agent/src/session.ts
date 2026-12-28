@@ -218,9 +218,10 @@ export interface RecoveryResults {
 // avoids failing a repair that races a just-killed owner. A live holder
 // keeps refreshing, so the retries end with ELOCKED and the caller reports
 // a busy session instead of taking a live lock over.
-async function lockForRepair(file: string) {
+async function waitForSessionLock(file: string, requireCurrent?: () => void) {
   const deadline = Date.now() + 12_000;
   for (;;) {
+    requireCurrent?.();
     try {
       return await lockfile.lock(file, { realpath: false, fs: lockFs });
     } catch (error) {
@@ -251,74 +252,79 @@ function sessionFile(id: string, { cwd = process.cwd(), workspace }: SessionLoca
 // `error` outcome. Nothing is changed when the session is already clean: a
 // last entry that is a turn outcome means the process exited after the turn,
 // and a second repair must not append a duplicate outcome.
-export async function settleInterruptedSession(
-  id: string, location: SessionLocation, results: RecoveryResults,
-): Promise<void> {
-  if (!sessionId.test(id)) throw new SessionError("Use a full session ID from the task record.");
-  const file = sessionFile(id, location);
-  if (file === undefined) return; // No file: the new attempt starts a new session.
-  const release = await lockForRepair(file);
+export async function withSessionRepair<T>(id: string | undefined, location: SessionLocation,
+    requireCurrent: () => void,
+    use: (repair: (results: RecoveryResults) => void) => Promise<T>): Promise<T> {
+  if (id !== undefined && !sessionId.test(id)) throw new SessionError("Use a full session ID from the task record.");
+  const file = id === undefined ? undefined : sessionFile(id, location);
+  if (id === undefined || file === undefined) return use(() => {});
+  const release = await waitForSessionLock(file, requireCurrent);
   try {
-    const manager = SessionManager.open(file, directory(location.workspace));
-    if (manager.getSessionId() !== id) throw new SessionError("The session file holds another ID.");
-    const entries = manager.getEntries();
-    let parent: string | null = null;
-    for (const entry of entries) {
-      if (entry.parentId !== parent || manager.getEntry(entry.id) !== entry) {
-        throw new SessionError("Broken session history. Check the transcript before repairing.");
-      }
-      parent = entry.id;
-    }
-    const leaf = manager.getLeafEntry();
-    if (leaf?.type === "custom" && leaf.customType === turnEntry) return; // Already clean.
-    // Entries after the last turn outcome all belong to the interrupted turn.
-    let outcomeIndex = -1;
-    for (let index = entries.length - 1; index >= 0; index--) {
-      const entry = entries[index];
-      if (entry.type === "custom" && entry.customType === turnEntry) { outcomeIndex = index; break; }
-    }
-    const openEntries = entries.slice(outcomeIndex + 1);
-    const answered = new Set(entries.map(entry =>
-      entry.type === "message" && entry.message.role === "toolResult" ? entry.message.toolCallId : undefined));
-    const pairs = new Map<string, { name: string; ended: boolean }>();
-    let promptId: string | undefined;
-    let replied = false;
-    for (const entry of openEntries) {
-      if (entry.type !== "message") continue;
-      const message = entry.message;
-      if (message.role === "assistant") {
-        replied = true;
-        for (const part of message.content) {
-          if (part.type === "toolCall") pairs.set(part.id, { name: part.name, ended: false });
-        }
-      }
-      if (message.role === "toolResult") {
-        replied = true;
-        const pair = pairs.get(message.toolCallId);
-        if (pair) pair.ended = true;
-      }
-      if (message.role === "user" && promptId === undefined) promptId = entry.id;
-    }
-    // finish() omits a prompt only when nothing answered it. The same rule
-    // here: a crash after the assistant's tool-use message was saved keeps
-    // the prompt, and the appended results extend that turn.
-    if (promptId !== undefined && !replied) manager.appendContextEdit(promptId, null);
-    for (const [callId, call] of pairs) {
-      if (answered.has(callId)) continue; // A result already reached the file.
-      const text = results.result(callId, call.name) ??
-        "The process exited before this call changed any file.";
-      manager.appendMessage({
-        role: "toolResult", toolCallId: callId, toolName: call.name,
-        content: [{ type: "text", text }], isError: !results.ended(callId), timestamp: Date.now(),
-      });
-    }
-    manager.appendCustomEntry(turnEntry, { turn: "recovery", reason: "error", interrupted: true });
+    return await use(results => repairInterruptedSession(file, id, location, results));
   } finally {
     await release();
   }
 }
 
-export async function openSession(id?: string, { cwd = process.cwd(), workspace }: SessionLocation = {}) {
+function repairInterruptedSession(file: string, id: string, location: SessionLocation, results: RecoveryResults) {
+  const manager = SessionManager.open(file, directory(location.workspace));
+  if (manager.getSessionId() !== id) throw new SessionError("The session file holds another ID.");
+  const entries = manager.getEntries();
+  let parent: string | null = null;
+  for (const entry of entries) {
+    if (entry.parentId !== parent || manager.getEntry(entry.id) !== entry) {
+      throw new SessionError("Broken session history. Check the transcript before repairing.");
+    }
+    parent = entry.id;
+  }
+  const leaf = manager.getLeafEntry();
+  if (leaf?.type === "custom" && leaf.customType === turnEntry) return; // Already clean.
+  // Entries after the last turn outcome all belong to the interrupted turn.
+  let outcomeIndex = -1;
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry.type === "custom" && entry.customType === turnEntry) { outcomeIndex = index; break; }
+  }
+  const openEntries = entries.slice(outcomeIndex + 1);
+  const answered = new Set(entries.map(entry =>
+    entry.type === "message" && entry.message.role === "toolResult" ? entry.message.toolCallId : undefined));
+  const pairs = new Map<string, { name: string; ended: boolean }>();
+  let promptId: string | undefined;
+  let replied = false;
+  for (const entry of openEntries) {
+    if (entry.type !== "message") continue;
+    const message = entry.message;
+    if (message.role === "assistant") {
+      replied = true;
+      for (const part of message.content) {
+        if (part.type === "toolCall") pairs.set(part.id, { name: part.name, ended: false });
+      }
+    }
+    if (message.role === "toolResult") {
+      replied = true;
+      const pair = pairs.get(message.toolCallId);
+      if (pair) pair.ended = true;
+    }
+    if (message.role === "user" && promptId === undefined) promptId = entry.id;
+  }
+  // finish() omits a prompt only when nothing answered it. The same rule
+  // here: a crash after the assistant's tool-use message was saved keeps
+  // the prompt, and the appended results extend that turn.
+  if (promptId !== undefined && !replied) manager.appendContextEdit(promptId, null);
+  for (const [callId, call] of pairs) {
+    if (answered.has(callId)) continue; // A result already reached the file.
+    const text = results.result(callId, call.name) ??
+      "The process exited before this call changed any file.";
+    manager.appendMessage({
+      role: "toolResult", toolCallId: callId, toolName: call.name,
+      content: [{ type: "text", text }], isError: !results.ended(callId), timestamp: Date.now(),
+    });
+  }
+  manager.appendCustomEntry(turnEntry, { turn: "recovery", reason: "error", interrupted: true });
+}
+
+export async function openSession(id?: string, { cwd = process.cwd(), workspace, waitForLock = false }:
+    SessionLocation & { waitForLock?: boolean } = {}) {
   if (id !== undefined && !sessionId.test(id)) throw new SessionError("Use a full ID from --list-sessions.");
   const dir = directory(workspace);
   const created = id ? undefined : SessionManager.create(cwd, dir);
@@ -326,7 +332,8 @@ export async function openSession(id?: string, { cwd = process.cwd(), workspace 
   if (!file) throw new SessionError("Unknown session. Run --list-sessions in the original directory.");
 
   // Lock before loading the active leaf and keep the lock through the last append.
-  const close = await lockfile.lock(file, { realpath: false, fs: lockFs });
+  const close = waitForLock ? await waitForSessionLock(file) :
+    await lockfile.lock(file, { realpath: false, fs: lockFs });
   try {
     const manager = created ?? resume(file, dir, id!);
     // Snapshot only the projected history before the loop appends this turn.

@@ -3,7 +3,8 @@
 // and the task-fetch preload; no real model or private data is involved.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+import { createHash } from "node:crypto";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
   statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -294,12 +295,13 @@ test("SIGKILL after the rename and before the saved record settles applied", asy
   // Only the intent record exists: the effect is neither saved nor settled.
   assert.equal(show.json.attempts[0].effects[0].phase, "intent");
   assert.equal(show.json.attempts[0].effects[0].outcome, null);
-  ageSessionLock(h, show.json.attempts[0].session);
   // Item 7: resume verifies the file and completes without repeating the write.
+  // Leave the real session lock to expire on its own.
   const before = h.requests().length;
   const resume = h.run(0, "resume", json.id, "--workspace", "work", "--allow-write");
   assert.equal(resume.json.state, "complete");
   assert.equal(resume.json.reason, "verified after the process exited");
+  assert.deepEqual(resume.json.check, [{ kind: "expect", path: "out.txt", matches: true }]);
   assert.equal(h.requests().length, before, "no new model request");
   assert.equal(readFileSync(join(h.workspace, "out.txt"), "utf8"), "task content");
   // The settled record names the effect applied: the file holds the intended
@@ -307,6 +309,131 @@ test("SIGKILL after the rename and before the saved record settles applied", asy
   const settled = h.run(0, "show", json.id).json.attempts[0].effects[0];
   assert.equal(settled.outcome, "applied");
   assert.equal(settled.accepted, false);
+});
+
+test("a file changed while resume waits for the crashed session lock stays unknown", async t => {
+  const h = harness(t, { scenario: "writeOnce" });
+  const id = create(h, "Write the file", "--expect", "out.txt=task content").json.id;
+  const path = join(h.workspace, "out.txt");
+  const killed = join(h.home, "killed");
+  assert.equal(await runAndExit(h, id, { TASK_KILL_MODE: "after-rename", TASK_SIGNAL_FILE: killed }), null);
+  assert.equal(readFileSync(killed, "utf8"), "after-rename");
+  assert.equal(readFileSync(path, "utf8"), "task content");
+  const requests = h.requests().length;
+  const waiting = join(h.home, "waiting");
+  const resumed = resumeInBackground(t, h, id, waiting);
+  waitUntil(() => existsSync(waiting));
+  writeFileSync(path, "external update");
+
+  const result = await resumed;
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(result.json.state, "unknown");
+  assert.deepEqual(result.json.check, [{ kind: "expect", path: "out.txt", matches: false }]);
+  const show = h.run(0, "show", id).json;
+  assert.equal(show.state, "unknown");
+  assert.equal(show.attempts.length, 1);
+  assert.deepEqual(show.attempts[0].check, result.json.check);
+  assert.equal(show.attempts[0].effects[0].outcome, "unknown");
+  assert.equal(show.attempts[0].effects[0].observed, digest("external update"));
+  const { results } = callsAndResults(sessionEntries(h, show.attempts[0].session));
+  assert.equal(results.length, 1);
+  assert.match(results[0][1], /matches neither the intended nor the earlier bytes/);
+  assert.equal(h.run(1, "resume", id, "--workspace", "work", "--allow-write").json.state, "unknown");
+  assert.equal(h.requests().length, requests);
+  assert.equal(readFileSync(path, "utf8"), "external update");
+});
+
+test("concurrent resumes of one interrupted task start only one new attempt", async t => {
+  const h = harness(t, { scenario: "writeOnce" });
+  const id = create(h, "Write the file", "--expect", "out.txt=task content").json.id;
+  const killed = join(h.home, "killed");
+  assert.equal(await runAndExit(h, id, { TASK_KILL_MODE: "before-rename", TASK_SIGNAL_FILE: killed }), null);
+  const session = h.run(0, "show", id).json.attempts[0].session;
+  const waitingA = join(h.home, "waiting-a");
+  const waitingB = join(h.home, "waiting-b");
+  const a = resumeInBackground(t, h, id, waitingA);
+  const b = resumeInBackground(t, h, id, waitingB);
+  waitUntil(() => existsSync(waitingA) && existsSync(waitingB));
+  ageSessionLock(h, session);
+
+  const results = await Promise.all([a, b]);
+  assert.deepEqual(results.map(result => result.code).sort(), [0, 2], results.map(r => r.stderr).join("\n"));
+  const show = h.run(0, "show", id).json;
+  assert.equal(show.state, "complete");
+  assert.equal(show.attempts.length, 2);
+  assert.equal(h.requests().length, 3, "one request before the crash and two from the sole new attempt");
+});
+
+test("cancelling a finished attempt's task while resume waits prevents a new attempt", async t => {
+  const h = harness(t, { scenario: "writeOnce" });
+  const id = create(h, "Write the file", "--expect", "out.txt=task content").json.id;
+  const failed = h.run(1, "run", id, "--workspace", "work").json;
+  assert.equal(failed.state, "failed");
+  const sessions = join(h.home, ".rill", "sessions");
+  const file = readdirSync(sessions).find(name => name.endsWith("_" + failed.session + ".jsonl"));
+  assert.ok(file);
+  mkdirSync(join(sessions, file + ".lock"));
+  const requests = h.requests().length;
+  const waiting = join(h.home, "waiting");
+  const resumed = resumeInBackground(t, h, id, waiting);
+  waitUntil(() => existsSync(waiting));
+  assert.equal(h.run(0, "cancel", id).json.state, "cancelled");
+  const cancelled = readFileSync(h.file(id));
+  ageSessionLock(h, failed.session);
+
+  const result = await resumed;
+  assert.equal(result.code, 2, result.stderr);
+  assert.match(result.stderr, /cancelled/);
+  assert.deepEqual(readFileSync(h.file(id)), cancelled);
+  assert.equal(h.requests().length, requests);
+  assert.equal(existsSync(join(h.workspace, "out.txt")), false);
+});
+
+const digest = (content: string) => createHash("sha256").update(content).digest("hex");
+
+test("resume records only verifiable effect comparisons", async t => {
+  const earlier = digest("earlier content");
+  const intended = digest("task content");
+  const cases = [
+    { before: "unreadable", current: "unreadable", outcome: "unknown", observed: null, note: /earlier and current contents.*cannot be read/ },
+    { before: "unreadable", current: "external update", outcome: "unknown", observed: digest("external update"), note: /earlier content.*could not be read/ },
+    { before: earlier, current: "unreadable", outcome: "unknown", observed: null, note: /current content.*cannot be read/ },
+    { before: "unreadable", current: "task content", outcome: "applied", observed: intended, note: /intended content/ },
+    { before: null, current: null, outcome: "not-applied", observed: null, note: /did not exist before/ },
+    { before: earlier, current: "earlier content", outcome: "not-applied", observed: earlier, note: /earlier content/ },
+  ];
+  for (const { before, current, outcome, observed, note } of cases) {
+    await t.test(`${before === earlier ? "earlier hash" : before} → ${current}`, t => {
+      const h = harness(t, { scenario: "writeOnce" });
+      const id = create(h, "Write the file", "--expect", "out.txt=task content").json.id;
+      const path = join(h.workspace, "out.txt");
+      // A directory exercises the safe reader's failure path even as root.
+      if (current === "unreadable") mkdirSync(path);
+      else if (current !== null) writeFileSync(path, current);
+      const time = new Date().toISOString();
+      const records = [
+        { type: "started", seq: 2, time, attempt: 1, owner: { pid: 2147483647, start: "0", boot: "fixture" } },
+        { type: "effect", seq: 3, time, attempt: 1, id: "write-1", tool: "write",
+          path: "out.txt", temp: ".rill-00000000-0000-4000-8000-000000000000", before, after: intended, phase: "intent" },
+      ];
+      appendFileSync(h.file(id), records.map(record => JSON.stringify(record) + "\n").join(""));
+      const result = h.run(outcome === "applied" ? 0 : 1, "resume", id, "--workspace", "work");
+      const state = outcome === "applied" ? "complete" : outcome === "unknown" ? "unknown" : "failed";
+      assert.equal(result.json?.state, state, result.stderr);
+      assert.equal(h.run(0, "list").json[0].state, state);
+      const show = h.run(0, "show", id).json;
+      const effect = show.attempts[0].effects[0];
+      assert.equal(effect.outcome, outcome);
+      assert.equal(effect.observed, observed);
+      const settled = readTaskRecords(h, id).map(line => JSON.parse(line)).find(record => record.type === "settled");
+      assert.match(settled.note, note);
+      if (outcome !== "not-applied") {
+        assert.equal(show.attempts.length, 1);
+        assert.equal(h.requests().length, 0);
+      }
+      if (outcome === "unknown") assert.match(result.json.reason, note);
+    });
+  }
 });
 
 // Item 8: conflicting content ends unknown; the file is not overwritten.
@@ -902,7 +1029,7 @@ function stopFixtureServer(h: Harness) {
 
 // A process that was killed or stopped leaves the lock of its session
 // behind. Pi treats a session lock as stale only after 10 seconds, so a
-// resume would wait that long; the tests age the lock instead.
+// resume waits that long. Tests that cover other behavior can age it.
 function ageSessionLock(h: Harness, sessionId: string) {
   assert.ok(sessionId, "the attempt recorded its session");
   const sessions = join(h.home, ".rill", "sessions");
@@ -940,8 +1067,27 @@ function runAndExit(h: Harness, id: string, env: Record<string, string>, ...args
     cwd: h.home, env: { ...h.env, ...env }, stdio: "ignore",
   });
   return new Promise<number | null>(resolve => {
-    child.on("close", code => resolve(code));
-    setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 20000);
+    const timeout = setTimeout(() => child.kill("SIGKILL"), 20000);
+    child.on("close", code => { clearTimeout(timeout); resolve(code); });
+  });
+}
+
+function resumeInBackground(t: TestContext, h: Harness, id: string, waiting: string) {
+  const child = spawn(launcher, ["task", "resume", id, "--workspace", "work", "--allow-write"], {
+    cwd: h.home, env: { ...h.env, TASK_SESSION_WAIT: waiting }, stdio: ["ignore", "ignore", "pipe"],
+  });
+  t.after(() => { child.kill("SIGKILL"); });
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+  return new Promise<{ code: number | null; stderr: string; json: any }>((resolve, reject) => {
+    const timeout = setTimeout(() => child.kill("SIGKILL"), 20000);
+    child.once("error", reject);
+    child.once("close", code => {
+      clearTimeout(timeout);
+      let json;
+      try { json = JSON.parse(stderr.trim().split("\n").at(-1) ?? ""); } catch { /* The assertion shows stderr. */ }
+      resolve({ code, stderr, json });
+    });
   });
 }
 

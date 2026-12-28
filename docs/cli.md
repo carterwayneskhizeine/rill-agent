@@ -247,12 +247,12 @@ A task without `--expect` and `--check` can end `unverified` but never `complete
 Rill records a file change in the task file before the write starts and after the saved file is read back. When `resume` finds a change without a result, it compares the current file with the content the model intended and with the content the file had before:
 
 - The file holds the intended content. Rill records the change as applied and does not write it again. If the task's check passes on the files as they are, `resume` reports `complete` without a model request.
-- The file still holds its earlier content. Rill records the change as not applied, and the new attempt can make it.
-- The file holds anything else, or cannot be read. Rill changes nothing, ends with `unknown` and exit status 1, and names the file in the reason. A later person or program changed the file, so the owner decides. `resume --accept-unknown` starts the next attempt and records the owner's acceptance.
+- The file still holds its known earlier content, or it was absent before and is still absent. Rill records the change as not applied, and the new attempt can make it.
+- Rill cannot establish either result. The target file stays as it is, `resume` exits with status 1 and state `unknown`, and the reason names the file. Use `resume --accept-unknown` to accept the uncertainty and continue.
 
 A call to an MCP tool that returned no result cannot be checked afterward, whether the call timed out, lost its connection or was cut short by the process exiting. It ends `unknown` until the owner accepts it with `--accept-unknown`.
 
-A process that was killed or crashed leaves the lock of its session behind. `resume` waits for that lock, for at most 10 seconds, before it repairs the session.
+A killed process can leave a session lock behind. The lock becomes stale after about 10 seconds. `resume` [verifies the files after the lock wait](architecture.md#recovery-after-a-process-exits). The result describes the files as they were read, and other programs can change them afterward.
 
 A new attempt continues the session of the attempt it follows, so the model keeps the conversation. Its prompt lists the outcome of each earlier attempt and each file change that was interrupted or not verified. `show` lists under `remaining` what the latest attempt left open: each file change or MCP call that was interrupted or could not be verified, and each check result that did not pass.
 

@@ -16,7 +16,7 @@ The [task store](src/task-store.ts) and the [task runner](src/task.ts) implement
 
 The runner reaches the turn through three optional additions to the shared entry point. `session.onOpen` gives it the session ID before the first model request. `session.beforeSessionWrite` runs before each write to the linked session and stops a process that no longer owns the attempt. `toolJournal` supplies the calls before and after each tool. `rill model` and `rill chat` pass none of them.
 
-`settleInterruptedSession` in the [session adapter](src/session.ts) runs the [repair of an interrupted session](../../docs/architecture.md#recovery-after-a-process-exits). The adapter's session lock removes only a lock directory that carries the modification time this process last set. A process that was stopped while another one took its session over therefore leaves that other lock in place when it exits.
+`withSessionRepair` in the [session adapter](src/session.ts) holds the session lock during [recovery of an interrupted attempt](../../docs/architecture.md#recovery-after-a-process-exits). The adapter's session lock removes only a lock directory that carries the modification time this process last set. A process that was stopped while another one took its session over therefore leaves that other lock in place when it exits.
 
 ## Project instructions and Skills
 

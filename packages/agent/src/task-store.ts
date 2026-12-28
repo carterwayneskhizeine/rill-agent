@@ -217,7 +217,8 @@ export function processOwner(): Owner {
 // the orphaned timer then kills the holder with an exception. This lock uses
 // the same atomic mkdir, adds an owner file the taker cannot reproduce,
 // removes only its own directory, and runs no timers: every critical section
-// is synchronous and short, so a lock only goes stale when its holder is gone.
+// is short. Recovery can read file evidence under the lock, with the token
+// checked again before any write.
 export interface LockHandle { dir: string; token: string }
 
 function takeLockDir(dir: string): LockHandle | undefined {
@@ -654,14 +655,15 @@ export type TaskRecordPlan = DistriOmit<TaskRecord, "seq" | "time">;
 export interface TaskUpdate<T> {
   records?: TaskRecordPlan[];
   value: T;
+  beforeAppend?: () => void;
 }
 
-// One short critical section: read, decide, check the lock is still ours,
-// append, fsync. `decide` must be pure: when another process took the lock
-// over while this one was frozen, the plan is dropped and the caller decides
-// again on a fresh read. Records carry their own `attempt` fields; this
-// function only stamps `seq` and `time`.
-export async function updateTask<T>(id: string, decide: (view: TaskView) => TaskUpdate<T>): Promise<T> {
+// Decide may read evidence but must leave writes to the commit step. If the
+// lock was taken over, discard the plan and decide again on a fresh read.
+// BeforeAppend runs synchronously with the validated records and lock, so a
+// failed session repair can stop the append that depends on it.
+export async function updateTask<T>(id: string,
+    decide: (view: TaskView) => TaskUpdate<T> | Promise<TaskUpdate<T>>): Promise<T> {
   const file = taskFile(id, taskDirectory(true)!);
   const handle = await acquireLock(file);
   try {
@@ -671,13 +673,9 @@ export async function updateTask<T>(id: string, decide: (view: TaskView) => Task
       const parsed = parseRecords(decode(bytes), id);
       const { records } = parsed;
       const view = foldRecords(records);
-      const plan = decide(view);
+      const decision = decide(view);
+      const plan = decision instanceof Promise ? await decision : decision;
       if (plan.records !== undefined && plan.records.length > 0) {
-        // A file in an older format is rewritten in the current format before
-        // the first append; the original bytes are backed up first. The
-        // rewrite keeps every record number, so the stamping below continues
-        // from the last seq.
-        if (parsed.upgradedFrom !== null) upgradeFile(file, dirname(file), bytes, records, parsed.upgradedFrom);
         // Stamp and validate before anything is written: a record the fold
         // would refuse must never reach the file.
         const time = new Date().toISOString();
@@ -694,6 +692,11 @@ export async function updateTask<T>(id: string, decide: (view: TaskView) => Task
           await waitOutForeignLock(handle);
           await acquireLockAgain(handle, file);
           continue;
+        }
+        if (parsed.upgradedFrom !== null) upgradeFile(file, dirname(file), bytes, records, parsed.upgradedFrom);
+        if (plan.beforeAppend !== undefined) {
+          plan.beforeAppend();
+          if (!lockIsOurs(handle)) throw new TaskStoreError("Rill lost the task file lock. Try again.", "failed");
         }
         appendRecords(file, stamped);
       }
