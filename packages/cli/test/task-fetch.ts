@@ -9,8 +9,6 @@
 //     `.rill-*` file a write creates.
 //   - "after-saved": after the write's `saved` record and before the tool
 //     result reaches the session file.
-// - TASK_LIVENESS_PATCH: make every process except this one look gone to the
-//   synchronous liveness probe (the probe reads /proc/<pid>/stat).
 // - TASK_SESSION_WAIT: signal when proper-lockfile stats an existing session
 //   lock during acquisition, without changing the lock or the retry time.
 import { writeFileSync } from "node:fs";
@@ -18,10 +16,9 @@ import { basename } from "node:path";
 import { scriptedProvider } from "./task-provider.ts";
 
 const killMode = process.env.TASK_KILL_MODE;
-const livenessPatch = process.env.TASK_LIVENESS_PATCH === "1";
 const sessionWait = process.env.TASK_SESSION_WAIT;
 
-if (killMode || livenessPatch || sessionWait) {
+if (killMode || sessionWait) {
   // syncBuiltinESMExports makes the patched fs visible to modules that
   // import from "node:fs" / "node:fs/promises" — verified in a scratch
   // experiment on this machine.
@@ -50,20 +47,12 @@ if (killMode || livenessPatch || sessionWait) {
     }) as typeof fs.stat;
   }
 
-  if (livenessPatch) {
-    const own = fs.readFileSync("/proc/self/stat", "utf8");
-    const realRead = fs.readFileSync;
-    fs.readFileSync = ((path: unknown, ...rest: unknown[]) => {
-      if (typeof path === "string" && /^\/proc\/\d+\/stat$/.test(path)) {
-        const pid = Number(path.split("/")[2]);
-        if (pid === process.pid) return own;
-        // Every other process looks gone.
-        const err = new Error("enoent") as NodeJS.ErrnoException;
-        err.code = "ENOENT";
-        throw err;
-      }
-      return (realRead as (p: unknown, ...r: unknown[]) => unknown)(path, ...rest);
-    }) as typeof fs.readFileSync;
+  if (process.env.TASK_UNREADABLE) {
+    const open = fs.promises.open;
+    fs.promises.open = async (path, ...args) => {
+      if (String(path).endsWith("/out.txt")) throw new Error("synthetic read failure");
+      return open(path, ...args);
+    };
   }
 
   // One-shot: the first .rill- rename in this process dies at the chosen

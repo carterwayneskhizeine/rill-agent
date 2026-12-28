@@ -1,8 +1,8 @@
-import { createTask, listTasks, readTask, runTask, type TaskGrants, type TaskRunOutcome } from "../../agent/src/task.ts";
-import { TaskStoreError } from "../../agent/src/task-store.ts";
+import { cancelTask, createTask, listTasks, readTask, runTask, type TaskGrants, type TaskRunOutcome } from "../../agent/src/task.ts";
+import { TaskStoreError } from "../../agent/src/task-evidence.ts";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 
 const help = `Usage: rill task create [--request-id ID] [--workspace DIR] [--expect PATH=CONTENT]... [--check COMMAND] GOAL
        rill task list
@@ -12,7 +12,7 @@ const help = `Usage: rill task create [--request-id ID] [--workspace DIR] [--exp
        rill task cancel ID
 
 A saved task keeps the goal, the workspace and the check; each run is one
-attempt recorded in ~/.rill/tasks/ID.jsonl and linked to the session that
+attempt recorded in ~/.rill/tasks/ID.sqlite and linked to the session that
 holds its transcript.
 run starts attempt 1 of a pending task. resume continues an interrupted,
 failed, unverified or unknown task after checking what the earlier attempt
@@ -76,14 +76,13 @@ async function main() {
         if (needsWorkspace && workspace === null) {
           throw new TaskStoreError("Use --workspace DIR with --expect or --check.", "usage");
         }
-        const { id, created } = await createTask({
+        const { view, created } = await createTask({
           requestId: values["request-id"], goal, workspace,
           cwd: process.cwd(),
           check: expects.length || values.check !== undefined
             ? { expect: expects, command: values.check ?? null }
             : null,
         });
-        const view = readTask(id);
         console.log(JSON.stringify({
           id: view.id, state: view.state, requestId: view.requestId, workspace: view.workspace,
           cwd: view.cwd, check: view.check, created: view.created, ...(created ? {} : { existing: true }),
@@ -92,19 +91,14 @@ async function main() {
       }
       case "list": {
         if (positionals.length || unknownFlags(values)) throw new TaskStoreError("rill task list takes no arguments.", "usage");
-        // A task Rill cannot read is listed with its file and the reason, so
-        // the owner can find and inspect it.
-        console.log(JSON.stringify(listTasks().map(item => item.state === "damaged"
-          ? { id: item.id, state: item.state, file: item.file, reason: item.reason }
-          : { id: item.id, state: item.state, created: item.created, updated: item.updated,
-              attempts: item.attempts, goal: item.goal })));
+        console.log(JSON.stringify(await listTasks()));
         return 0;
       }
       case "show": {
         if (positionals.length !== 1 || unknownFlags(values)) {
           throw new TaskStoreError("Use rill task show ID.", "usage");
         }
-        console.log(JSON.stringify(showView(readTask(positionals[0]))));
+        console.log(JSON.stringify(await readTask(positionals[0])));
         return 0;
       }
       case "cancel": {
@@ -112,8 +106,7 @@ async function main() {
           throw new TaskStoreError("Use rill task cancel ID.", "usage");
         }
         const id = positionals[0];
-        await cancelTask(id);
-        const view = readTask(id);
+        const view = await cancelTask(id);
         console.log(JSON.stringify({ id: view.id, state: view.state }));
         return 0;
       }
@@ -172,6 +165,7 @@ async function main() {
 
 function resolveWorkspace(path: string): string {
   try {
+    if (!statSync(path).isDirectory()) throw new Error();
     return realpathSync(path);
   } catch {
     throw new TaskStoreError("Cannot open the workspace directory. Use an existing Linux directory.", "usage");
@@ -180,33 +174,6 @@ function resolveWorkspace(path: string): string {
 
 function unknownFlags(values: Record<string, unknown>): boolean {
   return Object.keys(values).length > 0;
-}
-
-function showView(view: ReturnType<typeof readTask>) {
-  return {
-    id: view.id, state: view.state, requestId: view.requestId, goal: view.goal,
-    workspace: view.workspace, cwd: view.cwd, check: view.check, created: view.created, updated: view.updated,
-    cancelled: view.cancelled, remaining: view.remaining,
-    attempts: view.attempts.map(attempt => ({
-      attempt: attempt.attempt, started: attempt.started, owner: attempt.owner, live: attempt.live,
-      session: attempt.session ?? null, outcome: attempt.outcome ?? null, reason: attempt.reason ?? null,
-      check: attempt.check ?? null, turn: attempt.turn ?? null,
-      effects: attempt.effects.map(effect => ({
-        path: effect.path, tool: effect.tool, phase: effect.phase,
-        outcome: effect.outcome ?? null, observed: effect.observed ?? null, accepted: effect.accepted ?? false,
-      })),
-      calls: attempt.calls.map(call => ({
-        tool: call.tool, status: call.status ?? null, exitCode: call.exitCode ?? null,
-        outcome: call.outcome ?? null, accepted: call.accepted ?? false,
-      })),
-    })),
-  };
-}
-
-async function cancelTask(id: string): Promise<void> {
-  // Import lazily to avoid a static dependency cycle in the launcher.
-  const { cancelTask: cancel } = await import("../../agent/src/task-cancel.ts");
-  await cancel(id);
 }
 
 process.exitCode = await main();

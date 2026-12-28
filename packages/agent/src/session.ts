@@ -157,7 +157,7 @@ export async function listSessions({ cwd = process.cwd(), workspace }: SessionLo
     ({ id, modified, messageCount }));
 }
 
-function resume(file: string, dir: string, id: string) {
+function checkedHistory(file: string, dir: string, id: string, interrupted = false) {
   // Pi accepts partial lines and skips malformed JSON. Never append to a torn
   // line or reconstruct a disconnected branch as a complete conversation.
   const fd = openSync(file, "r");
@@ -172,7 +172,7 @@ function resume(file: string, dir: string, id: string) {
   }
   const manager = SessionManager.open(file, dir);
   const last = manager.getLeafEntry();
-  if (manager.getSessionId() !== id || last?.type !== "custom" || last.customType !== turnEntry) {
+  if (manager.getSessionId() !== id || !interrupted && (last?.type !== "custom" || last.customType !== turnEntry)) {
     throw new SessionError("Missing turn outcome. Check the transcript and workspace before retrying.");
   }
   let parent: string | null = null;
@@ -267,16 +267,8 @@ export async function withSessionRepair<T>(id: string | undefined, location: Ses
 }
 
 function repairInterruptedSession(file: string, id: string, location: SessionLocation, results: RecoveryResults) {
-  const manager = SessionManager.open(file, directory(location.workspace));
-  if (manager.getSessionId() !== id) throw new SessionError("The session file holds another ID.");
+  const manager = checkedHistory(file, directory(location.workspace), id, true);
   const entries = manager.getEntries();
-  let parent: string | null = null;
-  for (const entry of entries) {
-    if (entry.parentId !== parent || manager.getEntry(entry.id) !== entry) {
-      throw new SessionError("Broken session history. Check the transcript before repairing.");
-    }
-    parent = entry.id;
-  }
   const leaf = manager.getLeafEntry();
   if (leaf?.type === "custom" && leaf.customType === turnEntry) return; // Already clean.
   // Entries after the last turn outcome all belong to the interrupted turn.
@@ -286,8 +278,6 @@ function repairInterruptedSession(file: string, id: string, location: SessionLoc
     if (entry.type === "custom" && entry.customType === turnEntry) { outcomeIndex = index; break; }
   }
   const openEntries = entries.slice(outcomeIndex + 1);
-  const answered = new Set(entries.map(entry =>
-    entry.type === "message" && entry.message.role === "toolResult" ? entry.message.toolCallId : undefined));
   const pairs = new Map<string, { name: string; ended: boolean }>();
   let promptId: string | undefined;
   let replied = false;
@@ -312,9 +302,9 @@ function repairInterruptedSession(file: string, id: string, location: SessionLoc
   // the prompt, and the appended results extend that turn.
   if (promptId !== undefined && !replied) manager.appendContextEdit(promptId, null);
   for (const [callId, call] of pairs) {
-    if (answered.has(callId)) continue; // A result already reached the file.
+    if (call.ended) continue; // A result already reached the file.
     const text = results.result(callId, call.name) ??
-      "The process exited before this call changed any file.";
+      "The process exited without saving a tool result. Check the outcome before repeating the call.";
     manager.appendMessage({
       role: "toolResult", toolCallId: callId, toolName: call.name,
       content: [{ type: "text", text }], isError: !results.ended(callId), timestamp: Date.now(),
@@ -335,7 +325,7 @@ export async function openSession(id?: string, { cwd = process.cwd(), workspace,
   const close = waitForLock ? await waitForSessionLock(file) :
     await lockfile.lock(file, { realpath: false, fs: lockFs });
   try {
-    const manager = created ?? resume(file, dir, id!);
+    const manager = created ?? checkedHistory(file, dir, id!);
     // Snapshot only the projected history before the loop appends this turn.
     // Keep entry IDs for the cut without reviving omitted or replaced content.
     const build = () => {

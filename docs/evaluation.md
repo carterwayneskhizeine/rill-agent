@@ -113,45 +113,6 @@ On 2026-12-27 the three turns took 6,180 ms, 1,658 ms and 2,532 ms (10,370 ms to
 
 These live runs exercise one provider and one Linux terminal setup. The resource live test uses headless `rill model`; the TUI resource behavior is covered by the scripted tmux tests above. The small-context, forced-failure, contention and denial checks use the scripted provider. Reasoning models can spend part of a suggestion's output allowance on reasoning or hit its timeout, in which case no suggestion appears. Long unattended operation, other terminal emulators and an input method that composes Chinese characters interactively remain unverified.
 
-## Task checks
-
-Run `node --test packages/agent/test/task-store.test.ts packages/cli/test/task.test.ts packages/cli/test/task-owner.test.ts`; `npm test` includes them. The [store tests](../packages/agent/test/task-store.test.ts) call the store functions in the process with a temporary home: no model, no tool, no child process. The [launcher tests](../packages/cli/test/task.test.ts) start the real `./rill task` with a temporary home, a synthetic workspace and the [task preload](../packages/cli/test/task-fetch.ts). The preload installs a [scripted provider](../packages/cli/test/task-provider.ts) that logs each model request and its prompt, can hold a request open and can kill the process with SIGKILL at a chosen point of a file write. The [ownership test](../packages/cli/test/task-owner.test.ts) runs one attempt in the process and takes the task over while a model reply is pending.
-
-| Check | Evidence |
-|---|---|
-| Saved across processes | `create` saves one file with mode 600. `list` and `show` read the same task from new processes. |
-| Repeated submission | The same goal, workspace and check return the same task and one file. The same request ID with other content, an invalid request ID, a `--expect` value without `=`, or a value the record cannot hold exits with 2 and writes nothing. A task without a workspace belongs to the directory it was created in: the same goal in another directory is another task, and `show` prints that directory. |
-| A complete run | `run` exits 0 with state `complete`. The record holds the session ID, the passed check and the turn summary, and the session file exists under that ID. |
-| `run` and `resume` by state | `resume` on a `pending` task and `run` on an `interrupted` or `complete` task exit with 2 and write nothing. The prompt of a resumed attempt describes the earlier attempts and not the one it starts. |
-| One owner | While one process holds the task, a second `run` exits 2 with "running in another process". Twenty concurrent claims of one task succeed once. |
-| Cancel | A pending task is `cancelled` at once in a new process. A running task's process exits 130 after `cancel`, and a new process shows `cancelled`. |
-| Killed before the write | SIGKILL during the first model request leaves `interrupted`, no recorded change and no file. |
-| Killed between the intent record and the rename | The file is unchanged. `resume` records the change as not applied and removes the temporary file; the next attempt completes the task. |
-| Killed between the rename and the saved record | The file holds the intended content. `resume` records the change as applied and reports `complete` with "verified after the process exited", without a model request. |
-| File changed during the lock wait | A test marker confirms that `resume` has reached the session lock left by SIGKILL. The test writes different content at that point. The command exits 1 with `unknown`, its file check fails, and the repaired session reports the same uncertainty. A second resume without acceptance leaves the new content and sends no model request. |
-| Competing resumes and cancellation | Two waiting resumes of one interrupted task produce one new attempt and one refusal. Cancelling a failed task while its resume waits leaves the cancelled record intact, with no new attempt or model request. |
-| Unreadable files | An unreadable current target records `unknown` with a null observation. With unreadable earlier content, a readable nonmatching file records `unknown` with its hash, and an intended hash match records `applied`. An absent file that was absent before and a file that matches the known earlier hash each record `not-applied`. `list` and `show` read all of these records. |
-| Killed after the saved record, before the tool result reached the session | The file holds the intended content. `resume` repairs the session with a result that says the write was applied, and completes the task without a model request. |
-| Killed after the turn, before the outcome record | The change is recorded as saved. `resume` passes the check on the files as they are and completes without a model request. |
-| Conflicting evidence | Another program changes the file after the crash. `resume` records the change as unknown, exits 1 and leaves that content. A repeated `resume` ends the same way; with `--accept-unknown` the next attempt completes the task. When the intended content is restored before the second `resume`, the change is recorded as applied and the task still stays `unknown` until `--accept-unknown` is given. |
-| An MCP call cut short | SIGKILL while the server holds a call leaves the call recorded as started and never as ended. `resume` ends `unknown`. |
-| An MCP call skipped in a batch | A write outside the workspace fails, so the MCP call after it in the same batch is skipped. The task has no check, so it ends `unverified` with the turn's error in the reason; the MCP call leaves no record, the session holds one result for each call and the task file stays readable. |
-| A tool error the model works around | The model reads the target before it exists and receives the error, then writes the file. With `--expect`, the task ends `complete`; without a check, the same turn ends `unverified`. The session holds the failed read. |
-| An MCP call that times out | A scripted call to a server that never answers times out. The task ends `unknown` whatever the check says, the call is recorded as unknown, and `resume` keeps the outcome without a new attempt until `--accept-unknown` is given. |
-| An old attempt cannot overwrite a newer one | A process stopped between its turn and its outcome record is taken over by `resume`. Its late appends are refused and the task file stays byte-identical. |
-| An old attempt cannot fork the session | A process stopped during its turn is taken over. The session that the `resume` continued stays one chain with one result per tool call, a new process can open it, and the stopped process leaves the new owner's session lock in place when it exits. |
-| Grants are given again | `resume` without `--allow-write` leaves the scripted write denied and the file unchanged. `resume` without `--model` uses the `RILL_MODEL` model, not the one saved in the session it continues. |
-| A session without a file | An attempt that recorded its session ID but exited before the session's first entry is resumed with a new session instead of an error. |
-| Damaged and old files | Garbage appended to the record is reported as damaged and `list` marks the task `damaged` with its path and the reason; the bytes do not change. Formats 0 and 2 are refused with their bytes unchanged. With a stand-in upgrade, an older file is upgraded when read and rewritten at the first append, and the original bytes are kept as a `.v0` backup. A failing upgrade, an upgrade with an invalid result or a backup with other content leaves the file as it was. |
-| Records that cannot be read are never written | A record the reader would refuse is rejected before anything reaches the file. |
-| An incomplete final record | A record cut inside a multi-byte character is reported as incomplete by the reader, and by `create` for the same request ID, while another task can still be created. The next writer copies the incomplete bytes beside the task file, removes them from the file and appends after the last complete record. A complete record with bytes that are not text, and a file with no complete record, are left as they are. |
-| A record write that fails | The [shared-entry test](../packages/agent/test/execute.test.ts) checks that a failed task-record write ends the turn with its reason and leaves one result in the session for each call, and that a call the record check refused gets that reason as its result. |
-| Existing behavior | The [tool tests](../packages/tools/test/tools.test.ts) check that the write hooks run before the file changes with the earlier content, and after the read-back, and that a failed edit runs only the first. The [shared-entry test](../packages/agent/test/execute.test.ts) checks that the session check runs before each session write and that its refusal leaves the session as it was. |
-
-The launcher checks use a scripted provider. The matching and changed file cases after a rename both let the session lock from SIGKILL expire on its own. Other cases can age the lock to shorten the test. Process liveness is read from this machine's Linux kernel, so other operating systems, a shared home on a network file system and a PID namespace remain unverified.
-
-With `OPENCODE_GO_API_KEY` set, run `node --test packages/cli/test/task.live.ts`. The [live task test](../packages/cli/test/task.live.ts) saves one synthetic file task with `opencode-go/deepseek-v4.1-flash` in a temporary home and workspace, with an `--expect` check. It reads the result file itself after the run. On 2026-12-28 the run exited 0 with state `complete`. In the recorded runs the model used 2 or 3 requests and 1 or 2 tool calls; the last run used 3 requests and 2 tool calls, 4,186 tokens and 12.4 seconds. The file held exactly the expected three lines, and the record linked the session and the turn summary. The [terminal example](cli.md#example) completed with exit status 0 in one run with the default `deepseek/deepseek-flash`, after 3 model requests and 2 tool calls. A copy of that task interrupted with Ctrl+C before its first reply resumed with a second attempt and completed: the model's first read failed because the file did not exist yet, it wrote the file next, and the check passed. A few runs on synthetic tasks do not show how a model behaves on other tasks.
-
 ## Reporting results
 
 Record the task, starting data and code, model and runtime, tools, permissions, actions, observed result, and how someone can check it. Report skipped, failed, and interrupted trials. Use sample or sanitized records in shared reports; keep the user's personal sources and credentials private.
@@ -203,3 +164,45 @@ The totals include the failed MCP call and all three summary requests. Turn time
 The test measures the common prefix of consecutive JSON arrays containing tool names and messages. This proxy excludes provider formatting and tool schemas. The first recovery request shared 3,826 characters with the preceding request on Step 4, 2,408 with shorter summaries and 32 when lookup changed the tool list. Provider cache reads cover the whole turn and can grow on later requests. No monetary cost follows from prefix length alone.
 
 These are single observations per configuration. Runs shared a host and provider cache conditions were uncontrolled. Default usage fell by 2,658 tokens with the same request count. Lookup supplied the original evidence at the cost of an additional model request in this comparison. The [failed trials](../postmortem/005-context-recovery.md) show why a successful edit alone does not establish reliable recovery. The [session regressions](../packages/agent/test/session.test.ts) also force a missing decision in a scripted summary, retrieve it after three restarts and reject IDs from another conversation or an excluded prompt.
+
+## Saved task checks
+
+The [command guide](cli.md#saved-tasks) gives a disposable task. Run these checks from the repository root with a temporary home. The live test needs `OPENCODE_GO_API_KEY` in the environment and skips without it.
+
+```bash
+export HOME="$(mktemp -d)"
+npm install --no-package-lock
+npm run typecheck
+npm test
+bash scripts/check
+git diff --check
+node --test packages/cli/test/task.live.ts
+```
+
+For a failure, compare `rill task show ID` with the actual file, session call/result pairs and the last stderr report. To repeat a single case, use `node --test --test-name-pattern='file changed while resume' packages/cli/test/task.test.ts`. The [provider](../packages/cli/test/task-provider.ts) counts requests and the [preload](../packages/cli/test/task-fetch.ts) injects failures only in test processes.
+
+| Evidence | Required observation |
+|---|---|
+| [Storage tests](../packages/agent/test/durable.test.ts) | Concurrent creates publish one custom task and no model entries. A schema 2 copy migrates on write. Invalid input, incompatible versions, a failed migration and interrupted transactions preserve existing data. Private file and directory checks reject links. |
+| [Foreground launcher tests](../packages/cli/test/task.test.ts) | Fresh processes see the same task. Conflicting IDs and concurrent starts fail. A suspended writer keeps its lock. A viewer cannot advance the task. Cancellation reaches the running process, a resume waiting for its session and a restart after both clients die. |
+| File recovery | Kill before rename, after rename, before the transcript result and during a check. Compare actual bytes and call counts. Verify a partial success keeps its inode even if a new model request proposes the same write. Change the file during a lock wait and during a check. Test unreadable earlier and current files separately and together. See [incident 008](../postmortem/008-task-recovery.md). |
+| External calls and permissions | Kill after the synthetic MCP server receives a call. A lost response stays unknown without replay. Revoke the write grant, change the model and withhold a check command on resume. Repeated signals must not end the wait early, as in [incident 009](../postmortem/009-durable-resume.md). |
+| Ordinary clients | The original session, model, chat PTY, Skills, MCP and compaction cases remain in the full suite. The live task test separately reads the exact checklist bytes including the final newline. |
+
+### Foreground comparison on 2026-12-28
+
+The host ran Ubuntu 26.04.1, Linux 7.0.0-43-generic, Node 26.15.1 with SQLite 3.54.1, npm 12.2.3, TypeScript 7.1.2, util-linux flock 2.41.3 and proper-lockfile 4.1.2. The installed Pi libraries and Chord were 1.12.0. The synthetic MCP server used SDK 1.32.3. The package version stayed at 26.1227.1.
+
+| Checkout | Full suite | Task modules | Who owns the lifecycle |
+|---|---:|---:|---|
+| Clean `a6af62e` | 116 passed in 105.4 s | 0 lines | No saved tasks |
+| Previous Step 1 at `0844564` | 181 passed in 366.4 s | 2,145 lines | One Rill JSONL lifecycle with event replay, PID checks, claims and cancellation records |
+| Durable candidate based on `a6af62e` | 171 passed in 203.8 s | 1,007 lines | One Durable lifecycle. The Rill document holds attempt evidence only. |
+
+Line counts cover `packages/{agent,cli}/src/task*.ts` and exclude shared hooks, tests and the experiment. The package adds direct dependencies on Pi Durable and Chord. The earlier experiment can be inspected with `git show 0844564:docs/reference/pi-durable/integration-experiment.md`. Route B tracked two lifecycles and mapped task IDs between them. The [current design](architecture.md#saved-tasks) removes that mapping, the custom JSONL store, stale owner replacement and separate scheduler. Rill still has to manage permissions, exclusion across processes, the linked transcript and proof of external effects. A snapshot copy for every query costs disk space and time proportional to database size. Cross-task discovery and delivery remain work for [Steps 2–5](phase.md#reusing-durable-in-later-steps).
+
+The test counts differ because the old JSONL parser, event ordering, upgrade hooks and simulated takeover cases exercised mechanisms that no longer run. The new suite tests SQL transactions, real OS locks, Durable signals and evidence instead. During development, a read-only open and premature signal completion failed before the fixes in [incident 009](../postmortem/009-durable-resume.md). Load varied and some suites overlapped. Their durations do not establish relative throughput or a long-term failure rate.
+
+In three alternating fresh-home trials per version, the scripted `writeOnce` task passed six times. Each execution used two requests, one write and 12 synthetic tokens (8 input, 4 output). Median process wall times for creation and execution were 1,043 and 1,373 ms on the previous version and 393 and 1,340 ms on the candidate.
+
+One [live trial](../packages/cli/test/task.live.ts) with `opencode-go/deepseek-v4.1-flash` wrote the exact three-line checklist. The turn took 7,266 ms and the run command took 10,540 ms. Three model requests and two tool calls used 4,068 tokens (1,599 input, 165 output, 2,304 cache reads and no cache writes). Fault injection used a scripted model. No power failure, network filesystem, real external MCP side effect, background service, other live provider or personal data was tested.

@@ -4,13 +4,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
   statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { fixture } from "./mcp-fixture.ts";
+import { DatabaseSync } from "node:sqlite";
+import { fixture, records } from "./mcp-fixture.ts";
 
 const launcher = fileURLToPath(new URL("../../../rill", import.meta.url));
 const preload = new URL("task-fetch.ts", import.meta.url).href;
@@ -30,7 +31,7 @@ interface Harness {
   prompts(): string[];
 }
 
-function harness(t: TestContext, options: { killMode?: string; liveness?: boolean;
+function harness(t: TestContext, options: { killMode?: string;
     scenario?: string } = {}): Harness {
   const home = mkdtempSync(join(tmpdir(), "rill-task-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -46,7 +47,6 @@ function harness(t: TestContext, options: { killMode?: string; liveness?: boolea
     TASK_REQUESTS: requests, TASK_PROMPTS: prompts, NODE_OPTIONS: "--import=" + preload,
     RILL_MODEL: "deepseek/deepseek-flash",
     DEEPSEEK_API_KEY: "first-key",
-    ...(options.liveness ? { TASK_LIVENESS_PATCH: "1" } : {}),
   };
   function launch(cwd: string, code: number | undefined, ...args: string[]) {
     const child = spawnSync(launcher, ["task", ...args], {
@@ -57,7 +57,7 @@ function harness(t: TestContext, options: { killMode?: string; liveness?: boolea
     const parse = (text: string) => { try { return JSON.parse(last(text)); } catch { return undefined; } };
     return { stdout: child.stdout, stderr: child.stderr, json: parse(child.stdout) ?? parse(child.stderr) };
   }
-  function file(id: string) { return join(taskDir, id + ".jsonl"); }
+  function file(id: string) { return join(taskDir, id + ".sqlite"); }
   const lines = (path: string) => existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean) : [];
   return {
     home, workspace, env, taskDir, file,
@@ -92,7 +92,7 @@ test("create persists the task; list and show read it from a new process", t => 
   // A workspace that does not exist is a usage error, not a failed command.
   assert.match(h.run(2, "create", "--workspace", "missing", "--expect", "out.txt=x", "Goal").stderr,
     /Cannot open the workspace directory/);
-  assert.equal(readdirSync(h.taskDir).length, 1, "the refused create wrote no file");
+  assert.equal(readdirSync(h.taskDir).filter(n => n.endsWith(".sqlite")).length, 1, "the refused create wrote no file");
 });
 
 // Item 2: request-ID dedupe with content-conflict refusal.
@@ -103,7 +103,7 @@ test("the same request ID returns the same task; other content is refused untouc
   assert.match(derivedId, /^auto-/);
   const again = h.run(0, "create", "--workspace", "work", "Same goal");
   assert.equal(again.json.id, first.json.id);
-  assert.equal(readdirSync(h.taskDir).filter(n => n.endsWith(".jsonl")).length, 1);
+  assert.equal(readdirSync(h.taskDir).filter(n => n.endsWith(".sqlite")).length, 1);
   const bytes = readFileSync(h.file(first.json.id));
   const conflict = h.run(2, "create", "--workspace", "work", "--request-id", derivedId, "Other goal");
   assert.match(conflict.stderr, /already used by task/);
@@ -118,7 +118,7 @@ test("the same request ID returns the same task; other content is refused untouc
   // file that no command could read.
   const bad = h.run(2, "create", "--request-id", "has a space", "Same goal");
   assert.match(bad.stderr, /printable ASCII/);
-  assert.equal(readdirSync(h.taskDir).filter(n => n.endsWith(".jsonl")).length, 1);
+  assert.equal(readdirSync(h.taskDir).filter(n => n.endsWith(".sqlite")).length, 1);
   assert.equal(h.run(0, "list").json.length, 1);
 });
 
@@ -201,7 +201,7 @@ test("a second process's run is refused while the first owns the task", async t 
   writeFileSync(release, "go");
   const done = new Promise<string>(resolve => {
     childA.on("close", () => resolve(stderrA));
-    setTimeout(() => { try { childA.kill("SIGKILL"); } catch {} }, 20000);
+    setTimeout(() => { try { childA.kill("SIGKILL"); } catch {} }, 20000).unref();
   });
   const out = await done;
   assert.match(out, /"outcome":"passed"/);
@@ -230,7 +230,7 @@ test("cancel persists for pending and running tasks", async t => {
   h.run(0, "cancel", running.json.id);
   const code = await new Promise<number | null>(resolve => {
     child.on("close", c => resolve(c));
-    setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 20000);
+    setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 20000).unref();
   });
   assert.equal(code, 130);
   const show = h.run(0, "show", running.json.id);
@@ -353,7 +353,7 @@ test("concurrent resumes of one interrupted task start only one new attempt", as
   const waitingB = join(h.home, "waiting-b");
   const a = resumeInBackground(t, h, id, waitingA);
   const b = resumeInBackground(t, h, id, waitingB);
-  waitUntil(() => existsSync(waitingA) && existsSync(waitingB));
+  waitUntil(() => existsSync(waitingA) || existsSync(waitingB));
   ageSessionLock(h, session);
 
   const results = await Promise.all([a, b]);
@@ -382,7 +382,7 @@ test("cancelling a finished attempt's task while resume waits prevents a new att
   ageSessionLock(h, failed.session);
 
   const result = await resumed;
-  assert.equal(result.code, 2, result.stderr);
+  assert.equal(result.code, 130, result.stderr);
   assert.match(result.stderr, /cancelled/);
   assert.deepEqual(readFileSync(h.file(id)), cancelled);
   assert.equal(h.requests().length, requests);
@@ -403,20 +403,21 @@ test("resume records only verifiable effect comparisons", async t => {
     { before: earlier, current: "earlier content", outcome: "not-applied", observed: earlier, note: /earlier content/ },
   ];
   for (const { before, current, outcome, observed, note } of cases) {
-    await t.test(`${before === earlier ? "earlier hash" : before} → ${current}`, t => {
+    await t.test(`${before === earlier ? "earlier hash" : before} → ${current}`, async t => {
       const h = harness(t, { scenario: "writeOnce" });
       const id = create(h, "Write the file", "--expect", "out.txt=task content").json.id;
       const path = join(h.workspace, "out.txt");
-      // A directory exercises the safe reader's failure path even as root.
+      if (before !== null) writeFileSync(path, "earlier content");
+      const marker = join(h.home, "killed");
+      await runAndExit(h, id, { TASK_KILL_MODE: "before-rename", TASK_SIGNAL_FILE: marker,
+        TASK_UNREADABLE: before === "unreadable" ? "yes" : "" });
+      assert.equal(readFileSync(marker, "utf8"), "before-rename");
+      const interrupted = h.run(0, "show", id).json.attempts[0];
+      assert.equal(interrupted.effects[0].before, before);
+      ageSessionLock(h, interrupted.session);
+      rmSync(path, { force: true });
       if (current === "unreadable") mkdirSync(path);
       else if (current !== null) writeFileSync(path, current);
-      const time = new Date().toISOString();
-      const records = [
-        { type: "started", seq: 2, time, attempt: 1, owner: { pid: 2147483647, start: "0", boot: "fixture" } },
-        { type: "effect", seq: 3, time, attempt: 1, id: "write-1", tool: "write",
-          path: "out.txt", temp: ".rill-00000000-0000-4000-8000-000000000000", before, after: intended, phase: "intent" },
-      ];
-      appendFileSync(h.file(id), records.map(record => JSON.stringify(record) + "\n").join(""));
       const result = h.run(outcome === "applied" ? 0 : 1, "resume", id, "--workspace", "work");
       const state = outcome === "applied" ? "complete" : outcome === "unknown" ? "unknown" : "failed";
       assert.equal(result.json?.state, state, result.stderr);
@@ -425,11 +426,10 @@ test("resume records only verifiable effect comparisons", async t => {
       const effect = show.attempts[0].effects[0];
       assert.equal(effect.outcome, outcome);
       assert.equal(effect.observed, observed);
-      const settled = readTaskRecords(h, id).map(line => JSON.parse(line)).find(record => record.type === "settled");
-      assert.match(settled.note, note);
+      assert.match(effect.note, note);
       if (outcome !== "not-applied") {
         assert.equal(show.attempts.length, 1);
-        assert.equal(h.requests().length, 0);
+        assert.equal(h.requests().length, 1);
       }
       if (outcome === "unknown") assert.match(result.json.reason, note);
     });
@@ -464,142 +464,34 @@ test("other content in the target file ends unknown without overwriting it", asy
   assert.equal(accepted.json.state, "complete");
 });
 
-// Item 9: a finished attempt cannot overwrite a newer attempt's result.
-test("a stopped old owner's late writes are refused after a takeover", async t => {
-  const h = harness(t, { scenario: "writeOnce", liveness: true });
-  // The check command parks in the sandbox until a release file appears, so
-  // process A is stopped deterministically between its turn and the
-  // `finished` record. The release file exists before B resumes, so B's own
-  // check passes at once.
-  // The release file lives in the workspace: the check runs in the sandbox,
-  // which sees only the workspace.
-  const release = join(h.workspace, "release9");
-  const gate = "while [ ! -e release9 ]; do sleep 0.05; done; grep -qx 'task content' out.txt";
-  const { json } = create(h, "Write the file", "--check", gate);
-  const childA = spawn(launcher, ["task", "run", json.id, "--workspace", "work", "--allow-write",
-    "--allow-bash", gate], {
-    cwd: h.home, env: { ...h.env }, stdio: "ignore",
-  });
-  t.after(() => { try { childA.kill("SIGKILL"); } catch {} });
-  // A parks inside its check (the workspace file is written by the turn).
-  waitUntil(() => existsSync(join(h.workspace, "out.txt")));
-  // Give A a moment to reach the check, then stop it.
-  execFileSync("sleep", ["0.3"]);
-  childA.kill("SIGSTOP");
-  // B releases the gate and takes the task over.
-  writeFileSync(release, "go");
-  const resume = h.run(0, "resume", json.id, "--workspace", "work", "--allow-write",
-    "--allow-bash", gate);
-  assert.equal(resume.json.state, "complete");
-  const bytes = readFileSync(h.file(json.id));
-  // A continues; its late appends must be refused and its exit reflects the
-  // refusal, leaving B's records byte-identical.
-  childA.kill("SIGCONT");
-  await new Promise(resolve => childA.on("close", resolve));
-  assert.deepEqual(readFileSync(h.file(json.id)), bytes);
-});
-
-// Item 9, the session side: a stopped owner that continues after another
-// process took the task over must not write to the session that process
-// continued. Its late reply would fork the session's history, and no process
-// could open the session again.
-test("a stopped owner's late reply cannot fork the session the resume continued", async t => {
-  const h = harness(t, { scenario: "writeOnce", liveness: true });
-  const { json } = create(h, "Write the file", "--expect", "out.txt=task content");
-  // A's first model request is held, so its turn is open when it is stopped.
-  const release = join(h.home, "release-session");
-  const childA = spawn(launcher, ["task", "run", json.id, "--workspace", "work", "--allow-write"], {
+test("a suspended writer keeps its lock and a viewer cannot recover its task", async t => {
+  const h = harness(t, { scenario: "writeOnce" });
+  const id = create(h, "Paused", "--expect", "out.txt=task content").json.id;
+  const release = join(h.home, "paused");
+  const child = spawn(launcher, ["task", "run", id, "--workspace", "work", "--allow-write"], {
     cwd: h.home, env: { ...h.env, TASK_HOLD: release }, stdio: "ignore",
   });
-  t.after(() => { try { childA.kill("SIGKILL"); } catch {} });
-  waitUntil(() => h.requests().length >= 1);
-  execFileSync("sleep", ["0.3"]);
-  childA.kill("SIGSTOP");
-  const sessionId = h.run(0, "show", json.id).json.attempts[0].session;
-  assert.ok(sessionId, "A recorded its session");
-  // A stopped process stops refreshing its session lock. Age the lock, so
-  // the resume takes it over at once instead of after the stale period.
-  ageSessionLock(h, sessionId);
-  const resume = h.run(0, "resume", json.id, "--workspace", "work", "--allow-write");
-  assert.equal(resume.json.state, "complete");
-  assert.equal(resume.json.session, sessionId, "the resume continued A's session");
-  const bytes = readFileSync(h.file(json.id));
-  // A continues and its reply arrives. Nothing of it may reach the session
-  // or the task record.
+  t.after(() => { child.kill("SIGKILL"); });
+  waitUntil(() => h.requests().length === 1);
+  child.kill("SIGSTOP");
+  const live = h.run(0, "show", id).json;
+  assert.equal(live.state, "running");
+  assert.equal(live.durable.status, "running");
+  assert.equal(h.run(0, "list").json[0].state, "running");
+  assert.match(h.run(2, "resume", id, "--workspace", "work", "--allow-write").stderr, /running/);
+  assert.deepEqual(h.run(0, "show", id).json, live);
+  const ended = new Promise(resolve => child.once("close", resolve));
   writeFileSync(release, "go");
-  childA.kill("SIGCONT");
-  await new Promise(resolve => childA.on("close", resolve));
-  assert.deepEqual(readFileSync(h.file(json.id)), bytes);
-  // The session is one chain with one result per tool call, and a new
-  // process can open it.
-  const entries = sessionEntries(h, sessionId);
-  let parent: string | null = null;
-  for (const [index, entry] of entries.entries()) {
-    if (index === 0) continue; // The header has no parent.
-    assert.equal(entry.parentId, parent, "each entry continues the one before it");
-    parent = entry.id;
-  }
-  const calls = entries.flatMap((entry: { type: string; message?: { role: string; content?: { type: string; id: string }[] } }) =>
-    entry.type === "message" && entry.message?.role === "assistant"
-      ? entry.message.content!.filter(part => part.type === "toolCall").map(part => part.id) : []);
-  const results = entries.flatMap((entry: { type: string; message?: { role: string; toolCallId?: string } }) =>
-    entry.type === "message" && entry.message?.role === "toolResult" ? [entry.message.toolCallId] : []);
-  assert.deepEqual(results, calls);
-  const probe = spawnSync(process.execPath, ["--input-type=module", "--eval",
-    "const { openSession } = await import(process.argv[1]);" +
-    "const session = await openSession(process.argv[2], { cwd: process.cwd() });" +
-    "await session.close();",
-    "--", new URL("../../agent/src/session.ts", import.meta.url).href, sessionId],
-  { cwd: h.home, env: { PATH: process.env.PATH, HOME: h.home }, encoding: "utf8" });
-  assert.equal(probe.status, 0, probe.stderr);
+  child.kill("SIGCONT");
+  assert.equal(await ended, 0);
+  const done = h.run(0, "show", id).json;
+  assert.equal(done.attempts.length, 1);
+  assert.equal(done.durable.outcome, "completed");
+  assert.equal(done.durable.restarts, 0);
+  const { calls, results } = callsAndResults(sessionEntries(h, done.attempts[0].session));
+  assert.deepEqual(results.map(result => result[0]), calls);
 });
 
-// Item 9: a stopped owner must not disturb the process that took the task
-// over while that process is still working. Its exit used to remove the new
-// owner's session lock, and the new owner then stopped with a lock error.
-test("a stopped owner's exit leaves the session lock of the new owner in place", async t => {
-  const h = harness(t, { scenario: "writeOnce", liveness: true });
-  const { json } = create(h, "Write the file", "--expect", "out.txt=task content");
-  const holdA = join(h.home, "hold-a");
-  const holdB = join(h.home, "hold-b");
-  const childA = spawn(launcher, ["task", "run", json.id, "--workspace", "work", "--allow-write"], {
-    cwd: h.home, env: { ...h.env, TASK_HOLD: holdA }, stdio: "ignore",
-  });
-  t.after(() => { try { childA.kill("SIGKILL"); } catch {} });
-  waitUntil(() => h.requests().length >= 1);
-  execFileSync("sleep", ["0.3"]);
-  childA.kill("SIGSTOP");
-  const sessionId = h.run(0, "show", json.id).json.attempts[0].session;
-  const sessions = join(h.home, ".rill", "sessions");
-  const lock = join(sessions, readdirSync(sessions).find(name => name.endsWith("_" + sessionId + ".jsonl.lock"))!);
-  const old = new Date(Date.now() - 60_000);
-  utimesSync(lock, old, old);
-  // The resume takes the task over and holds its first request, so its
-  // turn is open and it holds the session lock.
-  const childB = spawn(launcher, ["task", "resume", json.id, "--workspace", "work", "--allow-write"], {
-    cwd: h.home, env: { ...h.env, TASK_HOLD: holdB }, stdio: "ignore",
-  });
-  t.after(() => { try { childB.kill("SIGKILL"); } catch {} });
-  waitUntil(() => h.requests().length >= 2);
-  execFileSync("sleep", ["0.3"]);
-  assert.equal(existsSync(lock), true, "the resume holds the session lock");
-  // A continues. It lost the attempt, so it stops without a write; its exit
-  // must leave the lock of the resume in place.
-  writeFileSync(holdA, "go");
-  childA.kill("SIGCONT");
-  await new Promise(resolve => childA.on("close", resolve));
-  assert.equal(existsSync(lock), true, "the lock of the resume survived A's exit");
-  // The resume finishes its turn.
-  writeFileSync(holdB, "go");
-  const codeB = await new Promise<number | null>(resolve => {
-    childB.on("close", code => resolve(code));
-    setTimeout(() => { try { childB.kill("SIGKILL"); } catch {} }, 20000);
-  });
-  assert.equal(codeB, 0);
-  assert.equal(h.run(0, "show", json.id).json.state, "complete");
-});
-
-// Item 10: resume without a new write grant keeps existing permission checks.
 test("resume without --allow-write denies the scripted write", async t => {
   const h = harness(t, { scenario: "writeOnce" });
   const { json } = create(h, "Write the file", "--expect", "out.txt=task content");
@@ -668,11 +560,11 @@ test("a resumed attempt uses the model of its command, not the one saved in the 
 });
 
 // Item 11: damaged files lose no data.
-test("garbage appended to a record is reported damaged with bytes unchanged", t => {
+test("a corrupt database header is reported damaged with bytes unchanged", t => {
   const h = harness(t);
   const { json } = create(h, "Damaged goal");
   const file = h.file(json.id);
-  const garbage = Buffer.concat([readFileSync(file), Buffer.from("garbage without newline")]);
+  const garbage = Buffer.from("damaged database");
   writeFileSync(file, garbage);
   const show = h.run(1, "show", json.id);
   assert.match(show.stderr, /damaged|incomplete|JSON/i);
@@ -681,7 +573,7 @@ test("garbage appended to a record is reported damaged with bytes unchanged", t 
   const list = h.run(0, "list");
   assert.equal(list.json[0].state, "damaged");
   assert.equal(list.json[0].file, h.file(json.id));
-  assert.match(list.json[0].reason, /incomplete/i);
+  assert.match(list.json[0].reason, /damaged/i);
 });
 
 // Version refusals, bytes unchanged.
@@ -689,16 +581,13 @@ test("newer and older task file versions are refused with their bytes unchanged"
   const h = harness(t);
   const { json } = create(h, "Versioned goal");
   const file = h.file(json.id);
-  const original = readFileSync(file, "utf8");
-  // Both an older format with no upgrade function and a newer format are
-  // refused (exit 2) with the bytes unchanged.
-  for (const [version, code] of [[0, 2], [2, 2]] as const) {
-    writeFileSync(file, original.replace('"version":1', `"version":${version}`));
+  for (const version of [0, 2]) {
+    const db = new DatabaseSync(file);
+    db.prepare("UPDATE tasks SET record=json_set(record, '$.version', ?)").run(version);
+    db.close();
     const bytes = readFileSync(file);
-    const show = h.run(code, "show", json.id);
-    assert.match(show.stderr, /version|format/i);
+    assert.match(h.run(2, "show", json.id).stderr, /version|format/i);
     assert.deepEqual(readFileSync(file), bytes);
-    writeFileSync(file, original);
   }
 });
 
@@ -745,11 +634,7 @@ test("an MCP call killed mid-flight ends unknown", async t => {
     cwd: h.home, env: { ...h.env }, stdio: "ignore",
   });
   t.after(() => { try { child.kill("SIGKILL"); } catch {} });
-  // The model issued the MCP call; wait for the started record.
-  waitUntil(() => {
-    try { return readTaskRecords(h, json.id).some(line => line.includes('"phase":"started"')); }
-    catch { return false; }
-  });
+  waitUntil(() => records(h.home).some(item => item.call === "wait"));
   child.kill("SIGKILL");
   await new Promise(resolve => child.on("close", resolve));
   // The orphaned fixture server is stopped by pid, as mcp.test.ts does.
@@ -872,11 +757,9 @@ test("an MCP call skipped after a failed call in its batch leaves no record", t 
   assert.equal(run.json.outcome, "unverified");
   assert.equal(run.json.reason, "No check is defined for this task, so the result was not verified. "
     + "The turn ended with an error: A tool failed or was denied. Check the tool results.");
-  const records = readTaskRecords(h, json.id).map(line => JSON.parse(line));
-  assert.deepEqual(records.flatMap(record => record.type === "call" ? [[record.tool, record.phase]] : []),
-    [["write", "ended"]]);
-  assert.equal(records.some(record => String(record.tool).startsWith("mcp__")), false, "the MCP call left no record");
-  assert.equal(records.some(record => record.type === "effect"), false, "the refused write left no effect");
+  const attempt = h.run(0, "show", json.id).json.attempts[0];
+  assert.deepEqual(attempt.calls.map((item: any) => [item.tool, item.phase]), [["write", "ended"]]);
+  assert.deepEqual(attempt.effects, []);
   assert.equal(existsSync(join(h.workspace, "evil.txt")), false);
   // The session holds one result for each of the two calls.
   const { calls, results } = callsAndResults(sessionEntries(h, run.json.session));
@@ -1010,10 +893,6 @@ test("the same goal without a workspace in another directory is another task", t
 
 import { execFileSync } from "node:child_process";
 
-function readTaskRecords(h: Harness, id: string): string[] {
-  return readFileSync(h.file(id), "utf8").trim().split("\n").filter(Boolean);
-}
-
 function stopFixtureServer(h: Harness) {
   // The fixture server writes its pid to $HOME/events; a killed client
   // orphans it, so the test stops it by pid.
@@ -1098,4 +977,61 @@ function waitUntil(condition: () => boolean, timeoutMs = 15000) {
     execFileSync("sleep", ["0.05"]);
   }
 }
-void chmodSync; void writeFileSync;
+
+test("an edit during the independent command invalidates both file checks", async t => {
+  const h = harness(t, { scenario: "writeOnce" });
+  const gate = "while [ ! -e release ]; do sleep 0.05; done";
+  const id = create(h, "Write", "--check", gate, "--expect", "out.txt=task content").json.id;
+  const path = join(h.workspace, "out.txt");
+  const running = runAndExit(h, id, {}, "--allow-bash", gate);
+  waitUntil(() => existsSync(path) && h.requests().length === 2);
+  waitUntil(() => h.run(0, "show", id).json.attempts[0].turn);
+  writeFileSync(path, "different");
+  writeFileSync(join(h.workspace, "release"), "");
+  assert.equal(await running, 1);
+  const view = h.run(0, "show", id).json;
+  assert.equal(view.state, "unknown");
+  assert.equal(view.attempts[0].check[0].matches, false);
+  assert.equal(view.attempts[0].check[1].passed, true);
+  assert.equal(view.attempts[0].effects[0].observed, digest("different"));
+  assert.equal(h.run(2, "resume", id, "--workspace", "work").stderr.includes("--allow-bash"), true);
+  assert.equal(h.requests().length, 2);
+  assert.equal(readFileSync(path, "utf8"), "different");
+});
+
+test("a cancel request survives the loss of both processes before delivery", async t => {
+  const h = harness(t, { scenario: "writeOnce" });
+  const id = create(h, "Write", "--expect", "out.txt=task content").json.id;
+  const runner = spawn(launcher, ["task", "run", id, "--workspace", "work", "--allow-write"], {
+    cwd: h.home, env: { ...h.env, TASK_HOLD: join(h.home, "held") }, stdio: "ignore",
+  });
+  t.after(() => { runner.kill("SIGKILL"); });
+  waitUntil(() => h.requests().length === 1);
+  runner.kill("SIGSTOP");
+  const cancel = spawn(launcher, ["task", "cancel", id], { cwd: h.home, env: h.env, stdio: "ignore" });
+  t.after(() => { cancel.kill("SIGKILL"); });
+  waitUntil(() => existsSync(h.file(id) + ".cancel"));
+  await Promise.all([cancel, runner].map(child => new Promise(resolve => {
+    child.once("close", resolve);
+    child.kill("SIGKILL");
+  })));
+  assert.equal(h.run(130, "resume", id, "--workspace", "work", "--allow-write").json.state, "cancelled");
+  assert.equal(h.run(0, "show", id).json.durable.outcome, "aborted");
+  assert.equal(h.requests().length, 1);
+  assert.equal(existsSync(join(h.workspace, "out.txt")), false);
+  h.run(2, "resume", id, "--workspace", "work", "--allow-write");
+});
+
+test("an applied write is not repeated when the model retries a partially verified task", async t => {
+  const h = harness(t, { scenario: "writeOnce" });
+  const id = create(h, "Write", "--expect", "out.txt=task content", "--expect", "other.txt=x").json.id;
+  const file = join(h.workspace, "out.txt");
+  await runAndExit(h, id, { TASK_KILL_MODE: "after-rename", TASK_SIGNAL_FILE: join(h.home, "kill") });
+  const before = statSync(file, { bigint: true });
+  ageSessionLock(h, h.run(0, "show", id).json.attempts[0].session);
+  const next = h.run(1, "resume", id, "--workspace", "work", "--allow-write").json;
+  assert.equal(next.state, "failed");
+  assert.equal(next.attempt, 2);
+  assert.equal(statSync(file, { bigint: true }).ctimeNs, before.ctimeNs);
+  assert.equal(statSync(file, { bigint: true }).ino, before.ino);
+});

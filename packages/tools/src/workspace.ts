@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { isAbsolute, dirname } from "node:path";
 
 const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
@@ -12,16 +11,21 @@ export function openWorkspace(path: string) {
   return open(path, directory);
 }
 
-// Resolve one component at a time against an open directory. Renaming a
-// parent or swapping it for a symlink cannot redirect later operations.
-export async function withFile<T>(root: FileHandle, path: string, createParents: boolean,
-    signal: AbortSignal | undefined, use: (file: string) => Promise<T>): Promise<T> {
+export function relativeFile(path: string) {
   const parts = path.split("/");
   const leaf = parts.pop();
   if (!path.isWellFormed() || isAbsolute(path) || path.startsWith("file://") || path.startsWith("~/") || path === "~" ||
        path.includes("\0") || !leaf || leaf === "." || leaf === ".." || parts.includes("..")) {
     throw new Error("Denied. Use a file path relative to the workspace without '..'.");
   }
+  return { parts, leaf };
+}
+
+// Resolve one component at a time against an open directory. Renaming a
+// parent or swapping it for a symlink cannot redirect later operations.
+export async function withFile<T>(root: FileHandle, path: string, createParents: boolean,
+    signal: AbortSignal | undefined, use: (file: string) => Promise<T>): Promise<T> {
+  const { parts, leaf } = relativeFile(path);
   let dir = root;
   try {
     for (const part of parts) {
@@ -97,8 +101,9 @@ export interface WriteCallHooks {
   // Called before the temporary file is created, with the intended content,
   // the hash of the target's current bytes (null when it does not exist,
   // "unreadable" when it cannot be read) and the temporary file's name.
-  // Returning rejects the write; nothing has changed yet.
+  // Throwing rejects the write; nothing has changed yet.
   intent(info: { content: string; previous: string | null | "unreadable"; temp: string }): Promise<void>;
+  beforeReplace?(): void;
   // Called after the saved file has been read back and found correct.
   saved(): Promise<void>;
 }
@@ -110,11 +115,15 @@ export interface WriteHooks {
   forCall(callId: string): WriteCallHooks;
 }
 
-async function digestOf(file: string): Promise<string | "unreadable"> {
+export async function digestOf(file: string): Promise<string | null> {
   try {
-    return await readFile(file, async handle => createHash("sha256").update(await handle.readFile()).digest("hex"));
-  } catch {
-    return "unreadable";
+    return await readFile(file, async handle => {
+      const hash = createHash("sha256");
+      for await (const bytes of handle.createReadStream({ autoClose: false })) hash.update(bytes);
+      return hash.digest("hex");
+    });
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "unreadable";
   }
 }
 
@@ -154,6 +163,7 @@ export async function writeText(file: string, content: string, signal?: AbortSig
       throw new Error("File changed during write. Read it again.");
     }
     signal?.throwIfAborted();
+    changes?.beforeReplace?.();
     await rename(temp, file);
   } catch (error) {
     await unlink(temp).catch(() => {});

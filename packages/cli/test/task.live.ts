@@ -49,6 +49,7 @@ test("a saved file task completes with the real model and an --expect check", { 
   console.log(JSON.stringify({
     id, model: report.turn.model, requests: report.turn.modelCalls,
     toolCalls: report.turn.toolCalls, tokens: report.turn.total,
-    elapsedMs: elapsed, session: report.session,
+    elapsedMs: elapsed, turnMs: report.turn.elapsedMs, input: report.turn.input, output: report.turn.output,
+    cacheRead: report.turn.cacheRead, cacheWrite: report.turn.cacheWrite,
   }, null, 1));
 });

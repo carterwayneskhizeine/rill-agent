@@ -33,8 +33,7 @@ export interface ExecuteSession {
   // a later attempt without --model uses the default model instead of the
   // session's saved one. Chat and model keep the saved model.
   useSavedModel?: boolean;
-  // A resumed task may briefly share a session lock with another recovery
-  // process that is about to see it lost the task claim.
+  // Wait for the linked transcript when another client holds its lock.
   waitForLock?: boolean;
   // Called before each write to the linked session: the messages the turn
   // saves, the turn outcome and a compaction entry. A saved task uses it to
@@ -140,7 +139,6 @@ async function execute(adapter: ModelAdapter, request: ExecuteRequest, emit: (ev
         try {
           await request.session.onOpen(session.view.id);
         } catch {
-          await session.close();
           return { type: "rejected", error: "Could not record the linked session for the task.", exitCode: 1 };
         }
       }
