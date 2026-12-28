@@ -1,17 +1,17 @@
-import { buildTurnSystemPrompt } from "../packages/agent/src/system-prompt.ts";
+import { buildTurnSystemPrompt } from "../src/system-prompt.ts";
 import assert from "node:assert/strict";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { openWorkspace } from "../packages/tools/src/workspace.ts";
+import { openWorkspace } from "../../tools/src/workspace.ts";
 import {
   PROJECT_INSTRUCTIONS_MAX_BYTES, SKILL_MAX_COUNT, SKILL_MAX_BYTES,
   buildSkillMetadata, listSkillResources, loadSkillBody, loadSkillResource, loadTurnResources,
   resourceSummary, skillToolDetail, verifySkill,
-} from "../packages/agent/src/resources.ts";
-import { createSkillTool } from "../packages/agent/src/skill-tool.ts";
+} from "../src/resources.ts";
+import { createSkillTool } from "../src/skill-tool.ts";
 
 interface SkillSpec {
   name?: string;

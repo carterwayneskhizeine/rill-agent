@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import lockfile from "proper-lockfile";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 
-const launcher = fileURLToPath(new URL("../rill", import.meta.url));
+const launcher = fileURLToPath(new URL("../../../rill", import.meta.url));
 const second = "opencode-go/deepseek-v4.1-flash";
 
 function terminal(t: TestContext) {
@@ -26,7 +26,7 @@ function terminal(t: TestContext) {
       cwd: home, timeout: 15000, encoding: "utf8", input: "private prompt",
       env: {
         ...env, PATH: home + ":/usr/bin:/bin", HOME: home, SCENARIO: scenario, CAPTURE: capture,
-        NODE_OPTIONS: "--import=" + new URL("./model-fetch.ts", import.meta.url).href,
+        NODE_OPTIONS: "--import=" + new URL("../../ai/test/model-fetch.ts", import.meta.url).href,
         RILL_SYSTEM_PROMPT: scenario === "savedWrite" ? "old rules" : "current rules",
         RILL_MODEL: "deepseek/deepseek-flash",
         DEEPSEEK_API_KEY: "first-key", OPENCODE_GO_API_KEY: "second-key",

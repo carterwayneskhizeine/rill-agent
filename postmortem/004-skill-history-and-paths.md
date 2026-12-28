@@ -18,7 +18,7 @@ Keep original tool results in the local session, but replace earlier successful 
 
 ## Verification
 
-Both new regression assertions failed on 59ebee9 and passed after the fix. Run `node --test tests/resources.test.ts tests/resources-cli.test.ts tests/chat-resources.test.ts`. The tests use synthetic files, not personal knowledge. Prior user or assistant messages may contain quotes from earlier instructions; this change does not rewrite conversation history.
+Both new regression assertions failed on 59ebee9 and passed after the fix. Run `node --test packages/agent/test/resources.test.ts packages/cli/test/resources-cli.test.ts packages/cli/test/chat-resources.test.ts`. The tests use synthetic files, not personal knowledge. Prior user or assistant messages may contain quotes from earlier instructions; this change does not rewrite conversation history.
 
 ## Lesson
 

@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-export const launcher = fileURLToPath(new URL("../rill", import.meta.url));
+export const launcher = fileURLToPath(new URL("../../../rill", import.meta.url));
 export const deepseek = "deepseek/deepseek-flash";
 export const opencode = "opencode-go/deepseek-v4.1-flash";
 export const hasTmux = spawnSync("tmux", ["-V"]).status === 0;

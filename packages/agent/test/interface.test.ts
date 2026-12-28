@@ -6,22 +6,22 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { contextSnapshot } from "../packages/agent/src/context.ts";
-import { sessionHistory, type ConversationMessage } from "../packages/agent/src/session.ts";
+import { contextSnapshot } from "../src/context.ts";
+import { sessionHistory, type ConversationMessage } from "../src/session.ts";
 import {
   SUGGESTION_MAX_INPUT_TOKENS, sanitizeSuggestion, suggestNextMessage, suggestionPrompt,
-} from "../packages/agent/src/suggestion.ts";
-import type { ModelAdapter, ModelRequest } from "../packages/ai/src/model.ts";
-import { renderBrand, rillVersion } from "../packages/cli/src/brand.ts";
+} from "../src/suggestion.ts";
+import type { ModelAdapter, ModelRequest } from "../../ai/src/model.ts";
+import { renderBrand, rillVersion } from "../../cli/src/brand.ts";
 import {
   displayPath, formatContext, formatTurn, permissionSummary, readGitBranch, reasoningSummary, statusLines, statusReport,
   type ChatStatus,
-} from "../packages/cli/src/status.ts";
+} from "../../cli/src/status.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
 
 test("brand renders the Rill mark, wordmark, real version and compact narrow variants", () => {
   const version = rillVersion();
-  const packageVersion = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+  const packageVersion = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")).version;
   assert.equal(version, packageVersion);
   assert.match(packageVersion, /^\d{2}\.\d{4}\.\d+$/);
   const wide = renderBrand(100, { color: false, version: "9.8.7" }).join("\n");

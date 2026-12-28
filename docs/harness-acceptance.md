@@ -20,7 +20,7 @@ git diff --check
 The baseline passed 50 tests. The final suite passed 53 tests with zero skips or cancellations. Type checking, documentation checks and whitespace checks passed. To isolate the new cases, run the following command.
 
 ```sh
-node --test --test-name-pattern='AfterWrite|previous write' tests/session.test.ts
+node --test --test-name-pattern='AfterWrite|previous write' packages/agent/test/session.test.ts
 ```
 
 ## Live conversation and provider switch
@@ -97,8 +97,8 @@ All rows used `deepseek/deepseek-flash` except the two OpenCode Go rows, which u
 
 ## Scripted failures and limits of the evidence
 
-The [scripted provider](../tests/model-fetch.ts) replaces HTTP in test processes. The [terminal tests](../tests/model.test.ts) exercise both provider adapters, missing credentials, a redacted 401, incomplete calls, repeated requests, invalid batches, unauthorized commands and a nonzero exit followed by a skipped write. The [loop tests](../packages/agent/test/agent-loop.test.ts) check cancellation during a batch and matching result IDs. [Workspace tests](../packages/tools/test/tools.test.ts) run real filesystem and sandbox operations, including conflict detection, link rejection, timeouts and cancellation.
+The [scripted provider](../packages/ai/test/model-fetch.ts) replaces HTTP in test processes. The [terminal tests](../packages/ai/test/model.test.ts) exercise both provider adapters, missing credentials, a redacted 401, incomplete calls, repeated requests, invalid batches, unauthorized commands and a nonzero exit followed by a skipped write. The [loop tests](../packages/agent/test/agent-loop.test.ts) check cancellation during a batch and matching result IDs. [Workspace tests](../packages/tools/test/tools.test.ts) run real filesystem and sandbox operations, including conflict detection, link rejection, timeouts and cancellation.
 
-The [session tests](../tests/session.test.ts) inspect outgoing requests after model changes and compaction. They force summary failures, cancellation and oversize requests. Two additional cases inject a 503 or an unfinished reply after a successful write. Rill exits unsuccessfully after two requests. The next process receives one saved pair and leaves an independent file change intact even with write permission renewed. A third case forces a previously enabled write without renewing permission and verifies that the denial survives another restart.
+The [session tests](../packages/agent/test/session.test.ts) inspect outgoing requests after model changes and compaction. They force summary failures, cancellation and oversize requests. Two additional cases inject a 503 or an unfinished reply after a successful write. Rill exits unsuccessfully after two requests. The next process receives one saved pair and leaves an independent file change intact even with write permission renewed. A third case forces a previously enabled write without renewing permission and verifies that the denial survives another restart.
 
 Provider HTTP failures and incomplete tool streams were simulated. The live provider switch tested two endpoints serving DeepSeek models. Coding and compaction used only the direct DeepSeek endpoint. These trials cover the tested Linux setup and small synthetic files. They do not measure full-window behavior, guarantee summary accuracy or guarantee that a newly authorized request will avoid repeating an earlier effect.

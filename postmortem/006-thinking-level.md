@@ -16,7 +16,7 @@ The adapter supplies the same explicit effort to both paths. Chat receives visib
 
 ## Verification
 
-The [live request test](../tests/thinking.live.ts) checks both the outbound fields and the assistant message handed to storage. The [terminal checks](../docs/evaluation.md#phone-width-and-provider-checks) exercise streaming and replay. Other providers and physical phones were not tested for this incident.
+The [live request test](../packages/cli/test/thinking.live.ts) checks both the outbound fields and the assistant message handed to storage. The [terminal checks](../docs/evaluation.md#phone-width-and-provider-checks) exercise streaming and replay. Other providers and physical phones were not tested for this incident.
 
 ## Lesson
 

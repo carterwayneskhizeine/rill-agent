@@ -14,6 +14,6 @@ A scripted request through the same provider adapter exposed a mismatch. Strict 
 
 ## Fix and verification
 
-Rill disables constrained sampling for these two tools and keeps the same local validation. The [scripted provider](../tests/model-fetch.ts) checks the required fields on the outgoing request. The [terminal test](../tests/model.test.ts) failed with the original declarations and passed with the correction.
+Rill disables constrained sampling for these two tools and keeps the same local validation. The [scripted provider](../packages/ai/test/model-fetch.ts) checks the required fields on the outgoing request. The [terminal test](../packages/ai/test/model.test.ts) failed with the original declarations and passed with the correction.
 
 A second live turn used five model requests. Write, read, edit and Bash all succeeded without retries. The authorized grep command exited with code zero, and an independent byte comparison confirmed the file. No other live provider was tested.

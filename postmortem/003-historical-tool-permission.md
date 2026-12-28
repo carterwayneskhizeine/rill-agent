@@ -20,4 +20,4 @@ Keep the [turn check](../packages/agent/src/turn.ts) against the current tool se
 
 The live turn ended with one blocked request, zero successful tools and process status 1. The file still contained the original five bytes. A subsequent process correctly explained the denial from the paired result. In a separate trial the model declined without requesting a tool.
 
-Run `node --test --test-name-pattern='previous write' tests/session.test.ts`. The [regression](../tests/session.test.ts) forces the unavailable call, checks both outgoing tool lists and the refusal ID, and verifies that an independent change survives another restart. The test controls the provider response and cannot guarantee the wording of a live reply.
+Run `node --test --test-name-pattern='previous write' packages/agent/test/session.test.ts`. The [regression](../packages/agent/test/session.test.ts) forces the unavailable call, checks both outgoing tool lists and the refusal ID, and verifies that an independent change survives another restart. The test controls the provider response and cannot guarantee the wording of a live reply.

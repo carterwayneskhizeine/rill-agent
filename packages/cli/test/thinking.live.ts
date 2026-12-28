@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { piAdapter } from "../packages/ai/src/pi-model.ts";
-import { runTurn } from "../packages/agent/src/turn.ts";
+import { piAdapter } from "../../ai/src/pi-model.ts";
+import { runTurn } from "../../agent/src/turn.ts";
 import { opencode } from "./chat-pty.ts";
 
 test("OpenCode Go DeepSeek reasoning request and visible stream", { skip: !process.env.OPENCODE_GO_API_KEY }, async t => {

@@ -20,7 +20,7 @@ The [package entry point](https://github.com/earendil-works/pi/blob/main/package
 - [McpClient](https://github.com/earendil-works/pi/blob/main/packages/mcp/src/client.ts) negotiates the connection. `listTools` follows cursors and detects cycles. `callTool` matches replies and handles cancellation. Rill accepts the initialized protocol revisions only. Stateless extension negotiation can resend a request. No roots, sampling, permission or elicitation handlers are installed. Pi answers unsupported requests with method not found.
 - [StdioTransport](https://github.com/earendil-works/pi/blob/main/packages/mcp/src/transports/stdio.ts) owns framing, pipes and process group shutdown. Rill turns off environment inheritance, closes on transport errors and adds an overall discovery deadline and a call deadline independent of progress messages.
 - `createMcpToolName` shortens and disambiguates names. `normalizeMcpInputSchema` fills omitted object defaults and `isMcpInputSchemaDeclarable` checks property names. Rill checks the [supported subset](../../cli.md#local-mcp-tools) before compiling with Pi Schema. `limitMcpContent` bounds the text. Rill excludes media and resources before formatting because `toMcpModelContent` also supports images and resource links.
-- The testing export provides an in-memory pair. The [stdio fixture](../../../tests/mcp-server.ts) uses the official SDK as a development dependency so tests exercise real process startup, pipes and shutdown.
+- The testing export provides an in-memory pair. The [stdio fixture](../../../packages/cli/test/mcp-server.ts) uses the official SDK as a development dependency so tests exercise real process startup, pipes and shutdown.
 
 ## Extension events
 

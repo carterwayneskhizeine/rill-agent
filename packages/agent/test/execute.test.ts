@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createAssistantMessageEventStream, type AssistantMessage, type Model, type TranscriptContext } from "@earendil-works/pi-ai";
-import type { ModelAdapter } from "../packages/ai/src/model.ts";
-import { executeTurn, prepareWorkspace, type TurnEvent } from "../packages/agent/src/execute.ts";
-import { readSession, type SessionView } from "../packages/agent/src/session.ts";
+import type { ModelAdapter } from "../../ai/src/model.ts";
+import { executeTurn, prepareWorkspace, type TurnEvent } from "../src/execute.ts";
+import { readSession, type SessionView } from "../src/session.ts";
 
 test("shared execution publishes the turn once, saves its results and unlocks before completion", async t => {
   const temp = mkdtempSync(join(tmpdir(), "rill-execute-"));

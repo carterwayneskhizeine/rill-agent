@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const rill = fileURLToPath(new URL("../rill", import.meta.url));
+const rill = fileURLToPath(new URL("../../../rill", import.meta.url));
 const fetchPreload = "--import=" + new URL("./resources-fetch.ts", import.meta.url).href;
 
 interface Tree {

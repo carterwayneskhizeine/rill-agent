@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.ts packages/agent/test/*.test.ts packages/tools/test/*.test.ts",
-    "typecheck": "tsc --noEmit --strict --skipLibCheck --erasableSyntaxOnly --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts packages/cli/src/chat.ts tests/*.test.ts tests/*.live.ts tests/*-fetch.ts tests/mcp-server.ts packages/agent/test/*.test.ts packages/tools/test/*.test.ts"
+    "test": "node --test packages/agent/test/*.test.ts packages/ai/test/*.test.ts packages/cli/test/*.test.ts packages/tools/test/*.test.ts",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --erasableSyntaxOnly --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts packages/cli/src/chat.ts packages/agent/test/*.ts packages/ai/test/*.ts packages/cli/test/*.ts packages/tools/test/*.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "*",

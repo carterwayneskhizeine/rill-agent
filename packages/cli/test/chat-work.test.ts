@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { deepseek, hasTmux, sessionId, terminal, type Pane } from "./chat-pty.ts";
 
-const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string;
+const version = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")).version as string;
 
 function scripted(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
   const run = terminal(t, {

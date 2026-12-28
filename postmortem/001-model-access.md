@@ -18,7 +18,7 @@ The terminal passes a fresh ID to Pi AI for each single-prompt conversation. The
 
 ## Verification
 
-The [terminal tests](../tests/model.test.ts) check the routing header and provider-specific authorization and reject missing credentials. These tests cover product behavior. They cannot revoke a credential or verify how a remote service handled it.
+The [terminal tests](../packages/ai/test/model.test.ts) check the routing header and provider-specific authorization and reject missing credentials. These tests cover product behavior. They cannot revoke a credential or verify how a remote service handled it.
 
 With Pi absent from PATH and a temporary home, the [independent terminal](../docs/cli.md#independent-terminal) sent only the synthetic prompt `Reply with exactly RILL_OK.` and executed no tools. Each corrected live request returned `RILL_OK` with stop reason `stop`.
 

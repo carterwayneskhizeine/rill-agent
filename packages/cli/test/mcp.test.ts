@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
-import { connectMcp, readMcpConfig } from "../packages/agent/src/mcp.ts";
+import { connectMcp, readMcpConfig } from "../../agent/src/mcp.ts";
 import { deepseek, hasTmux, launcher, terminal } from "./chat-pty.ts";
 import { fixture, records } from "./mcp-fixture.ts";
 

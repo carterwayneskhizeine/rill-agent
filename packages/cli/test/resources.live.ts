@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const rill = fileURLToPath(new URL("../rill", import.meta.url));
+const rill = fileURLToPath(new URL("../../../rill", import.meta.url));
 const model = "opencode-go/deepseek-v4.1-flash";
 
 function addSkill(dir: string, name: string, description: string, body: string, files: Record<string, string> = {}) {

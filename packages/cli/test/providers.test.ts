@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { lockSync } from "proper-lockfile";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { checkWorkspace, sources, updateKey } from "../packages/ai/src/auth.ts";
-import { promptLines } from "../packages/cli/src/chat-view.ts";
+import { checkWorkspace, sources, updateKey } from "../../ai/src/auth.ts";
+import { promptLines } from "../src/chat-view.ts";
 import { deepseek, hasTmux, terminal, type Pane } from "./chat-pty.ts";
 
 const scripted = { NODE_OPTIONS: "--import=" + new URL("./chat-fetch.ts", import.meta.url).href };

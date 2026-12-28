@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { normalizeContext } from "@earendil-works/pi-ai";
-import { piAdapter } from "../packages/ai/src/pi-model.ts";
+import { piAdapter } from "../src/pi-model.ts";
 
 test("the adapter binds the key at open and passes through the caller's transcript", async t => {
   const home = mkdtempSync(join(tmpdir(), "rill-adapter-"));
@@ -53,7 +53,7 @@ async function run(scenario: string, ...args: string[]) {
     symlinkSync(process.execPath, join(home, "node"));
     const workspace = join(home, "work");
     if (args.includes("--workspace")) mkdirSync(workspace);
-    const child = spawn(fileURLToPath(new URL("../rill", import.meta.url)), ["model", ...args], {
+    const child = spawn(fileURLToPath(new URL("../../../rill", import.meta.url)), ["model", ...args], {
       cwd: home, timeout: 10000,
       env: {
         PATH: home + ":/usr/bin:/bin", HOME: home, SCENARIO: scenario, RILL_MAX_CALLS: scenario === "limit" ? "4" : undefined,
