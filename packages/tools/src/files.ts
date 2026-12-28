@@ -3,7 +3,7 @@ import {
   createEditTool as piEdit, createReadTool as piRead, createWriteTool as piWrite,
   type EditToolInput, type ReadToolInput, type WriteToolInput, DEFAULT_MAX_BYTES, formatSize,
 } from "@earendil-works/pi-coding-agent";
-import { checkText, readFile, readText, withFile, writeText } from "./workspace.ts";
+import { checkText, readFile, readText, withFile, writeText, type WriteHooks } from "./workspace.ts";
 
 // Pi resolves mutation queue keys with realpath before calling operations.
 // A virtual path under a non-directory cannot follow any workspace links.
@@ -57,7 +57,7 @@ export function createReadTool(root: FileHandle) {
   };
 }
 
-export function createWriteTool(root: FileHandle) {
+export function createWriteTool(root: FileHandle, hooks?: WriteHooks) {
   const cwd = queueRoot(root);
   const tool = piWrite(cwd);
   const props = tool.parameters.properties;
@@ -69,13 +69,13 @@ export function createWriteTool(root: FileHandle) {
       checkText(input.content);
       return withFile(root, input.path, true, signal, file => piWrite(cwd, { operations: {
         mkdir: async () => {}, // withFile creates parents through pinned descriptors.
-        writeFile: (_, content) => writeText(file, content, signal),
+        writeFile: (_, content) => writeText(file, content, signal, undefined, hooks?.forCall(id)),
       } }).execute(id, input, signal));
     },
   };
 }
 
-export function createEditTool(root: FileHandle) {
+export function createEditTool(root: FileHandle, hooks?: WriteHooks) {
   const cwd = queueRoot(root);
   const tool = piEdit(cwd);
   const props = tool.parameters.properties;
@@ -111,7 +111,7 @@ export function createEditTool(root: FileHandle) {
           },
           async writeFile(_, content) {
             if (original === undefined) throw new Error("Read the file before editing.");
-            await writeText(file, content, signal, original);
+            await writeText(file, content, signal, original, hooks?.forCall(id));
           },
         } }).execute(id, input, signal);
       });

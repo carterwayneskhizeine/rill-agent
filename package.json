@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test packages/agent/test/*.test.ts packages/ai/test/*.test.ts packages/cli/test/*.test.ts packages/tools/test/*.test.ts",
-    "typecheck": "tsc --noEmit --strict --skipLibCheck --erasableSyntaxOnly --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts packages/cli/src/chat.ts packages/agent/test/*.ts packages/ai/test/*.ts packages/cli/test/*.ts packages/tools/test/*.ts"
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --erasableSyntaxOnly --target esnext --module nodenext --allowImportingTsExtensions --types node packages/cli/src/terminal.ts packages/cli/src/chat.ts packages/cli/src/task.ts packages/agent/src/task.ts packages/agent/src/task-cancel.ts packages/agent/src/task-store.ts packages/cli/test/*.ts packages/agent/test/*.ts packages/ai/test/*.ts packages/tools/test/*.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "*",

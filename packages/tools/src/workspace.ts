@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { isAbsolute, dirname } from "node:path";
 
 const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
@@ -88,11 +89,54 @@ async function fileState(file: string) {
   return info;
 }
 
+// The change record a saved task keeps for one write: the previous bytes of
+// the target (hashed before anything changes) and the path of the temporary
+// file the replace goes through. A crash between the two records leaves the
+// temporary file, which holds the intended content, never user data.
+export interface WriteCallHooks {
+  // Called before the temporary file is created, with the intended content,
+  // the hash of the target's current bytes (null when it does not exist,
+  // "unreadable" when it cannot be read) and the temporary file's name.
+  // Returning rejects the write; nothing has changed yet.
+  intent(info: { content: string; previous: string | null | "unreadable"; temp: string }): Promise<void>;
+  // Called after the saved file has been read back and found correct.
+  saved(): Promise<void>;
+}
+
+// Binds the write hooks to one tool call, so the listener can record which
+// call changed which file. The tool creates the binding from the call ID it
+// receives; the hooks themselves run inside the file replace.
+export interface WriteHooks {
+  forCall(callId: string): WriteCallHooks;
+}
+
+async function digestOf(file: string): Promise<string | "unreadable"> {
+  try {
+    return await readFile(file, async handle => createHash("sha256").update(await handle.readFile()).digest("hex"));
+  } catch {
+    return "unreadable";
+  }
+}
+
+function tempName(file: string) {
+  return dirname(file) + "/.rill-" + randomUUID();
+}
+
 // Replace only after a complete write. Check the actual file before reporting success.
-export async function writeText(file: string, content: string, signal?: AbortSignal, original?: string) {
+export async function writeText(file: string, content: string, signal?: AbortSignal, original?: string,
+    changes?: WriteCallHooks) {
   checkText(content);
   const info = await fileState(file);
-  const temp = dirname(file) + "/.rill-" + randomUUID();
+  const temp = tempName(file);
+  if (changes) {
+    // One fresh read of the target before anything changes, so a task record
+    // can tell "already applied" from "not applied" after a crash.
+    const previous = info === undefined ? null : await digestOf(file);
+    signal?.throwIfAborted();
+    await changes.intent({
+      content, previous, temp: temp.slice(temp.lastIndexOf("/") + 1),
+    });
+  }
   signal?.throwIfAborted();
   const handle = await open(temp, "wx", 0o600);
   try {
@@ -116,4 +160,5 @@ export async function writeText(file: string, content: string, signal?: AbortSig
     throw error;
   }
   if (await readText(file, signal) !== content) throw new Error("Could not verify the written file.");
+  if (changes) await changes.saved();
 }
