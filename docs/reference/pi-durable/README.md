@@ -274,21 +274,21 @@ The most directly reusable APIs for another runtime are:
 - **Persistence machinery:** `Storage` contract, SQLite/JSONL adapters, `defineDoc` with versions/migrations/checkpoints, `createSession` and `createSession` wrappers.
 - **Agent machinery:** `GenerationTask`, `ToolTask`, `CompactionTask`, prompt sections, tool hooks, code mode.
 
-Two caveats bound "reusable" here. First, the package is marked experimental and has breaking changes in recent minor releases, for example `Conversation.abort()` changed its return type in 1.11.0 (`CHANGELOG.md:25-33`), so Rill would need to pin a tested version or accept maintenance. Second, the package has a broad dependency tree (`chord`, `pi-ai`, `pi-codemode`, `pi-images`, `pi-schema`, `pi-telemetry`, `photon`, `diff`); it is not a small single-purpose task library. Rill does not currently depend on `chord` or `pi-codemode`, and its `pi-ai`/`pi-schema` are already direct dependencies. Nothing was installed or executed in Rill for this note.
+Two caveats bound "reusable" here. First, the package is marked experimental and has breaking changes in recent minor releases, for example `Conversation.abort()` changed its return type in 1.11.0 (`CHANGELOG.md:25-33`), so Rill would need to pin a tested version or accept maintenance. Second, the package has a broad dependency tree (`chord`, `pi-ai`, `pi-codemode`, `pi-images`, `pi-schema`, `pi-telemetry`, `photon`, `diff`); it is not a small single-purpose task library. This source note precedes the shared-runtime implementation. See [the verification notes](../../evaluation.md#saved-task-checks) for what Rill exercises.
 
 ## 7. Reference value for Rill
 
 ### 7.1 Does Rill need Pi Durable for Phase 1 or Phase 2?
 
-Rill keeps [ordinary turns](../../architecture.md#implementation-boundaries) independent of Durable. Opening a Harness does not require submitting a model request. A custom task can use the scheduler without invoking the built-in generation or tool tasks.
+The earlier harness used Pi agent-core for ordinary turns. Opening a Durable Harness still does not require submitting a model request. A custom task can use its scheduler independently of generation.
 
 ### 7.2 Phase 3 integration
 
-Rill uses the published package for [saved tasks](../../architecture.md#saved-tasks). The [evaluation](../../evaluation.md#saved-task-checks) compares one task lifecycle with the two runtimes tested at `0844564`. The [roadmap](../../phase.md#phase-3--tasks-and-coordination) identifies the work required to extend this design.
+Rill uses the published package for the [shared runtime](../../architecture.md#runtime-flow). Pi Durable handles conversation execution and task scheduling. Rill binds workspace grants for each launch and independently checks external effects. The [roadmap](../../phase.md#phase-3--tasks-and-coordination) covers future work.
 
 ### 7.3 Relationship to `pi-agent-core`
 
-| Question | Rill's current `pi-agent-core` use | Pi Durable |
+| Question | Rill's earlier `pi-agent-core` use | Pi Durable |
 |---|---|---|
 | Unit of execution | One in-memory turn through `runAgentLoop`; the caller supplies system message, tools, model stream, and hooks. Rill persists the result and session around it. | A durable `Harness` with a Session, submissions, tasks, documents, and a persisted `pi.generation` state machine. |
 | Restart behavior | The process owns the turn; Rill's entry point excludes incomplete messages and never dispatches a saved call. | `open()` reconciles `running` → `pending`, resumes phases from checkpoints, retries model attempts, and replays safe tools. |
@@ -297,7 +297,7 @@ Rill uses the published package for [saved tasks](../../architecture.md#saved-ta
 | Prompt and compaction | Rill assembles a prompt builder and context policy; compaction is built around Pi coding-agent exports. | Extension prompt sections, positional `pi.system` entries, built-in `pi.compaction` task, and a full `pi.live` state document. |
 | Dependency on Pi packages | Uses `pi-ai`, `pi-agent-core`, `pi-coding-agent`, `pi-mcp`, `pi-schema`, `pi-tui`. | Uses `pi-ai`, `pi-codemode`, `pi-schema`, `pi-telemetry`, `chord`, and related libraries; does not use `pi-agent-core` or `pi-coding-agent`. |
 
-In short, `pi-agent-core` is a loop library; Pi Durable is a runtime built around an alternative loop that owns the whole lifecycle. Rill's harness and Pi Durable solve overlapping problems with different ownership boundaries.
+In short, `pi-agent-core` is a loop library; Pi Durable is a runtime built around an alternative loop that owns the whole lifecycle. Rill's [current implementation boundaries](../../architecture.md#implementation-boundaries) describe that change.
 
 ### 7.4 Five mechanisms worth studying next for Rill
 
@@ -305,14 +305,13 @@ In short, `pi-agent-core` is a loop library; Pi Durable is a runtime built aroun
 2. **Durable sleeps and signals with typed payloads** (`src/signals.ts:74-95`, `src/signals.ts:198-250`, `src/types.ts:715-725`): gives scheduled follow-ups and approval waits a stored, process-free waiting model, including duplicate and expiry rules.
 3. **Submission admission and `requestId` deduplication** (`src/harness/submissions.ts:209-238`): a precise pattern for preventing duplicate inputs and task starts across retries and restarts.
 4. **Ownership and structured waits** (`README.md:917-1006`, `test/harness-ownership.test.ts:199-238`): foreground/background boundaries, `allSettled`/`failFast`/`any`, and bottom-up abort are directly useful for Rill's background work and worklines.
-5. **Tool replay policy and parking** (`src/harness/tool.ts:228-235`, `src/harness/tool.ts:275-306`, `README.md:398-438`): tells a caller which tool calls can safely rerun after a crash and how to wait without holding a process; Rill should keep its own restricted tool dispatcher and add crash-safe idempotency only where the effect is understood.
+5. **Tool replay policy and parking** (`src/harness/tool.ts:228-235`, `src/harness/tool.ts:275-306`, `README.md:398-438`): tells a caller which tool calls can safely rerun after a crash and how to wait without holding a process; Rill registers its restricted tools as unsafe to replay and checks their effects separately.
 
 ## 8. Parts not suitable for Rill
 
 - **API changes.** The experimental API can change without notice. Check the public task and SQLite exports and rerun recovery tests after dependency changes.
 - **Storage without a single writer.** The package delegates cross-process exclusion to its caller. The [Rill adapter](../../architecture.md#storage-and-ownership) supplies that exclusion and states what survives a crash.
-- **The whole conversation and tool lifecycle.** Pi Durable's `NodeExecutionEnv` allows absolute paths and runs commands in a shell without Rill's per-turn workspace grants or Bubblewrap restrictions (`src/env/node.ts:73-86`, `src/tools/bash.ts`). Its built-in tools and extension registry are not Rill's restricted tools, trusted project-resource loader, or MCP allowlist. Replacing those with Durable's would remove safeguards Rill already tests; adding them back as hooks is possible but means duplicating Rill's policy layer.
-- **Compaction and prompt ownership.** Durable owns prompt sections, positional system entries, compaction selection, and provider requests. Rill has its own tested prompt builder, context budget checks, and compaction path; moving them into Durable would require rewriting the [architecture boundaries](../../architecture.md#implementation-boundaries) and revalidating the harness acceptance checks.
+- **Unrestricted built-in workspace tools.** Durable's `NodeExecutionEnv` allows absolute paths and commands outside Rill's per-turn workspace grants (`src/env/node.ts:73-86`, `src/tools/bash.ts`). Rill registers its existing restricted tools and keeps its resource loader and MCP allowlist.
 - **A broad dependency and coupling footprint.** Durable pulls Chord, pi-codemode, pi-images, photon, and diff into the dependency graph (`package.json:185-194`). Its 1.12.0 package is not a small task utility; Rill's current policy prefers not to add a large dependency merely to reduce code.
 - **Durable's non-goals do not match Rill's open problems.** The spec lists no cross-session rewindable documents, no automatic checkpoint heuristic, no CRDT/offline merge, no automatic corruption repair, and no forced termination of non-cooperative extension code (`docs/spec.md:7745-7761`). Rill's personal memory, correction/forgetting, and portable-file requirements would still need to be designed and built outside Durable.
 - **Batty's patching burden is a warning.** A serious consumer already patches `pi-durable` for external turns, code mode, replay policy, stream watchdogs, and compaction retention ([Batty patch notes](https://github.com/jeffton/batty/blob/6a77815d3c813217979d35aaa0a461b3ba015519/patches/README.md)). Adopting the package without those hooks would mean either carrying patches or waiting for upstream changes.

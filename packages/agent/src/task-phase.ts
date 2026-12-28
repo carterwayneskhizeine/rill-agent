@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
-import { defineDoc, defineSignal, defineTask, type TaskRuntime, type Tx } from "@earendil-works/pi-durable";
+import { defineDocFamily, defineSignal, defineTask, type PhaseHandler, type TaskRuntime, type Tx, type TaskId, type ConversationId } from "@earendil-works/pi-durable";
 import { bool } from "@earendil-works/pi-schema";
+import type { LaunchSettings, openConversations } from "./conversation.ts";
 import type { TurnEvent } from "./execute.ts";
-import { doubts, journal, repairResults, summary, validEvidence, verify,
+import { doubts, journal, summary, validEvidence, verify,
   type Attempt, type Evidence, type TaskInput } from "./task-evidence.ts";
 
 export type TaskGrants = {
@@ -22,41 +23,52 @@ export type Launch = {
   grants: TaskGrants;
   emit: (event: TurnEvent) => void;
   interrupt: AbortSignal;
-  check: () => void;
-  cancelled: () => boolean;
+  settings: LaunchSettings;
+  windowLimit?: number;
 };
 
 // Keep evidence available even when Durable retires the live checkpoint.
-export const EvidenceDoc = defineDoc<Evidence>({
-  kind: "rill.evidence", version: 1, scope: "session",
-  initial: () => ({ attempts: [] }),
+export const EvidenceDoc = defineDocFamily<Evidence, null>({
+  kind: "rill.evidence", version: 1, scope: "session", family: true,
+  initial: () => ({ attempts: [], conversation: 0 }),
   checkpointWhen: (_, __, info) => info.deltasSinceBase >= 16,
 });
 export const Continue = defineSignal({ name: "rill.continue", version: 1, schema: bool() });
-export type Checkpoint = { phase: "start" } | { phase: "recover"; key: string };
+export type Checkpoint = { phase: "start" | "recover"; key: string };
 type Runtime = TaskRuntime<TaskInput, Checkpoint, number, object>;
 
-async function record(tx: Tx, attempt: Attempt) {
+async function record(tx: Tx, id: TaskId, attempt: Attempt) {
   if (!validEvidence({ attempts: [attempt] })) throw new Error("Invalid task evidence.");
-  const doc = await tx.doc(EvidenceDoc);
+  const doc = await tx.doc(EvidenceDoc, String(id), null);
   doc.attempts[attempt.attempt - 1] = structuredClone(attempt);
 }
 
-export function definition(launch?: Launch) {
+type Conversations = Awaited<ReturnType<typeof openConversations>>;
+type Phase = PhaseHandler<TaskInput, Checkpoint, Checkpoint, number, object>;
+
+export function definition(conversations: () => Conversations, launches: ReadonlyMap<TaskId, Launch>) {
+  const run: Phase = async (task, runtime, ctx) => {
+    const doc = await runtime.snapshot(EvidenceDoc, String(runtime.taskId), ctx);
+    if (!doc?.conversation) throw new Error("Missing task conversation.");
+    const launch = launches.get(runtime.taskId);
+    if (!launch) {
+      // Opening the shared scheduler never restores a client's grants.
+      const key = randomUUID();
+      await runtime.commit(() => ({
+        status: "sleeping", checkpoint: { phase: task.state.checkpoint.phase, key },
+        signals: [Continue.key(key)],
+      }), ctx);
+      return;
+    }
+    await work(task.input, runtime, ctx, launch, structuredClone(doc.attempts), doc.conversation, conversations());
+  };
   return defineTask<TaskInput, Checkpoint, number>({
     name: "rill.task", version: 1,
-    initial: () => ({ phase: "start" }),
-    phases: {
-      start: (task, runtime, ctx) => work(task.input, runtime, ctx, launch, []),
-      recover: async (task, runtime, ctx) => {
-        const doc = await runtime.snapshot(EvidenceDoc, ctx);
-        if (!doc?.attempts.length) throw new Error("Missing recovery evidence.");
-        await work(task.input, runtime, ctx, launch, structuredClone(doc.attempts));
-      },
-    },
+    initial: () => ({ phase: "start", key: "start" }),
+    phases: { start: run, recover: run },
     abort: async (_, runtime, ctx) => {
       await runtime.commit(async tx => {
-        const doc = await tx.doc(EvidenceDoc);
+        const doc = await tx.doc(EvidenceDoc, String(runtime.taskId), null);
         const last = doc.attempts.at(-1);
         if (last && !last.outcome) {
           last.outcome = "cancelled";
@@ -87,141 +99,115 @@ function prompt(input: TaskInput, prior: Attempt[]) {
   return lines.join("\n");
 }
 
-async function work(input: TaskInput, runtime: Runtime, ctx: Context, launch: Launch | undefined, prior: Attempt[]) {
-  if (!launch) throw new Error("Task execution needs current permissions.");
+async function work(input: TaskInput, runtime: Runtime, ctx: Context, launch: Launch, prior: Attempt[],
+    conversationId: number, conversations: Conversations) {
   const { grants, emit } = launch;
-  const { prepareWorkspace, executeTurn } = await import("./execute.ts");
+  const { prepareWorkspace } = await import("./execute.ts");
+  const { readMcpConfig } = await import("./mcp.ts");
   const signal = AbortSignal.any([runtime.signal, launch.interrupt]);
-  const guard = () => {
-    signal.throwIfAborted();
-    launch.check();
-  };
+  const guard = () => signal.throwIfAborted();
   const location = { cwd: input.cwd, workspace: grants.workspace ?? undefined };
   let attempt = prior.at(-1);
   const finish = async (item: Attempt) => {
     const key = randomUUID();
+    const main = await conversations.harness.root(ctx);
     await runtime.commit(async tx => {
-      await record(tx, item);
       if (item.outcome === "passed") {
-        return { status: "terminal", outcome: { status: "completed", result: item.attempt } };
+        await main.admit(tx, { type: "write", requestId: `rill.result:${runtime.taskId}`,
+          entry: { kind: "rill.task-result", data: { task: runtime.taskId, conversation: conversationId,
+            attempt: item.attempt, outcome: item.outcome } } });
       }
-      return { status: "sleeping", checkpoint: { phase: "recover", key }, signals: [Continue.key(key)] };
+      await record(tx, runtime.taskId, item);
+      return item.outcome === "passed"
+        ? { status: "terminal", outcome: { status: "completed", result: item.attempt } }
+        : { status: "sleeping", checkpoint: { phase: "recover", key }, signals: [Continue.key(key)] };
     }, ctx);
   };
   try {
     guard();
-    let session: string | undefined;
+    const conversation = await conversations.harness.conversation(conversationId as ConversationId, ctx);
+    if (!conversation) throw new Error("The task conversation is missing.");
     if (attempt) {
-      const last = attempt;
-      const { withSessionRepair, hasSessionFile } = await import("./session.ts");
-      const done = await withSessionRepair(last.session, location, guard, async repair => {
+      const access = grants.workspace ? await prepareWorkspace(grants.workspace) : undefined;
+      try {
+        const passed = await verify(input, access?.root, attempt, signal, grants.write);
         guard();
-        const access = grants.workspace ? await prepareWorkspace(grants.workspace) : undefined;
-        try {
-          const passed = await verify(input, access?.root, last, signal, grants.write);
-          guard();
-          repair(repairResults(last));
-          const unresolved = doubts(last);
-          if (unresolved.length || last.outcome === "unknown") {
-            last.outcome = "unknown";
-            if (unresolved.length) last.reason = unresolved.join(" ");
-            if (!grants.acceptUnknown) return true;
-            for (const entry of [...last.effects, ...last.calls]) {
-              if (entry.outcome === "unknown") entry.accepted = true;
-            }
-          } else if (passed && (!last.outcome || last.outcome === "interrupted")) {
-            last.outcome = "passed";
-            last.reason = "verified after the process exited";
-            return true;
+        const unresolved = doubts(attempt);
+        if (unresolved.length || attempt.outcome === "unknown") {
+          attempt.outcome = "unknown";
+          if (unresolved.length) attempt.reason = unresolved.join(" ");
+          if (!grants.acceptUnknown) return await finish(attempt);
+          for (const entry of [...attempt.effects, ...attempt.calls]) {
+            if (entry.outcome === "unknown") entry.accepted = true;
           }
-          if (!last.outcome) {
-            last.outcome = "interrupted";
-            last.reason = "The attempt was interrupted and its check did not pass.";
-          }
-          return false;
-        } finally { await access?.root.close(); }
-      });
-      guard();
-      if (done) return await finish(last);
-      if (last.session && hasSessionFile(last.session, location)) session = last.session;
+        } else if (passed && (!attempt.outcome || attempt.outcome === "interrupted")) {
+          attempt.outcome = "passed";
+          attempt.reason = "Verified after the interruption.";
+          return await finish(attempt);
+        }
+        if (!attempt.outcome) {
+          attempt.outcome = "interrupted";
+          attempt.reason = "The attempt was interrupted and its check did not pass.";
+        }
+      } finally { await access?.root.close(); }
     }
 
     const item: Attempt = { attempt: prior.length + 1, started: new Date().toISOString(),
-      effects: [], calls: [], check: null, turn: null, ...(session ? { session } : {}) };
-    // Commit the recovery path BEFORE a model request. A restart never enters
-    // the middle of executeTurn, even when the process died inside a tool.
+      effects: [], calls: [], check: null, turn: null, session: String(conversation.id) };
     await runtime.commit(async tx => {
       guard();
-      if (attempt) await record(tx, attempt);
-      await record(tx, item);
+      if (attempt) await record(tx, runtime.taskId, attempt);
+      await record(tx, runtime.taskId, item);
       return { status: "running", checkpoint: { phase: "recover", key: randomUUID() } };
     }, ctx);
     attempt = item;
     const save = async () => {
       guard();
-      await runtime.commit(async tx => { await record(tx, item); return undefined; }, ctx);
+      await runtime.commit(async tx => { await record(tx, runtime.taskId, item); return undefined; }, ctx);
     };
-    const { piAdapter } = await import("../../ai/src/pi-model.ts");
-    const { readMcpConfig } = await import("./mcp.ts");
-    const { isBatchRefusal } = await import("./turn.ts");
     const { hooks, tools } = journal(item, prior, save, guard);
     const access = grants.workspace ? await prepareWorkspace(grants.workspace, grants.write, grants.commands, hooks) : undefined;
     try {
-      guard();
       let rejection: string | undefined;
-      let error: string | undefined;
-      await executeTurn(piAdapter(grants.thinking), {
-        model: grants.model, prompt: prompt(input, prior), signal, workspace: access,
-        mcp: readMcpConfig(grants.mcpConfig), trustProject: grants.trustProject,
-        session: {
-          cwd: input.cwd, id: session, useSavedModel: false, waitForLock: !!session,
-          beforeSessionWrite: guard, onOpen: async id => { item.session = id; await save(); guard(); },
-        },
-        toolJournal: tools,
-      }, event => {
-        if (event.type === "finish") {
-          item.turn = summary(event.report);
-          if (event.report.reason === "error") error = event.report.error ?? "unknown error";
-        }
-        if (event.type === "rejected") rejection = event.error;
-        emit(event);
-      });
+      let report;
+      try {
+        report = await conversations.run(conversation, {
+          ...location, prompt: prompt(input, prior), model: grants.model, thinking: grants.thinking,
+          write: grants.write, commands: grants.commands, trustProject: grants.trustProject,
+          mcp: readMcpConfig(grants.mcpConfig), settings: launch.settings, windowLimit: launch.windowLimit,
+        }, emit, signal, { journal: tools, hooks, requestId: `rill.attempt:${runtime.taskId}:${item.attempt}`, access });
+      } catch (error) { rejection = (error as Error).message; }
       guard();
+      if (report) item.turn = summary(report);
+      if (rejection) emit({ type: "rejected", error: rejection, exitCode: 1 });
       await save();
       const passed = await verify(input, access?.root, item, signal, false);
       guard();
       const unknown = doubts(item);
-      const detail = error ? " The turn ended with an error: " + error : "";
       if (unknown.length) {
         item.outcome = "unknown";
         item.reason = unknown.join(" ");
-      } else if (rejection || isBatchRefusal(error)) {
+      } else if (rejection || report?.error === "Call limit reached." ||
+          report?.error === "Repeated tool request." || report?.error === "Repeated tool call ID.") {
         item.outcome = "failed";
-        item.reason = rejection ?? error!;
+        item.reason = rejection ?? report?.error;
       } else if (!input.check) {
         item.outcome = "unverified";
-        item.reason = "No check is defined for this task, so the result was not verified." + detail;
+        item.reason = "No independent check is defined for this task.";
       } else {
         item.outcome = passed ? "passed" : "failed";
-        item.reason = passed ? "The turn ended and the task's check passed." : "The task's check did not pass." + detail;
+        item.reason = passed ? "The task's check passed." : "The task's check did not pass.";
       }
       await finish(item);
     } finally { await access?.root.close(); }
   } catch (error) {
-    // abortTask joins this phase. Let Durable signal it and run the abort
-    // handler instead of committing a competing result during cancellation.
-    if (launch.cancelled() && !runtime.signal.aborted) {
-      await new Promise(resolve => runtime.signal.addEventListener("abort", resolve, { once: true }));
-    }
     if (runtime.signal.aborted) throw error;
-    // A busy transcript or failed setup cannot authorize another turn.
-    // Preserve unresolved effects and park until an explicit resume.
     if (!attempt) {
       if (!signal.aborted) throw error;
       attempt = { attempt: 1, started: new Date().toISOString(), effects: [], calls: [], check: null, turn: null };
     }
     if (attempt.outcome !== "unknown") attempt.outcome = "interrupted";
-    attempt.reason = signal.aborted ? "The turn was interrupted." : "Could not finish the task. Check the workspace and linked session.";
+    attempt.reason = signal.aborted ? "The turn was interrupted." : "Could not finish the task. Check the workspace.";
     await finish(attempt);
   }
 }

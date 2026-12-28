@@ -17,7 +17,10 @@ const goal = "Create the file checklist.md in the workspace. Its content must be
 
 test("a saved file task completes with the real model and an --expect check", { skip: !process.env.OPENCODE_GO_API_KEY }, t => {
   const home = mkdtempSync(join(tmpdir(), "rill-task-live-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  t.after(() => {
+    spawnSync(launcher, ["runtime", "stop"], { env: { HOME: home, PATH: process.env.PATH }, timeout: 5000 });
+    rmSync(home, { recursive: true, force: true });
+  });
   const work = join(home, "work");
   mkdirSync(work);
   const content = "prepare\nverify\ndone\n";

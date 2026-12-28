@@ -27,7 +27,7 @@ function textOf(content: string | readonly { type: string; text?: string }[]) {
 }
 
 function turnEntries(run: ReturnType<typeof terminal>, id: string) {
-  return run.entries(id).flatMap(entry => entry.customType === "rill.turn" ? [entry.data] : []);
+  return run.turns(id);
 }
 
 test("OpenCode Go chat reads synthetic notes and recalls their values across a restart", { timeout: 180_000 }, async t => {
@@ -75,8 +75,8 @@ test("OpenCode Go chat reads synthetic notes and recalls their values across a r
   await resumed.waitFor(/Terminal restored, exit 0/);
 
   const entries = run.entries(id);
-  const turns = entries.filter(entry => entry.customType === "rill.turn");
-  assert.deepEqual(turns.map(entry => entry.data.reason), ["stop", "stop", "stop", "stop"]);
+  const turns = run.turns(id);
+  assert.deepEqual(turns.map(turn => turn.reason), ["stop", "stop", "stop", "stop"]);
   const messages = entries.flatMap(entry => entry.type === "message" ? [entry.message] : []);
   const model = messages.filter(message => message.role === "assistant");
   const tools = messages.filter(message => message.role === "toolResult");
@@ -85,7 +85,7 @@ test("OpenCode Go chat reads synthetic notes and recalls their values across a r
   const calls = model.flatMap(message => message.content).filter(part => part.type === "toolCall");
   assert.deepEqual(calls.map(call => call.id), tools.map(tool => tool.toolCallId));
   assert.deepEqual(calls.map(call => call.arguments.path), ["release.md", "team.md"]);
-  assert.equal(run.sessionFiles().length, 1);
+  assert.equal(run.conversationIds().length, 1);
   assert.equal(existsSync(join(run.home, ".pi")), false);
   if (tracer) {
     for (const name of ["start.trace", "resume.trace"]) {
@@ -94,7 +94,7 @@ test("OpenCode Go chat reads synthetic notes and recalls their values across a r
   }
   t.diagnostic(JSON.stringify({
     model: opencode, turns: turns.length, modelCalls: model.length, reads: tools.length,
-    tokens: turns.map(entry => entry.data.usage.total), tracedProcesses: tracer ? 2 : 0,
+    tokens: turns.map(turn => turn.usage.total), tracedProcesses: tracer ? 2 : 0,
     elapsedMs: Math.round(performance.now() - start),
   }));
 });
@@ -143,7 +143,7 @@ console.log('check-ok');
     /Suggested next message · Tab accept[\s\S]*?\n[^\n]*› ([^\n]+)/);
   assert.ok(suggestionMatch, suggestionScreen);
   const suggestionText = suggestionMatch[1].trim();
-  const id = run.sessionFiles()[0].slice(-42, -6);
+  const id = run.conversationIds()[0];
   assert.equal(turnEntries(run, id).length, 1);
 
   pane.keys("Tab");
@@ -237,7 +237,7 @@ console.log('check-ok');
     }
   }
   assert.equal(existsSync(join(run.home, ".pi")), false);
-  assert.equal(run.sessionFiles().length, 1);
+  assert.equal(run.conversationIds().length, 1);
   if (tracer) {
     for (const name of ["work.trace", "resume.trace"]) {
       assert.doesNotMatch(readFileSync(join(run.home, name), "utf8"), /\/\.pi(?:\/|")|\/bin\/pi"/);

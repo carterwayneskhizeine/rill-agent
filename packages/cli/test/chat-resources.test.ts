@@ -133,7 +133,7 @@ test("chat shows instructions and Skill sources, selects manually, refreshes edi
   assert.match(logged[0].system, /<name>alpha<\/name>[\s\S]*<name>beta<\/name>[\s\S]*<name>user-skill<\/name>/);
   assert.doesNotMatch(logged[0].system, /BODY_ALPHA|BODY_BETA|BODY_USER/);
   assert.doesNotMatch(pane.screen(), /Tool skill/);
-  const firstId = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
+  const firstId = sessionId(await pane.status(/Session: [1-9][0-9]*/));
   assert.ok(firstId);
 
   writeFileSync(join(run.workspace, "AGENTS.md"), "RULE_BETA_UPDATED\n");
@@ -182,7 +182,7 @@ test("chat shows instructions and Skill sources, selects manually, refreshes edi
   pane.send("PLAIN 2");
   await pane.waitFor(/ACK PLAIN 2/);
   await pane.waitFor(/Ready/);
-  const secondId = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
+  const secondId = sessionId(await pane.status(/Session: [1-9][0-9]*/));
   assert.ok(secondId && secondId !== firstId);
   logged = run.requests();
   assert.equal(logged.length, 3);
@@ -224,7 +224,7 @@ test("chat auto-selects a Skill, replays its loaded detail and loads no body on 
   assert.doesNotMatch(logged[1].system, /BODY_ALPHA|BODY_BETA/);
   assert.match(JSON.stringify(logged[1].messages), /BODY_ALPHA/);
   assert.doesNotMatch(JSON.stringify(logged), /BODY_BETA/);
-  const id = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
+  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
   assert.ok(id);
   const entries = run.entries(id);
   const toolResults = entries.flatMap(entry => entry.type === "message" && entry.message.role === "toolResult"
@@ -247,9 +247,7 @@ test("chat auto-selects a Skill, replays its loaded detail and loads no body on 
   assert.match(logged[2].system, /<name>alpha<\/name>/);
   assert.doesNotMatch(JSON.stringify(logged[2].messages), /BODY_ALPHA/);
   assert.match(JSON.stringify(logged[2].messages), /earlier turn/i);
-  const saved = run.entries(id);
-  const lastTurn = saved.findLast(entry => entry.customType === "rill.turn");
-  assert.equal(lastTurn.data.toolCalls, 0);
+  assert.equal(run.turns(id).at(-1)?.toolCalls, 0);
   resumed.send("/exit");
   await resumed.waitFor(/Terminal restored, exit 0/);
 });
@@ -295,10 +293,10 @@ test("chat cancels a manually selected Skill turn without keeping the Skill or p
   await pane.waitFor(/Turn cancelled\.[\s\S]*Ready/);
   const logged = await waitForRequests(run, list => list.length >= 1);
   assert.match(logged[0].system, /RULE_ALPHA[\s\S]*BODY_ALPHA/);
-  const id = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
+  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
   assert.ok(id);
   const saved = run.entries(id);
-  assert.ok(saved.some(entry => entry.customType === "rill.turn" && entry.data.reason === "aborted"));
+  assert.ok(run.turns(id).some(turn => turn.reason === "aborted"));
   assert.doesNotMatch(JSON.stringify(saved), /RULE_ALPHA|BODY_ALPHA/);
   pane.send("PLAIN");
   await pane.waitFor(/ACK PLAIN/);
@@ -321,7 +319,7 @@ test("chat compaction keeps current instructions and selected Skill body in the 
   pane.send("FILL " + "a".repeat(1600));
   await pane.waitFor(/ACK_FILL/);
   await pane.waitFor(/Ready/);
-  const id = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
+  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
   assert.ok(id);
   pane.send("/skill alpha");
   await pane.status(/Selected Skill: alpha/);

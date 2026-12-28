@@ -19,7 +19,10 @@ function stopped(home: string) {
 function setup(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "rill-mcp-"));
   symlinkSync(process.execPath, join(home, "node"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  t.after(() => {
+    spawnSync(launcher, ["runtime", "stop"], { env: { HOME: home, PATH: home + ":/usr/bin:/bin" }, timeout: 5000 });
+    rmSync(home, { recursive: true, force: true });
+  });
   const config = join(home, "mcp.json");
   const run = (prompt: string, code = 0, args: string[] = [], enabled = true, window?: string) => {
     const result = spawnSync(launcher, ["model", "--model", deepseek, ...(enabled ? ["--mcp-config", config] : []),

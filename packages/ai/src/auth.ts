@@ -12,7 +12,7 @@ type Keys = Map<string, unknown>;
 
 export function checkWorkspace(path: string) {
   const directory = join(realpathSync(homedir()), ".rill");
-  if (directory === path || directory.startsWith(path.endsWith(sep) ? path : path + sep)) {
+  if (directory === path || directory.startsWith(path.endsWith(sep) ? path : path + sep) || path.startsWith(directory + sep)) {
     throw new Error("Keep ~/.rill outside the workspace.");
   }
 }
@@ -108,15 +108,15 @@ export function updateKey(provider: string, value?: string) {
   });
 }
 
-function resolveKey(provider: string, keys: Keys) {
+function resolveKey(provider: string, keys: Keys, launchKey?: string) {
   const variable = provider.toUpperCase().replace(/-/g, "_") + "_API_KEY";
   const local = key(keys.get(provider));
-  const environment = key(process.env[variable]?.trim());
+  const environment = key((launchKey ?? process.env[variable])?.trim());
   return { apiKey: local ?? environment, variable, source: local ? "local" : environment ? variable : undefined };
 }
 
-export function credential(provider: string) {
-  return resolveKey(provider, store());
+export function credential(provider: string, launchKey?: string) {
+  return resolveKey(provider, store(), launchKey);
 }
 
 export function sources(providers: string[]) {

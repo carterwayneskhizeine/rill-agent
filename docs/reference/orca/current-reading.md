@@ -232,7 +232,7 @@ Pi Durable and Batty put the durable boundary inside the harness: commits, check
 
 ### Pi-specific conclusion
 
-For Rill today, the Pi findings are a reminder of two different integration shapes. Rill already imports Pi's libraries in-process for model access, agent loop, sessions, tools, and TUI; that is the [implementation boundary](../../architecture.md#implementation-boundaries). Orca instead runs Pi as an external RPC CLI and adds coordination/proof around it. If Rill later delegates coding work to an external Pi or OMP process, Orca's RPC handshake, session-file import, managed-extension constraints, and relay behavior are useful reference points; if Rill stays with its own harness, Pi Durable's in-process durable task model is the closer candidate for background execution. The Phase 3 roadmap does not require either a Pi RPC relay or a desktop workspace, and this reading does not change that choice.
+For Rill today, the Pi findings are a reminder of two different integration shapes. Rill already imports Pi's libraries in-process for model access, agent loop, sessions, tools, and TUI; that is the [implementation boundary](../../architecture.md#implementation-boundaries). Orca instead runs Pi as an external RPC CLI and adds coordination/proof around it. If Rill later delegates coding work to an external Pi or OMP process, Orca's RPC handshake, session-file import, managed-extension constraints, and relay behavior are useful reference points; if Rill stays with its own harness, Pi Durable already supplies the local runtime on which Rill can build background execution. The Phase 3 roadmap does not require either a Pi RPC relay or a desktop workspace, and this reading does not change that choice.
 
 ## 7. Questions to test
 

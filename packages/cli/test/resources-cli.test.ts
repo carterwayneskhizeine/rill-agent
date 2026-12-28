@@ -1,6 +1,7 @@
+import { storedEntries } from "./runtime-records.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -21,7 +22,10 @@ function tree(t: TestContext): Tree {
   const workspace = join(home, "work");
   mkdirSync(workspace, { recursive: true });
   symlinkSync(process.execPath, join(home, "node"));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  t.after(() => {
+    spawnSync(rill, ["runtime", "stop"], { env: { HOME: home, PATH: home + ":/usr/bin:/bin" }, timeout: 5000 });
+    rmSync(base, { recursive: true, force: true });
+  });
   return { base, home, workspace };
 }
 
@@ -51,10 +55,7 @@ function requests(run: Tree): any[] {
 }
 
 function sessionText(run: Tree) {
-  const dir = join(run.home, ".rill", "sessions");
-  if (!existsSync(dir)) return "";
-  return readdirSync(dir).filter(name => name.endsWith(".jsonl"))
-    .map(name => readFileSync(join(dir, name), "utf8")).join("\n");
+  return JSON.stringify(storedEntries(run.home));
 }
 
 function baseEnv(run: Tree, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {

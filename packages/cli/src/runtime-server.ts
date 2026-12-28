@@ -1,0 +1,198 @@
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { createRegistry, defineExtension, type TaskId } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { spawn } from "node:child_process";
+import { closeSync, constants, fstatSync, lstatSync, openSync, unlinkSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { pathToFileURL } from "node:url";
+import { createInterface } from "node:readline";
+import { openConversations } from "../../agent/src/conversation.ts";
+import { definition, type Launch } from "../../agent/src/task-phase.ts";
+import { taskCommands } from "../../agent/src/task.ts";
+import { TaskStoreError } from "../../agent/src/task-evidence.ts";
+import type { TurnEvent } from "../../agent/src/execute.ts";
+import { runtimePaths } from "./runtime-path.ts";
+
+export async function openRuntime(database: string) {
+  const registry = createRegistry();
+  const launches = new Map<TaskId, Launch>();
+  let conversations: Awaited<ReturnType<typeof openConversations>>;
+  const task = definition(() => conversations, launches);
+  registry.install(defineExtension({ name: "rill-tasks", tasks: [task] }));
+  const storage = await openNodeSqliteStorage(database);
+  conversations = await openConversations(storage, registry);
+  const { harness } = conversations;
+  try {
+    await harness.root(ctx);
+    const recovery = await harness.inspect(ctx);
+    // An interrupted interactive or worker turn lost its live capabilities.
+    // Abort those native runs before accepting requests. The task phase retains
+    // its evidence and waits for an explicit launch with fresh grants.
+    const ids = new Set(recovery.tasks.map(item => item.record).filter(task => task.kind.startsWith("pi.")).map(task => task.conversationId));
+    await Promise.all([...ids].map(async id => (await harness.conversation(id, ctx))?.abort(ctx)));
+    for (const pending of recovery.submissions) {
+      if (pending.type !== "input" || pending.entry === undefined) continue;
+      const receipt = await (await harness.submission(pending.id, ctx))?.status(ctx);
+      if (receipt?.status !== "unanswered") continue;
+      const conversation = await harness.conversation(pending.conversationId, ctx);
+      await conversation?.submit({ type: "write", entry: { kind: "rill.context",
+        edits: [{ target: pending.entry, action: "omit" }] } }, ctx);
+    }
+    harness.resume();
+    return { conversations, tasks: taskCommands(conversations, task, launches) };
+  } catch (error) {
+    await harness.close(ctx);
+    throw error;
+  }
+}
+
+export type Runtime = Awaited<ReturnType<typeof openRuntime>>;
+type Signal = AbortSignal;
+type Emit = (event: TurnEvent) => void;
+export function operations(runtime: Runtime, signal: Signal, emit: Emit) {
+  const { conversations, tasks } = runtime;
+  return {
+    list: conversations.list,
+    read: async (id: string, location: Parameters<typeof conversations.find>[1]) =>
+      conversations.view(await conversations.find(id, location)),
+    main: async (location: Parameters<typeof conversations.open>[0]) =>
+      conversations.view(await conversations.open(location, false)),
+    turn: async (request: Parameters<typeof conversations.run>[1]) => {
+      const conversation = request.id
+        ? await conversations.find(request.id, request)
+        : await conversations.open(request, request.fresh ?? false);
+      await conversations.run(conversation, request, emit, signal);
+    },
+    createTask: tasks.createTask,
+    listTasks: tasks.listTasks,
+    readTask: tasks.readTask,
+    cancelTask: tasks.cancelTask,
+    runTask: (id: string, grants: Parameters<typeof tasks.runTask>[1],
+        settings: Launch["settings"], windowLimit?: number) =>
+      tasks.runTask(id, grants, emit, signal, settings, windowLimit),
+  };
+}
+
+export type Operations = ReturnType<typeof operations>;
+const maxPacket = 8 * 1024 * 1024;
+
+async function serve() {
+  process.umask(0o077);
+  const paths = runtimePaths();
+  const stopping = new Set<Socket>();
+  let closed = false;
+  const fd = openSync(paths.lock, constants.O_CREAT | constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || stat.mode & 0o077) {
+      throw new Error("Use a private runtime lock file without links.");
+    }
+    const locked = await new Promise<number | null>(resolve => {
+      const helper = spawn("/usr/bin/flock", ["-n", "3"], { stdio: ["ignore", "ignore", "ignore", fd] });
+      helper.once("error", () => resolve(null));
+      helper.once("close", resolve);
+    });
+    if (locked === 1) return;
+    if (locked !== 0) throw new Error("The runtime requires Linux util-linux flock.");
+    for (const file of [paths.database, ...["-wal", "-shm", "-journal"].map(suffix => paths.database + suffix)]) {
+      const info = lstatSync(file, { throwIfNoEntry: false });
+      if (info && (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.() || info.mode & 0o077)) {
+        throw new Error("Use private runtime database files without links.");
+      }
+    }
+    const stale = lstatSync(paths.socket, { throwIfNoEntry: false });
+    if (stale) {
+      if (!stale.isSocket() || stale.uid !== process.getuid?.()) throw new Error("The runtime socket path is occupied.");
+      unlinkSync(paths.socket);
+    }
+    const runtime = await openRuntime(paths.database);
+    const sockets = new Set<Socket>();
+    const pending = new Set<Promise<void>>();
+    const shutdown = Promise.withResolvers<void>();
+    const stop = () => shutdown.resolve();
+    const server = createServer(socket => {
+      sockets.add(socket);
+      const controller = new AbortController();
+      socket.on("error", () => socket.destroy());
+      socket.on("close", () => {
+        sockets.delete(socket);
+        controller.abort();
+      });
+      socket.setEncoding("utf8");
+      const lines = createInterface({ input: socket, crlfDelay: Infinity });
+      let admitted = false;
+      let size = 0;
+      const send = (message: unknown) => {
+        if (socket.destroyed || socket.writableEnded) return;
+        if (socket.writableLength > maxPacket) socket.destroy();
+        else socket.write(JSON.stringify(message) + "\n");
+      };
+      socket.on("data", (chunk: string) => {
+        size += Buffer.byteLength(chunk);
+        if (size > maxPacket) socket.destroy();
+      });
+      lines.on("line", line => {
+        if (Buffer.byteLength(line) > maxPacket || socket.destroyed) return socket.destroy();
+        if (admitted) {
+          if (line === "cancel") controller.abort();
+          else socket.destroy();
+          return;
+        }
+        admitted = true;
+        const work = (async () => {
+          try {
+            const { op, args } = JSON.parse(line);
+            if (op === "stop") {
+              stopping.add(socket);
+              sockets.delete(socket);
+              stop();
+              return;
+            }
+            const api = operations(runtime, controller.signal, event => send({ event }));
+            if (typeof op !== "string" || !Object.hasOwn(api, op) || !Array.isArray(args)) throw new Error("Unknown runtime request.");
+            const method = api[op as keyof Operations] as (...args: unknown[]) => unknown;
+            const result = await method(...args);
+            send({ result: result ?? null });
+          } catch (error) {
+            send({ error: (error as Error).message ?? "The runtime request failed.",
+              kind: error instanceof TaskStoreError ? error.kind : undefined });
+          } finally {
+            if (!socket.writableEnded && !stopping.has(socket)) socket.end();
+            lines.close();
+          }
+        })();
+        pending.add(work);
+        void work.finally(() => pending.delete(work));
+      });
+    });
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(paths.socket, resolve);
+      });
+      await shutdown.promise;
+    } finally {
+      server.close();
+      for (const socket of sockets) socket.destroy();
+      await Promise.allSettled([...pending]);
+      await runtime.conversations.harness.close(ctx);
+      closed = true;
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+    }
+  } finally {
+    closeSync(fd);
+    for (const socket of stopping) socket.end(JSON.stringify(closed ? { result: true } :
+      { error: "The runtime could not close cleanly." }) + "\n");
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try { await serve(); }
+  catch (error) {
+    console.error("Cannot start Rill runtime. " + (error as Error).message);
+    process.exitCode = 1;
+  }
+}

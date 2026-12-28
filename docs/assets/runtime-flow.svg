@@ -1,107 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1240" width="960" height="1240" role="img" aria-labelledby="title desc">
-  <title id="title">A shared turn in the Rill terminal</title>
-  <desc id="desc">Chat, model and task commands share a turn. Pi Durable owns the saved task. Rill checks the current files and repairs interrupted sessions. Rill locks a saved session and reads fresh history, reloads trusted project instructions and Skill metadata for the current turn, discovers allowed MCP tools from a trusted local server over stdio, checks each request, compacts when needed, and pairs tool calls with results. Rill saves the outcome and releases the lock before either client reports completion. After a successful chat turn, an optional suggestion uses one separate model request without tools or a saved session entry.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="title desc">
+  <title id="title">Rill shared runtime</title>
+  <desc id="desc">Saved terminal commands connect to one local Rill runtime through a private Unix socket. One Pi Durable Harness holds a main conversation, separate worker conversations, persistent tasks, submissions and documents in runtime.sqlite. A one-shot model command uses an in-memory Harness.</desc>
   <defs>
-    <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#46607a"/></marker>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0 0L8 4L0 8Z" fill="#385b76"/>
+    </marker>
     <style>
-      text { font: 16px sans-serif; fill: #304965; text-anchor: middle }
-      .head { font: bold 18px sans-serif; fill: #102f49 }
-      .label { font: bold 14px sans-serif }
-      path.join, path.flow { fill: none; stroke: #46607a; stroke-width: 2 }
-      path.flow { marker-end: url(#arrow) }
+      text { font: 16px sans-serif; fill: #17334a; text-anchor: middle }
+      .heading { font: bold 22px sans-serif }
+      .label { font: bold 17px sans-serif }
+      .arrow { fill: none; stroke: #385b76; stroke-width: 2; marker-end: url(#arrow) }
+      .line { fill: none; stroke: #385b76; stroke-width: 2 }
     </style>
   </defs>
-  <rect width="960" height="1240" rx="16" fill="#f7fafc"/>
-  <text x="480" y="35" class="head">A shared turn in the Rill terminal</text>
-
-  <rect x="88" y="56" width="342" height="65" rx="12" fill="#dcecfb"/>
-  <text x="259" y="82" class="head">rill model</text>
-  <text x="259" y="105">One prompt from arguments or stdin</text>
-  <rect x="530" y="56" width="342" height="65" rx="12" fill="#dcecfb"/>
-  <text x="701" y="82" class="head">rill chat</text>
-  <text x="701" y="105">One prompt from the interactive editor</text>
-
-  <rect x="98" y="158" width="764" height="89" rx="12" fill="#e1edfc"/>
-  <text x="480" y="186" class="head">Open the turn</text>
-  <text x="480" y="211">Lock a saved session, load history and apply current tool grants.</text>
-  <text x="480" y="232">Load the model, trusted rules and Skills. Connect and list allowed MCP tools if configured.</text>
-  <path class="join" d="M259 121V139H701V121"/>
-  <path class="flow" d="M480 139V155"/>
-
-  <rect x="102" y="290" width="438" height="79" rx="12" fill="#e1edfc"/>
-  <text x="321" y="319" class="head">Check the request budget</text>
-  <text x="321" y="346">Count rules, tools, history and this turn.</text>
-  <rect x="650" y="277" width="275" height="100" rx="12" fill="#eee7fc"/>
-  <text x="787" y="306" class="head">Compact once</text>
-  <text x="787" y="331">Summarize earlier turns.</text>
-  <text x="787" y="354">Save it if the request fits.</text>
-  <path class="flow" d="M480 247V269H321V287"/>
-  <path class="flow" d="M540 316H647"/>
-  <text x="595" y="304" class="label">Over limit</text>
-  <path class="flow" d="M650 350H543"/>
-  <text x="595" y="341" class="label">Recheck</text>
-
-  <rect x="102" y="416" width="438" height="80" rx="12" fill="#e1edfc"/>
-  <text x="321" y="448" class="head">Stream the reply through Pi AI</text>
-  <text x="321" y="474">Wait for a complete tool request before checking it.</text>
-  <path class="flow" d="M321 369V413"/>
-  <text x="345" y="395" class="label">Fits</text>
-
-  <rect x="102" y="553" width="438" height="93" rx="12" fill="#d2f3ee"/>
-  <text x="321" y="583" class="head">Check and run the tool batch</text>
-  <text x="321" y="608">Run authorized calls in order. Pair each call with</text>
-  <text x="321" y="630">a result, refusal or failure.</text>
-  <path class="flow" d="M321 496V550"/>
-  <text x="369" y="530" class="label">Tool calls</text>
-  <path class="flow" d="M102 600H55V331H99"/>
-  <text transform="translate(42 471) rotate(-90)" class="label">Paired results</text>
-
-  <rect x="610" y="553" width="315" height="93" rx="12" fill="#fceac9"/>
-  <text x="767" y="583" class="head">Finish the turn</text>
-  <text x="767" y="608">Close MCP, save the outcome</text>
-  <text x="767" y="630">and release the session lock.</text>
-  <path class="flow" d="M540 454H767V550"/>
-  <text x="653" y="442" class="label">Answer or stop</text>
-
-  <path class="flow" d="M230 646V710"/>
-  <text x="324" y="683" class="label">Allowed MCP call</text>
-  <rect x="86" y="713" width="325" height="105" rx="12" fill="#d2f3ee"/>
-  <text x="248" y="742" class="head">Rill adapter and Pi client</text>
-  <text x="248" y="768">Map alias to server tool name.</text>
-  <text x="248" y="792">Limit text and pair the result.</text>
-  <rect x="571" y="713" width="354" height="105" rx="12" fill="#fceac9"/>
-  <text x="748" y="742" class="head">Trusted local MCP server</text>
-  <text x="748" y="768">Run the operation as the user,</text>
-  <text x="748" y="792">outside the workspace sandbox.</text>
-  <path class="flow" d="M411 748H568"/>
-  <text x="490" y="737" class="label">stdin · tools/call</text>
-  <path class="flow" d="M571 789H414"/>
-  <text x="490" y="779" class="label">stdout · reply</text>
-  <path class="join" d="M86 768H55V600"/>
-  <circle cx="55" cy="600" r="4" fill="#46607a"/>
-  <text x="480" y="846" class="label">A lost reply stops the turn. Check for side effects before trying again.</text>
-  <path d="M32 866H928" stroke="#becddd"/>
-  <text x="480" y="893" class="head">All clients receive the same turn events.</text>
-  <text x="480" y="919">The single-turn client writes to streams. Chat updates the transcript and footer.</text>
-  <text x="480" y="945">An optional chat suggestion uses one separate request and never changes the saved session.</text>
-  <path d="M32 970H928" stroke="#becddd"/>
-  <text x="480" y="999" class="head">Saved tasks · one writer per SQLite database</text>
-  <rect x="24" y="1022" width="253" height="96" rx="12" fill="#dcecfb"/>
-  <text x="150" y="1050" class="head">rill task</text>
-  <text x="150" y="1075">Create once by request ID.</text>
-  <text x="150" y="1098">Run or resume with grants.</text>
-  <path class="flow" d="M277 1070H332"/>
-  <rect x="336" y="1022" width="288" height="96" rx="12" fill="#e2e8ff"/>
-  <text x="480" y="1050" class="head">Pi Durable</text>
-  <text x="480" y="1075">Reserve the task and save</text>
-  <text x="480" y="1098">the recovery checkpoint.</text>
-  <path class="flow" d="M624 1070H679"/>
-  <rect x="683" y="1022" width="253" height="96" rx="12" fill="#d2f3ee"/>
-  <text x="809" y="1050" class="head">Rill</text>
-  <text x="809" y="1075">Verify prior effects first.</text>
-  <text x="809" y="1098">Use the shared turn if needed.</text>
-  <path class="flow" d="M809 1118V1140H480V1154"/>
-  <rect x="86" y="1158" width="788" height="61" rx="12" fill="#fceac9"/>
-  <text x="480" y="1183" class="head">Rill checks files and command results. Durable commits the decision.</text>
-  <text x="480" y="1206">Complete on proof · Wait for explicit resume on uncertainty or failure · Abort on cancellation</text>
+  <rect width="960" height="540" rx="18" fill="#f6fafc"/>
+  <text x="480" y="42" class="heading">Rill shared runtime</text>
+  <rect x="230" y="63" width="500" height="52" rx="9" fill="#dceafa"/>
+  <text x="480" y="96" class="label">rill chat · rill model with a saved session · rill task</text>
+  <path d="M480 115V150" class="arrow"/>
+  <text x="558" y="138">Private Unix socket</text>
+  <rect x="230" y="152" width="500" height="62" rx="9" fill="#dceafa"/>
+  <text x="480" y="177" class="label">One Rill runtime process</text>
+  <text x="480" y="198">Current permissions, tools, model access and result checks</text>
+  <path d="M480 214V242" class="arrow"/>
+  <rect x="230" y="245" width="500" height="62" rx="9" fill="#d9ede8"/>
+  <text x="480" y="270" class="label">Pi Durable Harness</text>
+  <text x="480" y="291">Conversation loop, tool tasks, recovery and scheduling</text>
+  <path d="M480 307V335" class="arrow"/>
+  <rect x="230" y="338" width="500" height="48" rx="9" fill="#e6e2f4"/>
+  <text x="480" y="368" class="label">~/.rill/runtime.sqlite</text>
+  <path d="M480 386V408 M109 408H851 M109 408V426 M295 408V426 M480 408V426 M665 408V426 M851 408V426" class="line"/>
+  <g fill="#e6e2f4">
+    <rect x="25" y="426" width="168" height="57" rx="9"/>
+    <rect x="211" y="426" width="168" height="57" rx="9"/>
+    <rect x="396" y="426" width="168" height="57" rx="9"/>
+    <rect x="581" y="426" width="168" height="57" rx="9"/>
+    <rect x="767" y="426" width="168" height="57" rx="9"/>
+  </g>
+  <text x="109" y="450">Main</text><text x="109" y="470">conversation</text>
+  <text x="295" y="450">Independent worker</text><text x="295" y="470">conversations</text>
+  <text x="480" y="460">Persistent tasks</text>
+  <text x="665" y="450">Submissions</text><text x="665" y="470">and results</text>
+  <text x="851" y="460">Durable documents</text>
+  <text x="480" y="516">A one-shot rill model turn uses the same Harness in memory.</text>
 </svg>

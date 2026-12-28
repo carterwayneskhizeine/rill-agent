@@ -55,7 +55,7 @@ Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#prov
 /path/to/rill-agent/rill chat --workspace /path/to/project --allow-write --allow-bash 'node check.mjs'
 ```
 
-Chat saves the conversation automatically. The workspace's resolved directory identifies its conversations, even when you launch Rill elsewhere. Chat can also open a `rill model` session created while running from that directory. The startup screen shows the terminal Rill mark based on [the logo](assets/rill-logo.svg), the package version and common shortcuts. It collapses to a compact line in a narrow terminal and drops color when `NO_COLOR` is set or `TERM=dumb`. A saved conversation opens with the active history, including any compaction summary; the session file keeps the original entries.
+Chat opens the workspace's default saved conversation automatically. The first workspace uses the main conversation. Chat can open a saved `rill model` conversation created from the same directory with the same workspace. The startup screen shows the terminal Rill mark based on [the logo](assets/rill-logo.svg), the package version and common shortcuts. It collapses to a compact line in a narrow terminal and drops color when `NO_COLOR` is set or `TERM=dumb`. A saved conversation opens with the active history, including any compaction summary; the shared database keeps the original entries.
 
 Chat grants `echo` and `read` in the directory you explicitly select. `--allow-write` adds `write` and `edit`. Each repeatable `--allow-bash COMMAND` adds one exact command. These are the same tools and [workspace restrictions](#workspace-tools) as `rill model`. Workspace access starts read-only. A launch grants access for that process only: a resumed conversation never restores earlier grants, so supply the flags again when you want them. Below 60 columns the header uses the compact logo. Chat wraps each user message inside a white band with black text or uses a plain margin when color is disabled. The block has one blank row above and below the text.
 
@@ -67,7 +67,7 @@ The footer shows the workspace with home shortened to `~`, the git branch or det
 
 Use `/status` for the full session and provider/model IDs, supported reasoning levels, exact Bash grants, tools, context-window and input-budget percentages, last-turn tokens and elapsed time, suggestion state, project-instruction source, Skill count and selection, and MCP connection state. Turn speed appears after a normal one-request turn with no tool calls. Context estimates update after compaction, model selection and session restore.
 
-Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multiline text as usual, and use Up in the empty editor to recall a prompt from this conversation. Tab accepts a visible suggested next message when the editor is empty; otherwise it completes a slash command or belongs to the focused selector. Press Esc or Ctrl+C to cancel an active turn. The editor waits until Rill has saved the outcome and released the session lock. Ctrl+C at idle leaves chat open and shows a reminder to use `/exit`. Keep an eye on tool outcomes and turn failures as well as the streamed Markdown reply.
+Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multiline text as usual, and use Up in the empty editor to recall a prompt from this conversation. Tab accepts a visible suggested next message when the editor is empty; otherwise it completes a slash command or belongs to the focused selector. Press Esc or Ctrl+C to cancel an active turn. The editor waits until Rill has saved the outcome and settled the turn. Ctrl+C at idle leaves chat open and shows a reminder to use `/exit`. Keep an eye on tool outcomes and turn failures as well as the streamed Markdown reply.
 
 | Command | Action |
 |---|---|
@@ -85,11 +85,11 @@ Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multi
 | `/help` | Show commands and editing keys. |
 | `/exit` | Exit chat and restore terminal modes. |
 
-Type `/` for command suggestions. Use Esc to close a selector. If another process holds the session lock, wait for its turn to finish and submit your draft again. If another process changed the saved provider, use `/resume` to inspect that conversation and its model before sending again.
+Type `/` for command suggestions. Use Esc to close a selector. If another client is using the conversation, wait for its turn to finish and submit your draft again. If another process changed the saved provider, use `/resume` to inspect that conversation and its model before sending again.
 
 ### Suggested next messages
 
-Suggested next messages are on by default. After a turn that ends normally with no failed or denied tools, chat may make one additional request with the selected model. It sends the last three turns of user and assistant text only: no system prompt, file contents, tools or tool output. The request is bounded to about 1,800 input tokens and 1,024 output tokens, and stops after 6 seconds or when the turn, session, model or process changes. It starts only after the turn has saved its outcome and released the session lock, so it does not block typing or the next turn.
+Suggested next messages are on by default. After a turn that ends normally with no failed or denied tools, chat may make one additional request with the selected model. It sends the last three turns of user and assistant text only: no system prompt, file contents, tools or tool output. The request is bounded to about 1,800 input tokens and 1,024 output tokens, and stops after 6 seconds or when the turn, session, model or process changes. It starts only after the turn has saved its outcome and settled the turn, so it does not block typing or the next turn.
 
 A suggestion appears only while the session is idle with an empty editor and no selector open. The header reads `Suggested next message · Tab accept`. Tab fills the editor with the text and does not send it; edit or clear it as usual. Typing hides the suggestion. A new turn, session change, model change, cancellation or exit discards it, and responses for an older session or turn are ignored. Empty, overlong, malformed or failed answers and timeouts show nothing. Rill strips terminal control characters from a suggestion before display. The text is not saved in the session unless you send it as part of a prompt.
 
@@ -97,7 +97,7 @@ Each suggestion is charged by the provider separately from turn usage. `/suggest
 
 ## Saved sessions
 
-Start a conversation with `--new-session`. Copy the `sessionId` from the JSON summary on stderr. Run the launcher again from the same working directory with `--session ID`. Each invocation gets a new `turn` ID. To switch conversations, pass a different full session ID.
+Start a conversation with `--new-session`. Copy the `sessionId` from the JSON summary on stderr. Run the launcher again from the same working directory with `--session ID`. Pass the original workspace again to give the model file access. Each invocation gets a new `turn` ID. To switch conversations, pass another numeric conversation ID.
 
 ```sh
 ./rill model --new-session 'Call echo once with RILL_42. Reply only with DONE.'
@@ -110,23 +110,29 @@ read -r -p 'Session ID: ' id
 
 Rill uses the model you select first, then the saved model, then `RILL_MODEL`, then the default. A model change is recorded with the next saved prompt. **The selected provider receives conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. A saved session keeps history. Supply workspace grants and project trust each time you launch either client. To preload a Skill again, use `--skill` in `rill model` or `/skill` in chat. Rill retains the original Skill tool results locally. Later model and compaction requests retain each call and a short omission notice, not the prior Skill body or bundled resource text. Rill loads the current file again when needed. User or assistant messages may still quote earlier material.
 
-Rill saves plaintext JSONL files under `~/.rill/sessions`. Set `RILL_SESSION_DIR` to an absolute path to use a different private directory. Keep the directory outside source control and separate from workspaces. Use mode `700` for the directory and `600` for its files. Keep secrets out of prompts, commands and tool results. A saved session can contain file contents.
+### Local runtime
 
-Only one process can write a session at a time. If Rill reports a missing turn outcome or damaged history, inspect the file and any workspace changes before starting another session. Rill never automatically retries a previous tool call.
+Saved commands start the runtime on demand and connect through `~/.rill/runtime.sock`. The runtime remains available after the client exits. Use `./rill runtime` to start it in the foreground and see startup errors, or `./rill runtime stop` to request shutdown. The service requires Linux, Node's built-in SQLite and `flock` from util-linux. The runtime lock stays held until SQLite closes. Each client uses the same writer and reads task state through the socket.
+
+Keep `~/.rill` private with mode 700. The runtime keeps `runtime.sqlite` and any SQLite sidecar files inside that directory. Stop the runtime before copying the database for a backup and keep any remaining sidecars with it. Keep secrets out of prompts, tool results and commands. The database can contain plaintext transcripts and file contents. A local process running as your account has the same access to the socket and files as you.
+
+### Historical records
+
+Older JSONL conversations remain in `~/.rill/sessions` or the directory previously selected with `RILL_SESSION_DIR`. Open or copy the JSONL files as text. Current conversation IDs refer to the shared database.
+
+Older tasks remain in `~/.rill/tasks`. The task list identifies their original paths as `legacy`. For JSONL, inspect a copy as text. For SQLite, stop any older Rill writer, copy the database and any sidecars together, and inspect that copy with a read-only SQLite viewer. The previous checkout can show its own task format in a disposable home containing the copies. Use only read commands such as `rill task show` with that checkout. The current runtime preserves the archive files and reserves their old request IDs while those records are in the archive directory.
 
 ## Context and compaction
 
 Before each reply, including after a tool batch, Rill estimates the tokens for the current instructions, tool declarations, active history and entire current turn. The estimate includes the complete [main conversation prompt](#main-conversation-prompt). The selected model supplies the window and maximum output size. Set `RILL_CONTEXT_WINDOW` to a positive integer to lower the window for one invocation. A higher value cannot enlarge the model's window.
 
-Rill reserves up to a quarter of the window for the reply, capped by the model’s output limit, and another 10% for estimation error. The rest is the input budget. Provider token counts can differ from estimates. The JSON `context` field shows the effective `window`, `inputLimit`, `outputLimit` and input `estimates` for reply requests in order.
+Rill reserves up to a quarter of the window for the reply, capped by the model's output limit, and another 10% for estimation error. Provider token counts can differ from estimates. The terminal report includes input estimates and any compaction request.
 
-When a saved conversation exceeds the input budget, Rill can use one model call per turn to summarize older turns. The selected provider receives that history. The summary request has no tools and reserves up to one eighth of the window for output, capped at 2,048 tokens and the reply limit. The summary counts toward `modelCalls` and `usage`. The `compaction` field reports the summary call count, estimated summary input, output limit, available usage, errors and the main request estimates before and after compaction.
-
-Rill keeps the original records. Future requests use the latest summary as conversation history alongside recent complete turns, with past Skill tool content omitted as described above. The summary request covers earlier turns only; it does not include or replace the current base instructions, project instructions or selected Skill body, which each turn rebuilds from current files. A summary can omit details or contain errors. Check the original evidence before relying on a claim.
+Pi Durable selects an earlier range, generates a summary and keeps the original entries. Rill protects the current turn from that cut and checks the request budget before sending a summary or reply. Compaction counts toward model call and token usage. The summary can omit details or contain errors. Check the original evidence before relying on a claim.
 
 For an experimental lookup, start a process with `RILL_HISTORY=1` and resume a session that already has a summary. The model can use `history` to search past user text by case-sensitive keyword or read a page by entry ID. The setting applies throughout that process. Leave it unset for ordinary work. The tool cannot open a path, choose another session, read Skill results or grant permissions.
 
-The [history tool](../packages/agent/src/history.ts) considers the latest 512 entries before the turn, skips edited messages and searches the first 65,536 UTF-16 units of each user message. A keyword has at most 64 characters. Search returns up to five IDs with offsets. A page covers up to 768 UTF-16 units from a zero-based offset. The history tool permits up to four lookups per turn. An invalid lookup stops the turn. Check the original transcript if the search misses older text.
+The [history tool](../packages/agent/src/history.ts) considers the latest 512 entries before the turn and searches the first 65,536 UTF-16 units of each user message. A keyword has at most 64 characters. Search returns up to five IDs with offsets. A page covers up to 768 UTF-16 units from a zero-based offset. The history tool permits up to four lookups per turn. An invalid lookup stops the turn. Check the original transcript if the search misses older text.
 
 If the current turn alone is too large, the summary request cannot fit, the summary fails or the shortened request still exceeds the budget, Rill stops. Ctrl+C also cancels a summary. Check any tool effects before retrying. Reduce the input, remove a test limit or select a model with a larger window.
 
@@ -294,6 +300,7 @@ id=$(node -p 'JSON.parse(process.argv[1]).id' "$task")
 ./rill task run "$id" --workspace "$HOME/work" --allow-write
 ./rill task show "$id"
 cat "$HOME/work/result.txt"
+./rill runtime stop
 ```
 
 Repeat `create` with the same request ID and content to get the same task. Without an explicit ID, Rill derives one from the goal, workspace or current directory, and check. Use another request ID for an intentional repeat. The goal can come from stdin. Keep secrets out of the goal, file expectations and command.
@@ -304,12 +311,12 @@ Repeat `create` with the same request ID and content to get the same task. Witho
 | `list` or `show ID` | See a summary or inspect attempts, checks, call and file evidence, session IDs and the Durable record. A live view describes a snapshot. |
 | `run ID` | Start a pending task in the foreground. Only one process can run it. |
 | `resume ID` | Check unfinished work before a new attempt. A verified interrupted write can finish without a model call. |
-| `cancel ID` | Request a permanent stop. If the writer is suspended, the request remains pending until a writer handles it. Check the terminal receipt with `show`. |
+| `cancel ID` | Request a permanent stop. The runtime commits the abort and the terminal receipt. Check the receipt with `show`. |
 
-Supply the same `--workspace DIR` again on every run and resume. A task created without one can receive file access only to its creation directory. Supply `--allow-write`, exact `--allow-bash COMMAND` grants, `--trust-project`, `--mcp-config FILE`, `--model provider/id` and `--thinking LEVEL` as needed for this invocation. The model defaults follow [Independent terminal](#independent-terminal). A linked session restores neither the selected model nor access.
+Supply the same `--workspace DIR` again on every run and resume. A task created without one can receive file access only to its creation directory. Supply `--allow-write`, exact `--allow-bash COMMAND` grants, `--trust-project`, `--mcp-config FILE`, `--model provider/id` and `--thinking LEVEL` as needed for this invocation. The model defaults follow [Independent terminal](#independent-terminal). Each task attempt uses the model and grants from the new invocation.
 
 A saved `--check COMMAND` needs the same `--allow-bash COMMAND` each time. It runs in the [workspace sandbox](#workspace-tools) with a 30-second limit. Choose a repeatable test. Every expectation must match and the command must exit zero. Without a check, a finished turn is `unverified`. Inspect `remaining` and the latest attempt if a check fails. For `unknown`, inspect the actual target or contact the external service before using `resume ID --accept-unknown` with fresh grants. This flag authorizes continuing despite uncertainty and can cause a new external action.
 
 Model text goes to stdout. Read the last JSON line on stderr for the verdict and usage. Exit codes are 0 for verified success, 1 for an unsuccessful result or storage error, 2 for refused starts or invalid arguments and 130 for a cancelled or interrupted run. Ctrl+C interrupts the current attempt. A later `resume` can verify it.
 
-Keep `~/.rill/tasks` private. Preserve the SQLite file and any WAL files together when investigating damage. Never replace a running task's database. Older development JSONL tasks appear as `legacy`. Rill reserves their request IDs and leaves the records untouched. Inspect them with the checkout at `b9d5071` before archiving them. There is no automatic conversion of uncertain external effects. See [recovery](architecture.md#recovery-after-a-process-exits) and [reproducible tests](evaluation.md#saved-task-checks).
+The task's native conversation ID appears in `show` and the final report. Its transcript and check evidence live in the [shared runtime](#local-runtime). See [historical records](#historical-records) for the earlier format and [recovery](architecture.md#recovery-after-a-process-exits) for how Rill treats an interrupted task.

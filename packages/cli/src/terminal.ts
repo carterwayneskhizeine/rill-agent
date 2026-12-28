@@ -1,4 +1,5 @@
-import { contextWindowLimit, executeTurn, prepareWorkspace } from "../../agent/src/execute.ts";
+import { call, runTurn } from "./runtime-client.ts";
+import { contextWindowLimit, prepareWorkspace, workspacePath } from "../../agent/src/execute.ts";
 import { readMcpConfig } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
@@ -11,7 +12,7 @@ const help = `Usage: rill model --list
 Default: deepseek/deepseek-flash. Override with RILL_MODEL. Set <PROVIDER>_API_KEY
 using uppercase letters and underscores, e.g. DEEPSEEK_API_KEY, or use /login in chat.
 --thinking LEVEL applies a supported reasoning level to this invocation.
-Save a conversation with --new-session. Resume by full ID from the same directory.
+Save a conversation with --new-session. Resume by ID from the same directory and workspace.
 --model overrides the saved model. Without session flags, no conversation is saved.
 RILL_SYSTEM_PROMPT supplies optional instructions for this turn.
 RILL_CONTEXT_WINDOW can lower the model context window in tokens.
@@ -49,8 +50,7 @@ async function main() {
   }
   if (list) {
     try {
-      const { listSessions } = await import("../../agent/src/session.ts");
-      console.log(JSON.stringify(await listSessions()));
+      console.log(JSON.stringify(await call("list", [{ cwd: process.cwd() }])));
       return 0;
     } catch {
       console.error("Cannot list sessions. Check the session directory and permissions.");
@@ -96,11 +96,12 @@ async function main() {
   process.on("SIGINT", cancel);
   if (mcp) process.on("SIGTERM", cancel);
   try {
-    await executeTurn(adapter, {
-      model: args.values.model, prompt, signal: controller.signal, windowLimit: limit, workspace: access,
+    await runTurn({
+      model: args.values.model, thinking: args.values.thinking, prompt, windowLimit: limit,
+      cwd: process.cwd(), workspace: access && workspacePath(access.root), write, commands,
       mcp, trustProject, ...(skill === undefined ? {} : { selectedSkill: skill }),
-      session: create || id !== undefined ? { id } : undefined,
-    }, event => {
+      id, fresh: create,
+    }, controller.signal, event => {
       if (event.type === "text") process.stdout.write(event.delta);
       if (event.type === "rejected") {
         console.error(event.error);
@@ -110,7 +111,7 @@ async function main() {
         console.error(JSON.stringify(event.report));
         exitCode = event.report.reason === "stop" ? 0 : event.report.reason === "aborted" ? 130 : 1;
       }
-    });
+    }, !!create || id !== undefined);
     return exitCode;
   } finally {
     process.off("SIGINT", cancel);

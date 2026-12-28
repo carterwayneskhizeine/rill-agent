@@ -10,7 +10,6 @@ import { obj, str } from "@earendil-works/pi-schema";
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import { agentLoop } from "@earendil-works/pi-agent-core";
-import { runTurn } from "../src/turn.ts";
 
 import type {
 	AgentContext,
@@ -324,80 +323,4 @@ it("answers every tool call of a sequential batch aborted mid-batch", async () =
 	]);
 	assert.deepEqual(toolEventIds(events, "tool_execution_start"), ["tool-1", "tool-2", "tool-3"]);
 	assert.deepEqual(toolEventIds(events, "tool_execution_end"), ["tool-1", "tool-2", "tool-3"]);
-});
-
-for (const scenario of ["cancel", "duplicate ID", "over budget"]) {
-	it(`Rill stops the workspace batch on ${scenario} without requesting another reply`, async () => {
-		const controller = new AbortController();
-		const executed: string[] = [];
-		const tool: AgentTool = {
-			name: "check", label: "Check", description: "Test cancellation",
-			parameters: obj({ value: str() }),
-			async execute(id) {
-				executed.push(id);
-				controller.abort();
-				throw new Error("private failure");
-			},
-		};
-		const calls = Array.from({ length: scenario === "over budget" ? 9 : 3 }, (_, i) => ({
-			type: "toolCall" as const, name: tool.name,
-			id: scenario === "duplicate ID" ? "same" : String(i), arguments: { value: String(i) },
-		}));
-		const saved: Message[] = [];
-		const result = await runTurn({
-			list: () => [],
-			open: () => ({
-				selected: createModel(),
-				stream() {
-					const stream = createAssistantMessageEventStream();
-					stream.push({ type: "done", reason: "toolUse", message: createAssistantMessage(calls, "toolUse") });
-					return stream;
-				},
-			}),
-		}, {
-			model: "mock", prompt: "test", sessionId: "test", signal: controller.signal,
-			maxCalls: scenario === "over budget" ? 8 : undefined,
-			onMessage: message => saved.push(message),
-		}, () => {}, [tool]);
-
-		assert.deepEqual(saved.map(m => m.role), scenario === "cancel"
-			? ["user", "assistant", "toolResult", "toolResult", "toolResult"] : ["user"]);
-		assert.deepEqual(toolResultTexts(saved).map(([id]) => id), scenario === "cancel" ? ["0", "1", "2"] : []);
-		assert.equal(result.modelCalls, 1);
-		assert.equal(result.reason, scenario === "cancel" ? "aborted" : "error");
-		assert.deepEqual(executed, scenario === "cancel" ? ["0"] : []);
-		assert.deepEqual(result.toolResults.map(r => r.status), scenario === "cancel" ? ["error", "blocked", "blocked"] : []);
-		assert.doesNotMatch(JSON.stringify(result), /private failure/);
-	});
-}
-
-it("finishes ten distinct file checks across eleven requests without a default call limit", async () => {
-	const seen: string[] = [];
-	const parameters = obj({ path: str() });
-	const read: AgentTool<typeof parameters> = {
-		name: "read", label: "Read", description: "Inspect a synthetic file", parameters,
-		async execute(_, { path }) {
-			seen.push(path);
-			return { content: [{ type: "text", text: path }], details: {} };
-		},
-	};
-	const result = await runTurn({
-		list: () => [],
-		open: () => ({
-			selected: createModel(),
-			stream() {
-				const stream = createAssistantMessageEventStream();
-				const id = String(seen.length);
-				const message = seen.length < 10
-					? createAssistantMessage([{ type: "toolCall", name: "read", id, arguments: { path: id + ".txt" } }], "toolUse")
-					: createAssistantMessage([{ type: "text", text: "Done" }]);
-				stream.push({ type: "done", reason: seen.length < 10 ? "toolUse" : "stop", message });
-				return stream;
-			},
-		}),
-	}, { model: "mock", prompt: "check files", sessionId: "test", signal: AbortSignal.timeout(5000) }, () => {}, [read]);
-	assert.equal(result.reason, "stop");
-	assert.equal(result.modelCalls, 11);
-	assert.equal(result.toolCalls, 10);
-	assert.equal(new Set(seen).size, 10);
 });

@@ -21,7 +21,7 @@ From the first call, record the turn identifier, elapsed time, available usage c
 
 ### Session and compaction checks
 
-Run `node --test packages/agent/test/session.test.ts`. The [session tests](../packages/agent/test/session.test.ts) start a new terminal process for each turn. The [scripted provider](../packages/ai/test/model-fetch.ts) captures synthetic messages, tool declarations and output limits in a temporary directory. Check the actual payload after a model switch, after a read and after a second compaction. A failed or cancelled summary must produce no reply request. An unanswered prompt must stay out of the next turn.
+The [session checks](../packages/agent/test/session.test.ts) verify stable defaults and independent workspace conversations. Provider-switch, compaction, and request-budget scenarios from the earlier JSONL harness remain reference cases for the native loop. Check the actual request body after a model switch and after compaction.
 
 For a live check, use a temporary home and a synthetic release code in an early message with repeated filler. Have the model read a color from a temporary file in a later turn. Remove the file and resume with an [8,192-token window](cli.md#context-and-compaction) and no workspace. Ask for both values, then restart and ask again. Inspect the saved summary, original message and final reply. Report estimates separately from provider usage, including cached tokens.
 
@@ -63,7 +63,7 @@ These checks are scripted or unit-level. The model choosing among two synthetic 
 
 ## Interactive terminal checks
 
-Run `npm test` on Linux with tmux and Bubblewrap. The [pseudo-terminal tests](../packages/cli/test/chat.test.ts) drive the absolute launcher path and check screen contents, provider requests, session entries, and terminal settings before and after each exit. The [workspace and interface tests](../packages/cli/test/chat-work.test.ts) cover the Phase 2 terminal refinements through the same entry point. The [resource terminal tests](../packages/cli/test/chat-resources.test.ts) cover instructions, `/skills`, `/skill`, auto-loaded Skill details, cancellation, compaction and session switching. The [unit checks](../packages/agent/test/interface.test.ts) cover brand, status helpers, shared context limits and the suggestion request. The [shared-entry test](../packages/agent/test/execute.test.ts) checks the order of stream and tool events and opens the saved session as soon as the final event arrives.
+Run `npm test` on Linux with tmux and Bubblewrap. The [pseudo-terminal tests](../packages/cli/test/chat.test.ts) drive the absolute launcher path and check screen contents, provider requests, session entries, and terminal settings before and after each exit. The [workspace and interface tests](../packages/cli/test/chat-work.test.ts) cover the Phase 2 terminal refinements through the same entry point. The [resource terminal tests](../packages/cli/test/chat-resources.test.ts) cover instructions, `/skills`, `/skill`, auto-loaded Skill details, cancellation, compaction and session switching. The [unit checks](../packages/agent/test/interface.test.ts) cover brand, status helpers, shared context limits and the suggestion request. The [native execution test](../packages/agent/test/execute.test.ts) checks streaming and the committed transcript at the end of a turn.
 
 On 2026-12-27, `npm test` passed all 92 tests with no skips when tmux and Bubblewrap were available: the 75 existing tests plus 17 new checks. `npm run typecheck` and `bash scripts/check` passed as well.
 
@@ -89,7 +89,7 @@ The [scripted provider](../packages/cli/test/chat-fetch.ts) checks synthetic aut
 
 On 2026-12-28, a Linux tmux trial used `opencode-go/deepseek-v4.1-flash` with suggestions disabled. A temporary project contained only a README with the synthetic project name Maple-72. After `/thinking high`, a Chinese request to inspect the current project and read the README produced one successful read and the answer `Maple-72`. The footer showed high and 1,192 turn tokens. The same conversation redrew at all four widths. Both [live chat tests](../packages/cli/test/chat.live.ts) also passed, including restart, file editing, Bash verification, suggestion generation and removal of earlier grants. This trial used the configured environment key. Local login used synthetic keys. A physical Android keyboard, Termux and an SSH connection remain untested.
 
-The [transcript test](../packages/cli/test/chat.test.ts) holds back the final answer while a click exposes two scripted thinking deltas. At each width it checks the collapsed label, separate read and edit blocks, removed and added lines, and the expanded read tail. The 40-column pane wraps the range onto a second line and shows eight omitted lines. Page Up exposes the read preview after resizing to 18 rows. Page Down returns to the editor. Replay shows the original result after the file changes and makes no additional requests. The [loop test](../packages/agent/test/agent-loop.test.ts) finishes ten distinct simulated reads in eleven requests. The [session test](../packages/agent/test/session.test.ts) counts a summary against an explicit four-request budget.
+The [transcript test](../packages/cli/test/chat.test.ts) holds back the final answer while a click exposes two scripted thinking deltas. At each width it checks the collapsed label, separate read and edit blocks, removed and added lines, and the expanded read tail. The 40-column pane wraps the range onto a second line and shows eight omitted lines. Page Up exposes the read preview after resizing to 18 rows. Page Down returns to the editor. Replay shows the original result after the file changes and makes no additional requests. The pre-migration checks at `265a373` also included eleven model requests across ten file reads and a summary counted against a four-request budget.
 
 ### Live OpenCode Go runs
 
@@ -163,33 +163,24 @@ The totals include the failed MCP call and all three summary requests. Turn time
 
 The test measures the common prefix of consecutive JSON arrays containing tool names and messages. This proxy excludes provider formatting and tool schemas. The first recovery request shared 3,826 characters with the preceding request on Step 4, 2,408 with shorter summaries and 32 when lookup changed the tool list. Provider cache reads cover the whole turn and can grow on later requests. No monetary cost follows from prefix length alone.
 
-These are single observations per configuration. Runs shared a host and provider cache conditions were uncontrolled. Default usage fell by 2,658 tokens with the same request count. Lookup supplied the original evidence at the cost of an additional model request in this comparison. The [failed trials](../postmortem/005-context-recovery.md) show why a successful edit alone does not establish reliable recovery. The [session regressions](../packages/agent/test/session.test.ts) also force a missing decision in a scripted summary, retrieve it after three restarts and reject IDs from another conversation or an excluded prompt.
+These are single observations per configuration. Runs shared a host and provider cache conditions were uncontrolled. Default usage fell by 2,658 tokens with the same request count. Lookup supplied the original evidence at the cost of an additional model request in this comparison. The [failed trials](../postmortem/005-context-recovery.md) show why a successful edit alone does not establish reliable recovery. The JSONL session regressions at `265a373` also forced a missing decision in a scripted summary and recovered it after three restarts.
 
 ## Saved task checks
 
-The [command guide](cli.md#saved-tasks) gives a disposable task. Run these checks from the repository root with a temporary home. The live test needs `OPENCODE_GO_API_KEY` in the environment and skips without it.
+Run the focused shared-runtime checks with the installed Pi packages. The fixtures use temporary files and a scripted provider.
 
-```bash
-export HOME="$(mktemp -d)"
-npm install --no-package-lock
+```sh
 npm run typecheck
-npm test
+node --test packages/agent/test/{durable,execute,session}.test.ts packages/cli/test/task.test.ts
 bash scripts/check
 git diff --check
-node --test packages/cli/test/task.live.ts
 ```
 
-For a failure, compare `rill task show ID` with the actual file, session call/result pairs and the last stderr report. To repeat a single case, use `node --test --test-name-pattern='file changed while resume' packages/cli/test/task.test.ts`. The [provider](../packages/cli/test/task-provider.ts) counts requests and the [preload](../packages/cli/test/task-fetch.ts) injects failures only in test processes.
+The checks cover concurrent same-ID admission, native worker ownership, archived task request IDs, transcript storage, result delivery and cancellation. The launcher kills the runtime just after a file replacement. With exact matching bytes the task can finish without another model request. With changed bytes the task remains unknown and keeps the external change. A resumed command must still pass the workspace again. See [the launcher tests](../packages/cli/test/task.test.ts) and [the earlier recovery failure](../postmortem/008-task-recovery.md).
 
-| Evidence | Required observation |
-|---|---|
-| [Storage tests](../packages/agent/test/durable.test.ts) | Concurrent creates publish one custom task and no model entries. A schema 2 copy migrates on write. Invalid input, incompatible versions, a failed migration and interrupted transactions preserve existing data. Private file and directory checks reject links. |
-| [Foreground launcher tests](../packages/cli/test/task.test.ts) | Fresh processes see the same task. Conflicting IDs and concurrent starts fail. A suspended writer keeps its lock. A viewer cannot advance the task. Cancellation reaches the running process, a resume waiting for its session and a restart after both clients die. |
-| File recovery | Kill before rename, after rename, before the transcript result and during a check. Compare actual bytes and call counts. Verify a partial success keeps its inode even if a new model request proposes the same write. Change the file during a lock wait and during a check. Test unreadable earlier and current files separately and together. See [incident 008](../postmortem/008-task-recovery.md). |
-| External calls and permissions | Kill after the synthetic MCP server receives a call. A lost response stays unknown without replay. Revoke the write grant, change the model and withhold a check command on resume. Repeated signals must not end the wait early, as in [incident 009](../postmortem/009-durable-resume.md). |
-| Ordinary clients | The original session, model, chat PTY, Skills, MCP and compaction cases remain in the full suite. The live task test separately reads the exact checklist bytes including the final newline. |
+The shared-runtime change has no new live-model, performance or large-suite acceptance run. The older live and tracing fixtures still need to be checked against the resident process. Targeted terminal checks cover provider switches, trusted project instructions, MCP discovery and permission removal, and native compaction with a synthetic small context window. Long-running service behavior, real MCP side effects, the full TUI suite, package upgrades, power loss and network filesystems remain unverified for this change. Background coordination, automatic follow-up jobs and personal memory still require their own roadmap steps.
 
-### Foreground comparison on 2026-12-28
+### Historical foreground comparison on 2026-12-28
 
 The host ran Ubuntu 26.04.1, Linux 7.0.0-43-generic, Node 26.15.1 with SQLite 3.54.1, npm 12.2.3, TypeScript 7.1.2, util-linux flock 2.41.3 and proper-lockfile 4.1.2. The installed Pi libraries and Chord were 1.12.0. The synthetic MCP server used SDK 1.32.3. The package version stayed at 26.1227.1.
 
@@ -199,7 +190,7 @@ The host ran Ubuntu 26.04.1, Linux 7.0.0-43-generic, Node 26.15.1 with SQLite 3.
 | Previous Step 1 at `0844564` | 181 passed in 366.4 s | 2,145 lines | One Rill JSONL lifecycle with event replay, PID checks, claims and cancellation records |
 | Durable candidate based on `a6af62e` | 171 passed in 203.8 s | 1,007 lines | One Durable lifecycle. The Rill document holds attempt evidence only. |
 
-Line counts cover `packages/{agent,cli}/src/task*.ts` and exclude shared hooks, tests and the experiment. The package adds direct dependencies on Pi Durable and Chord. The earlier experiment can be inspected with `git show 0844564:docs/reference/pi-durable/integration-experiment.md`. Route B tracked two lifecycles and mapped task IDs between them. The [current design](architecture.md#saved-tasks) removes that mapping, the custom JSONL store, stale owner replacement and separate scheduler. Rill still has to manage permissions, exclusion across processes, the linked transcript and proof of external effects. A snapshot copy for every query costs disk space and time proportional to database size. Cross-task discovery and delivery remain work for [Steps 2–5](phase.md#reusing-durable-in-later-steps).
+Line counts cover `packages/{agent,cli}/src/task*.ts` and exclude shared hooks, tests and the experiment. The package adds direct dependencies on Pi Durable and Chord. The earlier experiment can be inspected with `git show 0844564:docs/reference/pi-durable/integration-experiment.md`. Route B tracked two lifecycles and mapped task IDs between them. The candidate removed that mapping, the custom JSONL task store, stale owner replacement and separate scheduler. It still used one SQLite file per task and kept its transcript in JSONL. Snapshot viewers copied the task database. The table reports only the architectures tested in that comparison.
 
 The test counts differ because the old JSONL parser, event ordering, upgrade hooks and simulated takeover cases exercised mechanisms that no longer run. The new suite tests SQL transactions, real OS locks, Durable signals and evidence instead. During development, a read-only open and premature signal completion failed before the fixes in [incident 009](../postmortem/009-durable-resume.md). Load varied and some suites overlapped. Their durations do not establish relative throughput or a long-term failure rate.
 

@@ -35,3 +35,4 @@ Use these headings; omit a field only when it does not apply.
 | [007](007-assistant-identity.md) | A model inferred its identity and access from workspace context and a Skill | System prompt | Corrected in the final OpenCode Go trial |
 | [008](008-task-recovery.md) | Stale or unreadable file evidence during recovery | Tasks | Resolved for the scripted cases |
 | [009](009-durable-resume.md) | Signal delivery ended the foreground wait too early | Pi Durable | Resolved for the scripted cases |
+| [010](010-shared-task-evidence.md) | Terminal settlement retired evidence needed by the task reader | Pi Durable documents | Resolved for the launcher case |

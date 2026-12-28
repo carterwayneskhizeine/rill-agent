@@ -203,7 +203,7 @@ test("suggested next messages appear after a successful turn and Tab only fills 
   assert.match(shown, /› Check the next detail/);
   const requests = await waitForRequests(run, list => list.some(request => request.kind === "suggestion"));
   const suggestion = requests.find(request => request.kind === "suggestion");
-  const id = run.sessionFiles()[0].slice(-42, -6);
+  const id = run.conversationIds()[0];
   assert.deepEqual(suggestion.tools, []);
   assert.equal(suggestion.messages.length, 1);
   assert.match(String(suggestion.messages[0].content), /You suggest the next message/);
@@ -320,7 +320,7 @@ test("failed, timed-out and tool-like suggestions stay silent and do not change 
   assert.doesNotMatch(pane.screen(), /Suggested next message · Tab accept|Tool write/);
   const requests = run.requests();
   assert.ok(requests.filter(request => request.kind === "suggestion").every(request => request.tools.length === 0));
-  const id = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
+  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
   assert.ok(!JSON.stringify(run.entries(id)).includes("SUGGESTION TOOL"));
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
@@ -335,7 +335,7 @@ test("late suggestions are rejected after a new turn, session switch and model s
   pane.send("TURN ONE");
   await pane.waitFor(/ACK TURN/);
   await waitForRequests(run, list => list.some(request => request.kind === "suggestion"));
-  const id = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
+  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
   const lockFree = run.model(run.workspace, "--session", id, "--model", deepseek, "LOCKFREE");
   assert.equal(lockFree.status, 0, lockFree.stderr);
 
@@ -398,7 +398,7 @@ console.log('check-ok');
   pane.send("EDIT CHECK");
   // The final text can stream before the harness saves the turn and publishes its session ID.
   await pane.waitFor(/Tool edit · Succeeded[\s\S]*Tool bash · Succeeded \(exit 0\)[\s\S]*Edited and checked: check-ok[\s\S]*Ready/);
-  const id = sessionId(await pane.status(/Session: [0-9a-f-]{36}/));
+  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
   const independent = spawnSync("node", ["check.mjs"], { cwd: run.workspace, encoding: "utf8" });
   assert.equal(independent.status, 0, independent.stderr);

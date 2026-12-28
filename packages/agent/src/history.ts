@@ -4,7 +4,7 @@ import { int, obj, opt, str } from "@earendil-works/pi-schema";
 
 const parameters = obj({
   keyword: opt(str({ minLength: 1, maxLength: 64 })),
-  id: opt(str({ pattern: "^[a-f0-9]{8}$" })),
+  id: opt(str({ pattern: "^[a-f0-9]{8,14}$" })),
   offset: opt(int({ minimum: 0, maximum: 65535 })),
 });
 
@@ -23,6 +23,10 @@ export function historyTool(entries: SessionEntry[]): AgentTool<typeof parameter
       prompts.set(entry.id, entry.message.content.slice(0, 65536));
     }
   }
+  return historyLookup(prompts);
+}
+
+export function historyLookup(prompts: ReadonlyMap<string, string>): AgentTool<typeof parameters> {
   let calls = 0;
   return {
     name: "history", label: "History", parameters, constrainedSampling: false,

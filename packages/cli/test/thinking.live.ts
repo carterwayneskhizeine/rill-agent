@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { piAdapter } from "../../ai/src/pi-model.ts";
-import { runTurn } from "../../agent/src/turn.ts";
+import { runTurn } from "../src/runtime-client.ts";
+import type { TurnReport } from "../../agent/src/execute.ts";
 import { opencode } from "./chat-pty.ts";
 
 test("OpenCode Go DeepSeek reasoning request and visible stream", { skip: !process.env.OPENCODE_GO_API_KEY }, async t => {
@@ -17,16 +17,19 @@ test("OpenCode Go DeepSeek reasoning request and visible stream", { skip: !proce
     let savedLevel;
     let deltas = 0;
     let visible = 0;
-    const report = await runTurn(piAdapter(level), {
-      model: level === "high" ? opencode : "opencode-go/deepseek-v4-pro", sessionId: crypto.randomUUID(), signal: AbortSignal.timeout(60000),
+    let report: TurnReport | undefined;
+    await runTurn({
+      model: level === "high" ? opencode : "opencode-go/deepseek-v4-pro", thinking: level,
       prompt: "What is 37 times 23? Reply only with the number.",
-      onMessage(message) {
-        if (message.role === "assistant") {
-          savedLevel = message.thinkingLevel;
-          visible += message.content.filter(c => c.type === "thinking" && !c.redacted && c.thinking).length;
-        }
-      },
-    }, event => { if (event.type === "thinking") deltas++; });
+    }, AbortSignal.timeout(60000), event => {
+      if (event.type === "thinking") deltas++;
+      if (event.type === "finish") report = event.report;
+      if (event.type === "reply_end") {
+        savedLevel = event.message.thinkingLevel;
+        visible += event.message.content.filter(c => c.type === "thinking" && !c.redacted && c.thinking).length;
+      }
+    }, false);
+    assert.ok(report);
     const config = configs.pop();
     t.diagnostic(JSON.stringify({ level, config, deltas, visible, usage: report.usage, reason: report.reason }));
     assert.equal(report.reason, "stop");

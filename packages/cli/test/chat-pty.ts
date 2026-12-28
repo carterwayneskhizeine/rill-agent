@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+
+import { storedConversations, storedEntries, storedProviderSession, storedTurns } from "./runtime-records.ts";
 
 export const launcher = fileURLToPath(new URL("../../../rill", import.meta.url));
 export const deepseek = "deepseek/deepseek-flash";
@@ -27,7 +29,7 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
   const home = mkdtempSync(join(tmpdir(), "rill-chat-"));
   const workspace = join(home, "knowledge");
   const otherCwd = join(home, "elsewhere");
-  const dir = join(home, ".rill", "sessions");
+  const dir = join(home, ".rill");
   const config = join(home, "tmux.conf");
   const socket = join(home, "tmux");
   for (const path of [workspace, otherCwd]) mkdirSync(path);
@@ -44,6 +46,7 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
   }
   t.after(() => {
     tmux(["kill-server"]);
+    spawnSync(launcher, ["runtime", "stop"], { env, timeout: 5000 });
     rmSync(home, { recursive: true, force: true });
   });
   function start(name: string, args: string[], cwd = otherCwd, prefix: string[] = []) {
@@ -92,11 +95,13 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
   }
   return {
     home, workspace, otherCwd, dir, env, start,
-    sessionFiles: () => readdirSync(dir).filter(name => name.endsWith(".jsonl")),
+    conversationIds: () => storedConversations(home),
+    providerSession: (id: string) => storedProviderSession(home, id),
+    turns: (id: string) => storedTurns(home, id),
     entries(id: string) {
-      const name = readdirSync(dir).find(file => file.endsWith("_" + id + ".jsonl"));
-      assert.ok(name, "Saved session " + id);
-      return readFileSync(join(dir, name), "utf8").trim().split("\n").map(line => JSON.parse(line));
+      return storedEntries(home, id).flatMap((entry): any[] => entry.kind === "pi.compaction"
+        ? [{ type: "compaction", entry }]
+        : (entry.model ?? []).map(message => ({ type: "message", message })));
     },
     model(cwd: string, ...args: string[]) {
       return spawnSync(launcher, ["model", ...args], { cwd, env, encoding: "utf8", timeout: 15000 });
@@ -107,7 +112,7 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
 export type Pane = ReturnType<ReturnType<typeof terminal>["start"]>;
 
 export function sessionId(screen: string) {
-  const id = screen.match(/Session:\s+([0-9a-f-]{36})/)?.[1];
+  const id = screen.match(/Session:\s+([1-9][0-9]*)/)?.[1];
   assert.ok(id, screen);
   return id;
 }

@@ -1,4 +1,6 @@
-import { cancelTask, createTask, listTasks, readTask, runTask, type TaskGrants, type TaskRunOutcome } from "../../agent/src/task.ts";
+import { call, launchSettings } from "./runtime-client.ts";
+import { contextWindowLimit } from "../../agent/src/execute.ts";
+import { type TaskGrants, type TaskRunOutcome } from "../../agent/src/task.ts";
 import { TaskStoreError } from "../../agent/src/task-evidence.ts";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
@@ -12,7 +14,7 @@ const help = `Usage: rill task create [--request-id ID] [--workspace DIR] [--exp
        rill task cancel ID
 
 A saved task keeps the goal, the workspace and the check; each run is one
-attempt recorded in ~/.rill/tasks/ID.sqlite and linked to the session that
+attempt recorded in ~/.rill/runtime.sqlite and linked to the conversation that
 holds its transcript.
 run starts attempt 1 of a pending task. resume continues an interrupted,
 failed, unverified or unknown task after checking what the earlier attempt
@@ -76,13 +78,13 @@ async function main() {
         if (needsWorkspace && workspace === null) {
           throw new TaskStoreError("Use --workspace DIR with --expect or --check.", "usage");
         }
-        const { view, created } = await createTask({
+        const { view, created } = await call("createTask", [{
           requestId: values["request-id"], goal, workspace,
           cwd: process.cwd(),
           check: expects.length || values.check !== undefined
             ? { expect: expects, command: values.check ?? null }
             : null,
-        });
+        }]);
         console.log(JSON.stringify({
           id: view.id, state: view.state, requestId: view.requestId, workspace: view.workspace,
           cwd: view.cwd, check: view.check, created: view.created, ...(created ? {} : { existing: true }),
@@ -91,14 +93,14 @@ async function main() {
       }
       case "list": {
         if (positionals.length || unknownFlags(values)) throw new TaskStoreError("rill task list takes no arguments.", "usage");
-        console.log(JSON.stringify(await listTasks()));
+        console.log(JSON.stringify(await call("listTasks", [])));
         return 0;
       }
       case "show": {
         if (positionals.length !== 1 || unknownFlags(values)) {
           throw new TaskStoreError("Use rill task show ID.", "usage");
         }
-        console.log(JSON.stringify(await readTask(positionals[0])));
+        console.log(JSON.stringify(await call("readTask", [positionals[0]])));
         return 0;
       }
       case "cancel": {
@@ -106,7 +108,7 @@ async function main() {
           throw new TaskStoreError("Use rill task cancel ID.", "usage");
         }
         const id = positionals[0];
-        const view = await cancelTask(id);
+        const view = await call("cancelTask", [id]);
         console.log(JSON.stringify({ id: view.id, state: view.state }));
         return 0;
       }
@@ -134,13 +136,18 @@ async function main() {
           throw new TaskStoreError("--accept-unknown applies to resume only.", "usage");
         }
         let final: TaskRunOutcome;
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        process.on("SIGINT", cancel);
+        process.on("SIGTERM", cancel);
         try {
-          final = await runTask(id, grants, event => {
+          final = await call("runTask", [id, grants, launchSettings(), contextWindowLimit()], { signal: controller.signal, emit: event => {
             if (event.type === "text") process.stdout.write(event.delta);
             if (event.type === "rejected") console.error(event.error);
-          });
+          } });
         } finally {
-          process.removeAllListeners("SIGINT");
+          process.off("SIGINT", cancel);
+          process.off("SIGTERM", cancel);
         }
         // Model text goes to stdout; the final report is one JSON line on stderr.
         console.error(JSON.stringify({

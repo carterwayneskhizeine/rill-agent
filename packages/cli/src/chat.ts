@@ -1,3 +1,4 @@
+import { call, runTurn } from "./runtime-client.ts";
 import { buildTurnSystemPrompt } from "../../agent/src/system-prompt.ts";
 import { readMcpConfig, type McpConfig, type McpStatus } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
@@ -5,11 +6,11 @@ import { createInitialSystemMessage } from "@earendil-works/pi-ai";
 import { ProcessTerminal, TuiAltScreen, isKeyRelease, matchesKey } from "@earendil-works/pi-tui";
 import { contextSnapshot } from "../../agent/src/context.ts";
 import {
-  contextWindowLimit, executeTurn, modelProvider, modelSelectionError, prepareWorkspace, selectModel, workspacePath,
+  contextWindowLimit, modelProvider, modelSelectionError, prepareWorkspace, selectModel, workspacePath,
 } from "../../agent/src/execute.ts";
 import { historyTools } from "../../agent/src/history.ts";
 import {
-  listSessions, readSession, sessionErrorMessage, sessionHistory,
+  sessionHistory,
   type SessionView, type TurnMetrics,
 } from "../../agent/src/session.ts";
 import {
@@ -77,6 +78,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   const view = new ChatView(screen, path, submit);
   const location = () => ({ cwd: path, workspace: workspacePath(access.root) });
   let session: SessionView | undefined = initial;
+  let fresh = false;
   let override = model;
   let turn: TurnStatus | undefined = initial
     ? suggestionTurn({ elapsedMs: initial.elapsedMs, modelCalls: initial.modelCalls, toolCalls: initial.toolCalls },
@@ -194,6 +196,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     if (!keepSkill) pendingSkill = undefined;
     refreshResources();
     session = next;
+    if (next) fresh = false;
     turn = next
       ? suggestionTurn({ elapsedMs: next.elapsedMs, modelCalls: next.modelCalls, toolCalls: next.toolCalls },
         next.usage, next.reason)
@@ -267,28 +270,28 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   function chooseSession(filter: string) {
     perform("Looking up sessions…", async () => {
       try {
-        const sessions = await listSessions(location(), shutdown.signal);
+        const sessions = await call("list", [location()], { signal: shutdown.signal });
         if (closing) return;
         if (!sessions.length) {
           view.notice("There are no saved conversations for this workspace.");
           return;
         }
         view.choose("Resume a session · filter by ID", sessions.map(({ id, modified, messageCount }) => ({
-          value: id, label: id, description: `${modified.toISOString().slice(0, 16)}Z · ${messageCount} messages`,
+          value: id, label: id, description: `${modified.slice(0, 16)}Z · ${messageCount} messages`,
         })), item => {
           perform("Opening session…", async () => {
             try {
-              const next = await readSession(item.value, location());
+              const next = await call("read", [item.value, location()], { signal: shutdown.signal });
               if (closing) return;
               override = undefined;
               showSession(next);
             } catch (error) {
-              if (!closing) view.notice(sessionErrorMessage(error));
+              if (!closing) view.notice((error as Error).message);
             }
           });
         }, filter);
       } catch (error) {
-        if (!closing) view.notice("Cannot list sessions. " + sessionErrorMessage(error));
+        if (!closing) view.notice("Cannot list sessions. " + (error as Error).message);
       }
     });
   }
@@ -335,11 +338,12 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   async function send(prompt: string, signal: AbortSignal, selectedSkill?: string) {
     let started = false;
     try {
-    await executeTurn(adapter, {
-      prompt, model: override, signal, windowLimit, workspace: access, trustProject, mcp,
+    await runTurn({
+      prompt, model: override, thinking: adapter.thinking(), windowLimit, ...location(),
+      write: access.write, commands: access.commands, trustProject, mcp,
       ...(selectedSkill === undefined ? {} : { selectedSkill }),
-      session: { id: session?.id, cwd: path, expectedProvider: modelProvider(session?.savedModel) },
-    }, event => {
+      id: session?.id, fresh, expectedProvider: modelProvider(session?.savedModel),
+    }, signal, event => {
       if (closing) return;
       switch (event.type) {
         case "mcp":
@@ -471,6 +475,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     else if (command === "/new" && !args.length) {
       override = selectedModel();
       showSession();
+      fresh = true;
     } else if (command === "/suggestions") {
       const action = args[0];
       if (args.length > 1 || (action !== undefined && !["on", "off", "status"].includes(action))) {
@@ -632,9 +637,11 @@ async function main() {
     const path = workspacePath(access.root);
     let initial;
     try {
-      if (values.session !== undefined) initial = await readSession(values.session, { cwd: path, workspace: path });
+      initial = values.session !== undefined
+        ? await call("read", [values.session, { cwd: path, workspace: path }])
+        : await call("main", [{ cwd: path, workspace: path }]);
     } catch (error) {
-      console.error(sessionErrorMessage(error));
+      console.error((error as Error).message);
       return 2;
     }
     return await chat(adapter, access, path, values.model, initial, limit, !values["no-suggestions"],

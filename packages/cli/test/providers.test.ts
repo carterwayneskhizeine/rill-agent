@@ -112,9 +112,9 @@ test("login, replacement, thinking, model switch, restart and logout use fresh c
   await again.waitFor(/› Ask Rill anything/);
   again.send("/exit");
   await again.waitFor(/Terminal restored, exit 0/);
-  for (const path of [log, ...run.sessionFiles().map(name => join(run.dir, name))]) {
-    assert.doesNotMatch(readFileSync(path, "utf8"), /first-fake|sample-ds|sample-go|wrong-env/);
-  }
+  assert.doesNotMatch(readFileSync(log, "utf8"), /first-fake|sample-ds|sample-go|wrong-env/);
+  assert.doesNotMatch(JSON.stringify(run.conversationIds().flatMap(id => run.entries(id))),
+    /first-fake|sample-ds|sample-go|wrong-env/);
   assert.ok(!existsSync(join(run.home, ".pi")));
 });
 

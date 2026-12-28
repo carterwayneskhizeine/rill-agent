@@ -27,10 +27,10 @@ test("live chat distinguishes Rill, its model, and a simulated Orca integration"
     pane.send(prompt);
     let response = "";
     for (let attempt = 0; attempt < 240; attempt++) {
-      const name = existsSync(run.dir) ? run.sessionFiles()[0] : undefined;
-      const entries = name ? run.entries(name.slice(-42, -6)) : [];
-      if (entries.filter(entry => entry.customType === "rill.turn").length > index) {
-        assert.equal(entries.findLast(entry => entry.customType === "rill.turn").data.reason, "stop");
+      const name = existsSync(run.dir) ? run.conversationIds()[0] : undefined;
+      const entries = name ? run.entries(name) : [];
+      if (name && run.turns(name).length > index) {
+        assert.equal(run.turns(name).at(-1)?.reason, "stop");
         const answer = entries.findLast(entry => entry.message?.role === "assistant")?.message;
         response = answer?.content.filter((part: any) => part.type === "text").map((part: any) => part.text).join("") ?? "";
         break;

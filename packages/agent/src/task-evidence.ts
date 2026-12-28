@@ -64,12 +64,12 @@ const turn = obj({
   cacheRead: int(), cacheWrite: int(), total: int(), elapsedMs: int(),
 });
 const attempt = obj({
-  attempt: int({ minimum: 1 }), started: text, session: opt(str({ pattern: "^[a-f0-9-]{36}$" })),
+  attempt: int({ minimum: 1 }), started: text, session: opt(str({ pattern: "^[1-9][0-9]*$" })),
   effects: arr(effect), calls: arr(call), turn: nullable(turn), check: nullable(arr(checkEntry)),
   outcome: opt(oneOf(["interrupted", "failed", "unverified", "unknown", "passed", "cancelled"])), reason: opt(str()),
 });
 export type Attempt = Static<typeof attempt>;
-export type Evidence = { attempts: Attempt[] };
+export type Evidence = { attempts: Attempt[]; conversation: number };
 export const validEvidence = compile(obj({ attempts: arr(attempt) })).check;
 
 export function summary(report: TurnReport) {
@@ -238,21 +238,4 @@ export async function verify(task: TaskInput, root: FileHandle | undefined, atte
     ({ kind: "expect" as const, path, matches: await read(path) === hash(content) })));
   attempt.check = task.check ? [...expects, ...entries] : null;
   return !!attempt.check?.every(item => item.kind === "expect" ? item.matches : item.passed);
-}
-
-export function repairResults(attempt: Attempt) {
-  return {
-    result(id: string) {
-      const change = attempt.effects.find(item => item.id === id);
-      if (change) return change.phase === "saved" && change.outcome === "applied"
-        ? "The write was applied and the saved file was read back and matched."
-        : "Rill checked the file during recovery. " + change.note;
-      const call = attempt.calls.find(item => item.id === id);
-      if (call?.outcome === "unknown") return "The MCP call could not be verified. Do not repeat it.";
-      if (call?.status) return "The tool reported " + call.status + " before the interruption.";
-    },
-    ended(id: string) {
-      return attempt.calls.some(item => item.id === id && item.status === "ok" && !item.outcome);
-    },
-  };
 }

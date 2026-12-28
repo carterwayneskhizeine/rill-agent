@@ -1,0 +1,546 @@
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import {
+  contentText, createInitialSystemMessage, getCurrentTools, getSupportedThinkingLevels, toToolDeclaration, type Message, type AssistantMessage, type UserMessage,
+} from "@earendil-works/pi-ai";
+import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+import {
+  CompactionEntry, CompactionTask, GenerationTask, LiveDoc, ToolTask, ProviderDoc, configure, createRegistry, defineDoc,
+  defineExtension, defineTool, hook, section, type Conversation, type ConversationId, type Cursor,
+  type Harness, type Storage, type Tx, Harness as Durable,
+} from "@earendil-works/pi-durable";
+import { isDeepStrictEqual } from "node:util";
+import { estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { compile } from "@earendil-works/pi-schema";
+import { randomUUID } from "node:crypto";
+import type { JsonValue } from "@earendil-works/chord/json";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { credential } from "../../ai/src/auth.ts";
+import { toTokenUsage, type TokenUsage } from "../../ai/src/model.ts";
+import { modelSelectionError, prepareWorkspace, workspacePath, type TurnEvent, type TurnReport } from "./execute.ts";
+import { buildTurnSystemPrompt } from "./system-prompt.ts";
+import { loadSkillBody, loadTurnResources, resourceSummary, configuredSkillDirs } from "./resources.ts";
+import { connectMcp, MCP_ARGUMENT_MAX_BYTES, type McpConfig, type McpStatus } from "./mcp.ts";
+import { createSkillTool } from "./skill-tool.ts";
+import { completedTool, echoTool, type ToolJournal } from "./turn.ts";
+import { historicalMessage, type SessionLocation, type SessionView } from "./session.ts";
+import { historyLookup } from "./history.ts";
+import type { WriteHooks } from "../../tools/src/workspace.ts";
+import { contextSnapshot } from "./context.ts";
+
+export const Location = defineDoc<{ cwd: string; workspace: string | null; role: "main" | "chat" | "worker"; created: number }>({
+  kind: "rill.location", version: 1, scope: "conversation", history: "latest", fork: "initial", checkpointWhen: () => true, initial: () => ({ cwd: "", workspace: null, role: "chat", created: 0 }),
+});
+
+// Each conversation has one current permission scope, even with several clients.
+// The keys and tool instances exist only for the lifetime of the requesting client.
+export type TurnOptions = SessionLocation & {
+  prompt: string; id?: string; fresh?: boolean; expectedProvider?: string | null;
+  model?: string; thinking?: string; windowLimit?: number;
+  write?: boolean; commands?: readonly string[]; trustProject?: boolean; selectedSkill?: string;
+  mcp?: McpConfig; settings: LaunchSettings;
+};
+export type LaunchSettings = {
+  model?: string; systemPrompt: string; skillDirs: string; maxCalls?: number;
+  history: boolean; keys: Record<string, string>;
+};
+type Active = {
+  key: string; systemPrompt: string; maxCalls?: number; halt?: string; limit?: number; emit: (event: TurnEvent) => void; signal: AbortSignal;
+  report: Pick<TurnReport, "modelCalls" | "toolCalls" | "toolResults" | "usage" | "context" | "compaction">;
+  lastReason?: AssistantMessage["stopReason"];
+};
+type Emit = Active["emit"];
+
+export async function setLocation(tx: Tx, id: ConversationId, location: {
+  cwd: string; workspace: string | null; role: "main" | "chat" | "worker";
+}) {
+  await configure(tx, id, { cwd: location.workspace ?? location.cwd, extensions: [] });
+  Object.assign(await tx.doc(Location, id), location, { created: Date.now() });
+}
+
+export function nativeId(id: string) {
+  if (!/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id))) throw new Error("Use a current Rill conversation or task ID.");
+  return Number(id);
+}
+
+function sameLocation(saved: { cwd: string; workspace: string | null }, location: SessionLocation) {
+  return saved.cwd === (location.cwd ?? process.cwd()) &&
+    (location.workspace === undefined || (saved.workspace ?? saved.cwd) === location.workspace);
+}
+
+function safeHistory(messages: readonly Message[], includeCurrent: boolean) {
+  const boundary = includeCurrent ? Math.max(0, messages.findLastIndex(m => m.role === "user")) : messages.length;
+  return messages.map((message, index) => index >= boundary || message.role === "system" ? message : historicalMessage(message));
+}
+
+const providerFailure = "Model request failed. Check credentials, connectivity and provider availability.";
+
+function safeError(message: AssistantMessage): AssistantMessage {
+  const { diagnostics: _, ...safe } = message;
+  return { ...safe, content: [], errorMessage: providerFailure };
+}
+
+function sumUsage(total: TokenUsage | undefined, usage: TokenUsage): TokenUsage {
+  return total ? {
+    input: total.input + usage.input, output: total.output + usage.output,
+    cacheRead: total.cacheRead + usage.cacheRead, cacheWrite: total.cacheWrite + usage.cacheWrite,
+    reasoning: (total.reasoning ?? 0) + (usage.reasoning ?? 0), total: total.total + usage.total,
+  } : usage;
+}
+
+function addUsage(active: Active, usage: TokenUsage) {
+  active.report.usage = sumUsage(active.report.usage, usage);
+  active.emit({ type: "usage", usage: active.report.usage });
+}
+
+export async function openConversations(storage: Storage, registry = createRegistry()) {
+  const models = builtinModels();
+  const active = new Map<string, Active>();
+  const busy = new Set<ConversationId>();
+  const stream = models.streamSimple.bind(models);
+  // Durable selects the model and provider session. Rill supplies only the
+  // current credential, request budget and terminal event projection.
+  models.streamSimple = (model, request, options) => {
+    const current = active.get(options?.sessionId ?? "");
+    if (!current || current.signal.aborted) throw new Error("This request needs current launch permissions.");
+    if (current.halt || (current.maxCalls !== undefined && current.report.modelCalls >= current.maxCalls)) {
+      current.halt ??= "Call limit reached.";
+      throw new Error(current.halt);
+    }
+    const system = createInitialSystemMessage(current.systemPrompt, getCurrentTools(request.messages));
+    const messages = [system!, ...safeHistory(request.messages, true).filter(m => m.role !== "system")];
+    const budget = contextSnapshot(messages, model.contextWindow, model.maxTokens, current.limit);
+    current.report.context ??= { ...budget.limits, estimates: [] };
+    current.report.context.estimates.push(budget.tokens);
+    if (current.report.compaction && current.report.compaction.tokensAfter === undefined) {
+      current.report.compaction.tokensAfter = budget.tokens;
+      current.emit({ type: "compaction", status: "complete", report: current.report.compaction });
+    }
+    if (!budget.limits.outputLimit || budget.tokens > budget.limits.inputLimit) {
+      current.halt = "The conversation exceeds the configured context window.";
+      throw new Error(current.halt);
+    }
+    const source = stream(model, { ...request, messages }, {
+      ...options, maxTokens: budget.limits.outputLimit, apiKey: current.key, maxRetries: 0,
+    });
+    current.report.modelCalls++;
+    const iterate = source[Symbol.asyncIterator].bind(source);
+    const result = source.result.bind(source);
+    source.result = async () => {
+      const message = await result();
+      return message.stopReason === "error" ? safeError(message) : message;
+    };
+    source[Symbol.asyncIterator] = async function* () {
+      for await (const update of { [Symbol.asyncIterator]: iterate }) {
+        const event = update.type === "error" ? { ...update, error: safeError(update.error) } : update;
+        if (event.type === "text_delta" || event.type === "thinking_delta") {
+          current.emit({ type: event.type === "text_delta" ? "text" : "thinking", delta: event.delta, message: event.partial });
+        } else if (event.type === "thinking_end") current.emit({ type: "thinking_end" });
+        else if (event.type === "done" || event.type === "error") {
+          const message = event.type === "done" ? event.message : event.error;
+          current.lastReason = message.stopReason;
+          addUsage(current, toTokenUsage(message.usage));
+          current.emit({ type: "reply_end", message });
+        }
+        yield event;
+      }
+    };
+    return source;
+  };
+  models.completeSimple = async (model, request, options) => {
+    const current = active.get(options?.sessionId ?? "");
+    if (!current || current.signal.aborted) throw new Error("Compaction needs current launch permissions.");
+    if (current.maxCalls !== undefined && current.report.modelCalls >= current.maxCalls) {
+      current.halt = "Call limit reached.";
+      throw new Error(current.halt);
+    }
+    const messages = safeHistory(request.messages, false);
+    const budget = contextSnapshot(messages, model.contextWindow, model.maxTokens, current.limit);
+    if (budget.tokens > budget.limits.inputLimit) throw new Error("The summary exceeds the configured context window.");
+    const report = { tokensBefore: budget.tokens, modelCalls: (current.report.compaction?.modelCalls ?? 0) + 1,
+      outputLimit: budget.limits.outputLimit };
+    current.report.compaction = report;
+    current.emit({ type: "compaction", status: "running", report });
+    current.report.modelCalls++;
+    try {
+      // Models.completeSimple may delegate to the instance's streamSimple.
+      // Use the original stream to keep summary text out of the chat reply.
+      const message = await stream(model, { ...request, messages }, {
+        ...options, apiKey: current.key, maxTokens: budget.limits.outputLimit, maxRetries: 0,
+      }).result();
+      addUsage(current, toTokenUsage(message.usage));
+      if (message.stopReason !== "stop") current.emit({ type: "compaction", status: "error", report });
+      return message.stopReason === "error" ? safeError(message) : message;
+    } catch (error) {
+      current.emit({ type: "compaction", status: "error", report });
+      throw error;
+    }
+  };
+  const harness = await Durable.open(storage, {
+    models, registry, identity: { client: "rill" },
+    settings: { extensions: [], toolExecution: "sequential", afterFailedRun: "withdraw",
+      retry: { enabled: false }, stream: { maxRetries: 0 },
+      compaction: { enabled: true, backgroundTokens: 0 } },
+  }, ctx);
+
+  async function view(conversation: Conversation): Promise<SessionView> {
+    const history = await conversation.context(ctx);
+    const agent = await conversation.agent(ctx);
+    const summary = history.head?.kind === CompactionEntry.kind
+      ? history.head.model?.flatMap(m => m.role === "user" ? [contentText(m.content)] : []).join("\n")
+      : undefined;
+    const messages = history.entries.filter(entry => entry.id !== history.head?.id || entry.kind !== CompactionEntry.kind)
+      .flatMap(entry => entry.model ?? []).filter(m => m.role !== "system");
+    const start = messages.findLastIndex(message => message.role === "user");
+    const turn = start < 0 ? [] : messages.slice(start);
+    const replies = turn.filter(message => message.role === "assistant");
+    const results = turn.filter(message => message.role === "toolResult");
+    const usage = replies.reduce<TokenUsage | undefined>((total, reply) =>
+      sumUsage(total, toTokenUsage(reply.usage)), undefined);
+    const live = await harness.snapshot(LiveDoc, conversation.id, ctx);
+    const reason = live?.run ? undefined : live?.runFailure?.reason === "aborted" ? "aborted" :
+      live?.runFailure || results.some(result => result.isError) ? "error" : replies.at(-1)?.stopReason;
+    return {
+      id: String(conversation.id), revision: String(history.entries.at(-1)?.id ?? 0),
+      savedModel: agent.model && `${agent.model.provider}/${agent.model.modelId}`, messages, summary,
+      usage, reason, modelCalls: replies.length || undefined,
+      toolCalls: turn.length ? results.filter(result => !result.isError).length : undefined,
+      elapsedMs: turn.length > 1 ? turn.at(-1)!.timestamp - turn[0].timestamp : undefined,
+    };
+  }
+
+  async function find(id: string, location: SessionLocation) {
+    if (/^[a-f0-9-]{36}$/.test(id)) throw new Error("This JSONL session is archived. See the CLI guide for read-only access.");
+    const conversation = await harness.conversation(nativeId(id) as ConversationId, ctx);
+    const saved = conversation && await harness.snapshot(Location, conversation.id, ctx);
+    if (!conversation || !saved || saved.role === "worker" ||
+        !sameLocation(saved, location)) {
+      throw new Error("Unknown conversation in this directory and workspace.");
+    }
+    return conversation;
+  }
+
+  async function open(location: SessionLocation, fresh: boolean) {
+    const scope = { cwd: location.cwd ?? process.cwd(), workspace: location.workspace ?? null };
+    const root = await harness.root(ctx);
+    if (!fresh) {
+      const main = await harness.snapshot(Location, root.id, ctx);
+      if (!main) {
+        const bound = await root.commit(async tx => {
+          const saved = await tx.doc(Location, root.id);
+          if (!saved.cwd) await setLocation(tx, root.id, { ...scope, role: "main" });
+          return saved.cwd === scope.cwd && saved.workspace === scope.workspace;
+        }, ctx);
+        if (bound) return root;
+      } else if (main.cwd === scope.cwd && main.workspace === scope.workspace) return root;
+      // Each additional workspace gets an independent, stable default conversation.
+      const id = await root.commit(async tx => {
+        const index = await tx.doc(WorkspaceConversations);
+        const key = JSON.stringify([scope.cwd, scope.workspace]);
+        if (index.ids[key] !== undefined) return index.ids[key];
+        const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
+        await setLocation(tx, created.id, { ...scope, role: "chat" });
+        index.ids[key] = created.id;
+        return created.id;
+      }, ctx);
+      return (await harness.conversation(id as ConversationId, ctx))!;
+    }
+    return harness.createConversation({
+      ownership: { kind: "ownerless" }, init: (tx, id) => setLocation(tx, id, { ...scope, role: "chat" }),
+    }, ctx);
+  }
+
+  async function list(location: SessionLocation) {
+    const results = [];
+    let cursor: Cursor | undefined;
+    do {
+      const page = await harness.commit(tx => tx.scanConversations({}, 100, cursor), ctx);
+      cursor = page.next;
+      for (const record of page.items) {
+        const saved = await harness.snapshot(Location, record.id, ctx);
+        if (!saved || saved.role === "worker" || !sameLocation(saved, location)) continue;
+        const conversation = (await harness.conversation(record.id, ctx))!;
+        const entries = await conversation.entries({}, 1, undefined, ctx);
+        const history = await view(conversation);
+        results.push({ id: history.id, modified: new Date(entries.items[0]?.model?.at(-1)?.timestamp ?? saved.created).toISOString(),
+          messageCount: history.messages.length });
+      }
+    } while (cursor);
+    return results.sort((a, b) => b.modified.localeCompare(a.modified));
+  }
+
+  async function run(conversation: Conversation, request: TurnOptions, emit: Emit, signal: AbortSignal,
+      extra?: { journal: ToolJournal; hooks: WriteHooks; requestId: string; access?: Awaited<ReturnType<typeof prepareWorkspace>> }) {
+    if (busy.has(conversation.id)) throw new Error("This conversation already has a running turn.");
+    busy.add(conversation.id);
+    const started = performance.now();
+    const turn = extra?.requestId ?? randomUUID();
+    let access = extra?.access;
+    let mcp: Awaited<ReturnType<typeof connectMcp>> | undefined;
+    let status: McpStatus | undefined;
+    let extension: ReturnType<typeof defineExtension> | undefined;
+    let providerSession: string | undefined;
+    let run: Active | undefined;
+    let abort: (() => void) | undefined;
+    let aborting: Promise<unknown> | undefined;
+    const setupFailure = (model: string, error: string): TurnReport => {
+      const report: TurnReport = {
+        reason: "error", error, model, turn, elapsedMs: Math.round(performance.now() - started),
+        modelCalls: 0, toolCalls: 0, toolResults: [], ...(status ? { mcp: status } : {}),
+      };
+      emit({ type: "finish", report });
+      return report;
+    };
+    try {
+      const previous = await view(conversation);
+      if (request.expectedProvider !== undefined &&
+          (previous.savedModel?.split("/", 1)[0] ?? null) !== request.expectedProvider) {
+        throw new Error("The saved conversation changed provider. Use /resume before sending again.");
+      }
+      const model = request.model ?? (extra ? undefined : previous.savedModel) ??
+        request.settings.model ?? "deepseek/deepseek-flash";
+      const slash = model.indexOf("/");
+      const provider = model.slice(0, slash);
+      const modelId = model.slice(slash + 1);
+      const selected = slash > 0 ? models.getModel(provider, modelId) : undefined;
+      if (!selected || !models.getProvider(provider)?.auth.apiKey?.login) throw new Error(modelSelectionError);
+      const thinking = getSupportedThinkingLevels(selected).find(level => level === request.thinking);
+      const auth = credential(provider, request.settings.keys[provider] ?? "");
+      const selectionError = request.thinking !== undefined && (!thinking || !selected.reasoning)
+        ? "Choose a thinking level supported by this model." : undefined;
+      if (!auth.apiKey) return setupFailure(model, "Set " + auth.variable + " or use /login in chat.");
+      if (selectionError) return setupFailure(model, selectionError);
+      signal.throwIfAborted();
+      if (!access && request.workspace) access = await prepareWorkspace(request.workspace, request.write, request.commands, extra?.hooks);
+      if (access && workspacePath(access.root) !== request.workspace) throw new Error("The workspace path changed.");
+      const workspace = access && { root: access.root, path: workspacePath(access.root), write: access.write };
+      const resources = loadTurnResources({ workspace, trustProject: request.trustProject,
+        extraDirs: configuredSkillDirs(request.settings.skillDirs) });
+      const skill = resources.skills.skills.find(item => item.name === request.selectedSkill);
+      if (request.selectedSkill !== undefined && !skill) throw new Error("The selected Skill is unavailable.");
+      const selectedSkill = skill && { skill, body: loadSkillBody(skill) };
+      const tools: AgentTool<any>[] = [echoTool, ...access?.tools ?? []];
+      if (resources.skills.skills.length) tools.push(createSkillTool({ skills: resources.skills.skills, preloaded: skill?.name }));
+      if (request.settings.history && previous.summary) {
+        const page = await conversation.entries({}, 512, undefined, ctx);
+        const edited = new Set(page.items.flatMap(entry => entry.edits?.map(edit => edit.target) ?? []));
+        const prompts = new Map(page.items.filter(entry => !edited.has(entry.id)).flatMap(entry =>
+          (entry.model ?? []).flatMap(message => message.role === "user" && typeof message.content === "string"
+            ? [[Number(entry.id).toString(16).padStart(8, "0"), message.content.slice(0, 65536)] as const] : [])));
+        tools.push(historyLookup(prompts));
+      }
+      if (request.mcp) {
+        try {
+          mcp = await connectMcp(request.mcp, signal, (next, declarations) => {
+            status = next;
+            emit({ type: "mcp", status: next, declarations: declarations?.map(toToolDeclaration) ?? [] });
+          });
+        } catch {
+          signal.throwIfAborted();
+          return setupFailure(model, status?.error ?? "MCP connection failed.");
+        }
+        tools.push(...mcp.tools);
+      }
+      run = { key: auth.apiKey, emit, signal, limit: request.windowLimit, maxCalls: request.settings.maxCalls,
+        systemPrompt: buildTurnSystemPrompt(model, resources, selectedSkill, workspace, request.settings.systemPrompt),
+        report: { modelCalls: 0, toolCalls: 0, toolResults: [], usage: undefined } };
+      const current = run;
+      const context = await conversation.context(ctx);
+      const user: UserMessage = { role: "user", content: request.prompt, timestamp: Date.now() };
+      const system = createInitialSystemMessage(current.systemPrompt, tools.map(toToolDeclaration))!;
+      const input = contextSnapshot([system, user], selected.contextWindow, selected.maxTokens, request.windowLimit);
+      const limits = input.limits;
+      const earlier = safeHistory(context.messages, false).filter(message => message.role !== "system");
+      const projected = contextSnapshot([system, ...earlier, user], selected.contextWindow, selected.maxTokens, request.windowLimit);
+      if (limits.outputLimit < 1 || input.tokens > limits.inputLimit) {
+        throw new Error("The current prompt and tools exceed the configured context window.");
+      }
+      // Durable's normal threshold uses provider-reported usage when available.
+      // A local estimate over the configured limit also requests a native cut.
+      let forceCompaction = projected.tokens > limits.inputLimit;
+      const compaction = {
+        reserveTokens: Math.min(selected.contextWindow, selected.contextWindow - limits.inputLimit +
+          estimateTextTokens(current.systemPrompt)),
+        keepRecentTokens: Math.min(12000, Math.floor(limits.inputLimit / 2)),
+        backgroundTokens: 0,
+      };
+      let seen: { name: string; arguments: unknown }[] = [];
+      const ids = new Set<string>();
+      const presented = new Set<string>();
+      const validators = new Map(tools.map(tool => [tool.name, compile(tool.parameters)]));
+      let block: string | undefined;
+      let failed = false;
+      let batchFailed = false;
+      let offered = 0;
+      extension = defineExtension({ name: "rill-turn-" + turn,
+        sections: [section("rill", () => "You are Rill, a personal AI assistant.", { tag: false })],
+        hooks: [hook(GenerationTask, {
+          async beforeRequest() {
+            if (forceCompaction) {
+              forceCompaction = false;
+              await conversation.configure({ compaction }, ctx);
+            }
+          },
+          afterResponse(message) {
+            if (message.stopReason !== "toolUse") return;
+            batchFailed = false;
+            block = undefined;
+            const calls = message.content.filter(part => part.type === "toolCall");
+            if (!calls.length || calls.some(call => call.argumentsError || !call.id)) {
+              block = current.halt = "Incomplete tool request.";
+            }
+            for (const call of calls) {
+              const validator = validators.get(call.name);
+              if (!validator) block ??= "Denied. Tool not enabled for this turn.";
+              else if (call.name.startsWith("mcp__") &&
+                  Buffer.byteLength(JSON.stringify(call.arguments)) > MCP_ARGUMENT_MAX_BYTES) {
+                block ??= "MCP arguments exceed 16 KiB.";
+              } else if (!validator.check(call.arguments)) block ??= "Invalid tool arguments. Check the tool schema.";
+              if (ids.has(call.id) || seen.some(old => old.name === call.name &&
+                  isDeepStrictEqual(old.arguments, call.arguments))) block = current.halt = "Repeated tool request.";
+              ids.add(call.id);
+              if (call.name === "write" || call.name === "edit") {
+                seen = seen.filter(old => old.name !== "read" && old.name !== "bash");
+              }
+              seen.push(call);
+            }
+            offered += calls.length;
+            if (request.settings.maxCalls !== undefined &&
+                (offered > request.settings.maxCalls || current.report.modelCalls >= request.settings.maxCalls)) {
+              block = current.halt = "Call limit reached.";
+            }
+          },
+        }), hook(CompactionTask, {
+          async beforeCompact(compaction, api, context) {
+            const live = await api.snapshot(LiveDoc, api.conversationId, context);
+            if (live?.run?.first !== undefined && compaction.firstKept > live.run.first) return { kind: "decline" };
+          },
+        }), hook(ToolTask, {
+          beforeTool() {
+            if (block || current.halt || batchFailed) return { block: block ?? current.halt ?? "An earlier tool in this batch failed." };
+          },
+          afterTool(call, result) {
+            if (!result.isError) return;
+            batchFailed = failed = true;
+            const message = block ?? result.diagnostics?.map(item => item.message).join("\n");
+            if (message && !presented.has(call.id)) {
+              const event = completedTool(call.name, call.id, true, undefined,
+                { content: [{ type: "text", text: message }], details: result.details });
+              current.report.toolResults.push({ name: call.name, status: "blocked" });
+              emit(event);
+            }
+            if (block) return { ...result, output: [{ type: "text", text: block }], diagnostics: [] };
+          },
+        })],
+        tools: tools.map(tool => defineTool({
+          name: tool.name, description: tool.description, parameters: tool.parameters, replay: "unsafe",
+          constrainedSampling: tool.constrainedSampling,
+          async execute(args, api, context) {
+            const id = api.callId;
+            const name = tool.name;
+            const raw = { id, name, args };
+            const toolSignal = context.abortSignal ? AbortSignal.any([signal, context.abortSignal]) : signal;
+            toolSignal.throwIfAborted();
+            emit({ type: "tool", id, name, status: "running", args });
+            const before = await extra?.journal.beforeCall?.(raw).catch(() => {
+              current.halt = "Could not save tool intent. Check the task before retrying.";
+              throw new Error(current.halt);
+            });
+            let result;
+            const start = performance.now();
+            try {
+              if (before?.block) throw new Error(before.reason);
+              result = await tool.execute(id, args, toolSignal);
+            } catch (error) {
+              result = { content: [{ type: "text" as const, text: error instanceof Error ? error.message : "Tool failed." }],
+                details: {}, isError: true };
+            }
+            const details = result.details as JsonValue | undefined;
+            const isError = (commandFailed(details) || ("isError" in result && result.isError === true) ||
+              (typeof details === "object" && details !== null && "isError" in details && details.isError === true));
+            const event = completedTool(name, id, isError, Math.round(performance.now() - start), result);
+            await extra?.journal.afterCall?.(raw, event).catch(() => {
+              current.halt = "Could not save tool outcome. Check the task before retrying.";
+              throw new Error(current.halt);
+            });
+            if (event.unknown) current.halt = "An MCP call may have run without returning a result.";
+            if (event.status === "ok") current.report.toolCalls++;
+            const { status, exitCode, detail } = event;
+            presented.add(id);
+            current.report.toolResults.push({ name, status, exitCode, detail });
+            emit(event);
+            return { output: result.content, details, isError };
+          },
+        })),
+      });
+      registry.install(extension);
+      const installed = extension;
+      providerSession = await conversation.commit(async tx => {
+        await configure(tx, conversation.id, {
+          model: { provider, modelId }, thinkingLevel: thinking ?? "off",
+          extensions: [installed], instructions: null,
+          compaction: forceCompaction ? {
+            ...compaction, reserveTokens: selected.contextWindow, keepRecentTokens: estimateMessageTokens(user),
+          } : compaction,
+        });
+        return (await tx.doc(ProviderDoc, conversation.id)).sessionId;
+      }, ctx);
+      active.set(providerSession, current);
+      signal.throwIfAborted();
+      const edits = context.entries.flatMap((entry, index) => {
+        const before = context.contributions[index];
+        const after = safeHistory(before, false);
+        return after.some((message, i) => message !== before[i])
+          ? [{ target: entry.id, action: "replace" as const, messages: after }] : [];
+      });
+      if (edits.length) await conversation.submit({ type: "write", entry: { kind: "rill.context", edits } }, ctx);
+      signal.throwIfAborted();
+      // Instructions are rendered only while this launch extension is active.
+      emit({ type: "start", model, session: previous });
+      const submission = await conversation.submit({ type: "input", content: request.prompt, requestId: turn, whenBusy: "reject" }, ctx);
+      abort = () => { aborting ??= conversation.abort(ctx); void aborting.catch(() => {}); };
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) abort();
+      const result = await submission.wait(ctx);
+      await aborting;
+      await conversation.waitForIdle(ctx);
+      if (result.type === "input" && result.status === "unanswered" && result.entry !== undefined) {
+        await conversation.submit({ type: "write", entry: {
+          kind: "rill.context", edits: [{ target: result.entry, action: "omit" }],
+        } }, ctx);
+      }
+      await mcp?.close();
+      mcp = undefined;
+      const history = await view(conversation);
+      const reason = signal.aborted || result.reason === "aborted" ? "aborted" :
+        result.status === "done" && !failed && !current.halt ? (current.lastReason === "length" ? "length" : "stop") : "error";
+      const report: TurnReport = {
+        ...current.report, reason, model, turn, sessionId: history.id,
+        elapsedMs: Math.round(performance.now() - started),
+        resources: resourceSummary(resources, skill?.name), ...(status ? { mcp: status } : {}),
+        error: reason === "error" ? current.halt ?? (failed ? "A tool failed or its result is unknown." :
+          providerFailure) : undefined,
+      };
+      emit({ type: "finish", report, session: { ...history, reason, usage: report.usage,
+        modelCalls: report.modelCalls, toolCalls: report.toolCalls, elapsedMs: report.elapsedMs } });
+      return report;
+    } finally {
+      if (abort) signal.removeEventListener("abort", abort);
+      if (providerSession) active.delete(providerSession);
+      if (extension) registry.uninstall(extension);
+      try { await mcp?.close(); } finally {
+        try { if (!extra?.access) await access?.root.close(); } finally { busy.delete(conversation.id); }
+      }
+    }
+  }
+
+  return { harness, open, find, list, run, view };
+}
+
+function commandFailed(details: JsonValue | undefined) {
+  return typeof details === "object" && details !== null && "exitCode" in details &&
+    typeof details.exitCode === "number" && details.exitCode !== 0;
+}
+
+const WorkspaceConversations = defineDoc<{ ids: Record<string, number> }>({
+  kind: "rill.workspaces", version: 1, scope: "session", initial: () => ({ ids: {} }), checkpointWhen: () => true,
+});

@@ -109,7 +109,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   pane.send("SWITCH");
   await pane.waitFor(/ACK SWITCH[\s\S]*Ready/);
   assert.equal(run.requests().at(-1).model, "deepseek-v4.1-flash");
-  assert.equal(run.requests().at(-1).session, id);
+  assert.equal(run.requests().at(-1).session, run.providerSession(id));
   assert.deepEqual(users(run.requests().at(-1)), [firstPrompt, "READ next", "RECALL", "SWITCH"]);
 
   pane.send("/new");
@@ -119,9 +119,9 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   assert.doesNotMatch(pane.screen(), /SWITCH|RECALL/);
   pane.send("RECALL");
   await pane.waitFor(/No earlier answer[\s\S]*Ready/);
-  assert.notEqual(sessionId(await pane.status(/Session: [0-9a-f-]{36}/)), id);
+  assert.notEqual(sessionId(await pane.status(/Session: [1-9][0-9]*/)), id);
   assert.deepEqual(users(run.requests().at(-1)), ["RECALL"]);
-  assert.equal(run.sessionFiles().length, 2);
+  assert.equal(run.conversationIds().length, 2);
 
   pane.send("/resume " + id);
   await pane.waitFor(/Resume a session/);
@@ -138,8 +138,8 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   assert.match(savedView, /DeepSeek V4\.1 Flash 1214/);
   await restored.status(/Turn tokens: 6/);
   const saved = run.entries(id);
-  assert.deepEqual(saved.filter(entry => entry.type === "model_change").map(entry => entry.provider), ["deepseek", "opencode-go"]);
-  assert.equal(saved.filter(entry => entry.customType === "rill.turn").length, 4);
+  assert.deepEqual([...new Set(saved.flatMap(entry => entry.message?.role === "assistant" ? [entry.message.provider] : []))], ["deepseek", "opencode-go"]);
+  assert.equal(run.turns(id).length, 4);
   assert.equal(saved.filter(entry => entry.message?.role === "toolResult").length, 1);
   restored.send("/exit");
   await restored.waitFor(/Terminal restored, exit 0/);
@@ -174,9 +174,6 @@ test("chat displays compaction and uses the saved summary on the next turn", { s
   }
   const entries = run.entries(id);
   assert.equal(entries.filter(entry => entry.type === "compaction").length, 1);
-  const report = entries.find(entry => entry.customType === "rill.turn" && entry.data.compaction).data;
-  assert.ok(report.compaction.tokensBefore > report.compaction.tokensAfter);
-  assert.equal(report.usage.total, 12);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 });
@@ -215,7 +212,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   pane.send("CANCEL CTRL");
   await pane.waitFor(/Waiting in CANCEL CTRL/);
   competing.send("BUSY TARGET");
-  await competing.waitFor(/Session is busy[\s\S]*Ready/);
+  await competing.waitFor(/conversation already has a running turn[\s\S]*Ready/);
   assert.equal(run.requests().length, beforeBusy + 1);
   pane.keys("C-c");
   await pane.waitFor(/Waiting in CANCEL CTRL[\s\S]*Turn cancelled\.[\s\S]*Ready/);
@@ -234,7 +231,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   assert.equal(switched.status, 0, switched.stderr);
   const beforeSwitch = run.requests().length;
   competing.send("RACE");
-  await competing.waitFor(/saved session changed provider[\s\S]*Ready/);
+  await competing.waitFor(/saved conversation changed provider[\s\S]*Ready/);
   assert.equal(run.requests().length, beforeSwitch);
   competing.keys("C-u");
   competing.send("/resume " + id);
@@ -243,9 +240,9 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   await competing.waitFor(/DeepSeek V4\.1 Flash 1214 ·/);
   competing.send("AFTER RACE");
   await competing.waitFor(/ACK AFTER[\s\S]*Ready/);
-  assert.equal(run.requests().at(-1).session, id);
+  assert.equal(run.requests().at(-1).session, run.providerSession(id));
   const saved = run.entries(id);
-  assert.equal(saved.filter(entry => entry.data?.reason === "aborted").length, 2);
+  assert.equal(run.turns(id).filter(turn => turn.reason === "aborted").length, 2);
   assert.equal(saved.filter(entry => entry.message?.toolName === "echo").length, 0);
   assert.equal(saved.filter(entry => entry.message?.toolName === "write" && !entry.message.isError).length, 1);
   for (const client of [competing, pane]) {
@@ -268,8 +265,8 @@ test("chat restores terminal modes after an active termination signal or uncaugh
   const fatal = await crashed.waitFor(/Terminal restored, exit 1/);
   assert.match(fatal, /Interactive terminal stopped unexpectedly/);
   assert.doesNotMatch(fatal, /synthetic terminal fault/);
-  assert.equal(run.sessionFiles().length, 2);
-  assert.ok(run.sessionFiles().every(name => !existsSync(join(run.dir, name + ".lock"))));
+  assert.equal(run.conversationIds().length, 1);
+  assert.ok(existsSync(join(run.dir, "runtime.sqlite")));
 });
 
 test("visible thinking and tool regions stream, toggle, scroll and replay", { skip: !hasTmux }, async t => {
@@ -294,7 +291,7 @@ test("visible thinking and tool regions stream, toggle, scroll and replay", { sk
   assert.doesNotMatch(await pane.waitFor(/Visible stream/), /Final only/);
   writeFileSync(join(run.home, "release-thinking"), "");
   await pane.waitFor(/Final only[\s\S]*Ready/);
-  const id = run.sessionFiles()[0].slice(-42, -6);
+  const id = run.conversationIds()[0];
   click("Visible stream");
   await pane.waitFor(/Thinking…… ▸ Expand/);
   pane.send("RANGE");

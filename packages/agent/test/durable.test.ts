@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
-import { cancelTask, createTask, listTasks, readTask, runTask } from "../src/task.ts";
-import { journal, type Attempt } from "../src/task-evidence.ts";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { openRuntime } from "../../cli/src/runtime-server.ts";
+import { hash, journal, type Attempt } from "../src/task-evidence.ts";
 
 function setup(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "rill-durable-db-"));
@@ -20,101 +18,53 @@ function setup(t: TestContext) {
   });
   const dir = join(home, ".rill", "tasks");
   const input = { goal: "Test", requestId: "test", cwd: home, workspace: null, check: null };
-  return { home, dir, input, file: (id: string) => join(dir, id + ".sqlite") };
+  return { home, dir, input, db: join(home, "runtime.sqlite") };
 }
 
-test("simultaneous identical submissions publish one custom task and no generation", async t => {
-  const { input, dir, file } = setup(t);
-  const replies = await Promise.all(Array.from({ length: 10 }, () => createTask(input)));
-  assert.equal(replies.filter(r => r.created).length, 1);
-  assert.equal(new Set(replies.map(r => r.view.id)).size, 1);
-  const { id } = replies[0].view;
-  assert.equal(readdirSync(dir).filter(n => n.endsWith(".sqlite")).length, 1);
-  const db = new DatabaseSync(file(id), { readOnly: true });
-  assert.deepEqual(db.prepare("SELECT kind FROM tasks").all().map(row => row.kind), ["rill.task"]);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM entries").get()!.n, 0);
-  db.close();
-  assert.equal((await cancelTask(id)).durable.outcome, "aborted");
-  assert.equal((await createTask(input)).view.state, "cancelled");
+test("simultaneous admissions deduplicate and atomically assign a separate worker conversation", async t => {
+  const { input, db } = setup(t);
+  const runtime = await openRuntime(db);
+  const { tasks, conversations } = runtime;
+  try {
+    const replies = await Promise.all(Array.from({ length: 4 }, () => tasks.createTask(input)));
+    assert.equal(replies.filter(reply => reply.created).length, 1);
+    assert.equal(new Set(replies.map(reply => reply.view.id)).size, 1);
+    const { id, conversation } = replies[0].view;
+    const root = await conversations.harness.root(ctx);
+    assert.notEqual(conversation, String(root.id));
+    const counts = await conversations.harness.commit(async tx => ({
+      workers: (await tx.scanConversations({ ownerConversationId: root.id }, 10)).items.length,
+      generation: (await tx.scanTasks({ kind: "pi.generation" }, 10)).items.length,
+    }), ctx);
+    assert.deepEqual(counts, { workers: 1, generation: 0 });
+    assert.equal((await tasks.cancelTask(id)).durable.outcome, "aborted");
+  } finally {
+    await conversations.harness.close(ctx);
+  }
+  const reopened = await openRuntime(db);
+  try {
+    assert.equal((await reopened.tasks.createTask(input)).view.state, "cancelled");
+  } finally { await reopened.conversations.harness.close(ctx); }
 });
 
-test("a schema 2 database migrates on the first writer and preserves its task", async t => {
-  const { input, file } = setup(t);
-  const { view } = await createTask(input);
-  const path = file(view.id);
-  // Version 2 stores the indexed strings as JSON string literals.
-  const db = new DatabaseSync(path);
-  db.exec(`UPDATE tasks SET kind=json_quote(kind);
-    UPDATE documents SET kind=json_quote(kind), key_value=CASE WHEN key_value IS NULL THEN NULL ELSE json_quote(key_value) END;
-    UPDATE durable_schema SET version=2`);
-  db.close();
-  const bytes = readFileSync(path);
-  assert.deepEqual(await readTask(view.id), view);
-  assert.deepEqual(readFileSync(path), bytes);
-  assert.equal((await cancelTask(view.id)).requestId, input.requestId);
-  const migrated = new DatabaseSync(path, { readOnly: true });
-  assert.equal(migrated.prepare("SELECT version FROM durable_schema").get()!.version, CURRENT_SQLITE_SCHEMA_VERSION);
-  migrated.close();
-  assert.equal((await readTask(view.id)).state, "cancelled");
-});
-
-for (const [scenario, damage] of [
-  ["newer SQLite schema", "UPDATE durable_schema SET version=9000"],
-  ["failed migration", "UPDATE durable_schema SET version=2; UPDATE tasks SET kind='invalid JSON'"],
-  ["invalid input", "UPDATE tasks SET record=json_set(record,'$.input.goal',42)"],
-  ["invalid checkpoint", "UPDATE tasks SET record=json_set(record,'$.state.checkpoint.phase','broken')"],
-  ["missing record", "DELETE FROM tasks"],
-] as const) {
-  test(scenario + " blocks execution and leaves the original bytes intact", async t => {
-    const { input, file } = setup(t);
-    const { view: { id } } = await createTask(input);
-    const db = new DatabaseSync(file(id));
-    db.exec(damage);
-    db.close();
-    const bytes = readFileSync(file(id));
-    await assert.rejects(readTask(id));
-    await assert.rejects(runTask(id, { command: "run", workspace: null, commands: [], write: false }, () => assert.fail()));
-    assert.equal((await listTasks())[0].state, "damaged");
-    assert.deepEqual(readFileSync(file(id)), bytes);
-  });
-}
-
-test("a development JSONL task reserves its request ID without running old code", async t => {
-  const { input, dir } = setup(t);
+test("legacy JSONL and SQLite prevent repeated admission and remain untouched", async t => {
+  const { input, dir, db } = setup(t);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, "aaaa00001111.jsonl");
   const bytes = JSON.stringify({ type: "task", ...input }) + "\n";
   writeFileSync(path, bytes, { mode: 0o600 });
-  await assert.rejects(createTask(input), /Legacy task/);
-  assert.equal((await listTasks())[0].state, "legacy");
-  assert.ok((await createTask({ ...input, requestId: "other" })).created);
-  assert.equal(readFileSync(path, "utf8"), bytes);
-});
-
-test("private modes and unlinked databases are required", async t => {
-  const { input, dir, file } = setup(t);
-  const { view: { id } } = await createTask(input);
-  chmodSync(dir, 0o755);
-  await assert.rejects(readTask(id), /private/);
-  chmodSync(dir, 0o700);
-  chmodSync(file(id), 0o644);
-  await assert.rejects(readTask(id), /private/);
-  chmodSync(file(id), 0o600);
-  symlinkSync(file(id), file("aaaaaaaaaaaa"));
-  await assert.rejects(readTask("aaaaaaaaaaaa"), /links/);
-  linkSync(file(id), file("bbbbbbbbbbbb"));
-  await assert.rejects(readTask(id), /links/);
-  await assert.rejects(readTask("../tasks"), /ID/);
-});
-
-test("an interrupted transaction never publishes a partial task update", async t => {
-  const { input, file } = setup(t);
-  const { view } = await createTask(input);
-  const db = new DatabaseSync(file(view.id));
-  db.exec("BEGIN IMMEDIATE; DELETE FROM tasks");
-  db.close();
-  assert.deepEqual(await readTask(view.id), view);
-  assert.ok(existsSync(file(view.id)));
+  const oldId = "old-sqlite-id";
+  const oldSqlite = join(dir, hash(oldId).slice(0, 12) + ".sqlite");
+  writeFileSync(oldSqlite, "archival placeholder", { mode: 0o600 });
+  const runtime = await openRuntime(db);
+  try {
+    await assert.rejects(runtime.tasks.createTask(input), /Archived task/);
+    await assert.rejects(runtime.tasks.createTask({ ...input, requestId: oldId }), /Archived task/);
+    assert.deepEqual((await runtime.tasks.listTasks()).map(task => task.state), ["legacy", "legacy"]);
+    assert.equal(readFileSync(oldSqlite, "utf8"), "archival placeholder");
+    assert.ok((await runtime.tasks.createTask({ ...input, requestId: "other" })).created);
+    assert.equal(readFileSync(path, "utf8"), bytes);
+  } finally { await runtime.conversations.harness.close(ctx); }
 });
 
 test("a fresh call ID cannot repeat the same successful MCP operation", async () => {
