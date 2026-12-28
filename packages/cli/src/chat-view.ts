@@ -1,11 +1,14 @@
+import { AssistantMessageComponent, UserMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { credentialFilter } from "../../ai/src/auth.ts";
+import { toolBlock } from "./tool-view.ts";
 import {
   CURSOR_MARKER, CombinedAutocompleteProvider, Container, Editor, Input, Loader, Markdown, SelectList, Text,
   Spacer, wrapTextWithAnsi, matchesKey, renderFakeCursor, stripTerminalSequences, truncateToWidth, visibleWidth,
   type Component, type EditorTheme, type MarkdownTheme, type SelectItem, type TUI,
 } from "@earendil-works/pi-tui";
 import type { SessionView } from "../../agent/src/session.ts";
-import { skillToolDetail } from "../../agent/src/resources.ts";
-import { toolOutcome, type ToolStatus, type TurnProgress } from "../../agent/src/turn.ts";
+import { completedTool, type ToolProgress, type TurnProgress } from "../../agent/src/turn.ts";
 import { Welcome, useColor } from "./brand.ts";
 import { statusLines, type ChatStatus } from "./status.ts";
 
@@ -14,7 +17,6 @@ export const commands = [
   { name: "resume", description: "Open a saved conversation" },
   { name: "model", description: "Choose a model from the catalog" },
   { name: "thinking", description: "Choose the reasoning level for this model" },
-  { name: "thinning", description: "Alias for /thinking" },
   { name: "login", description: "Save or replace a provider API key" },
   { name: "logout", description: "Remove a local provider API key" },
   { name: "suggestions", description: "Show or turn suggestions on or off" },
@@ -44,14 +46,16 @@ const markdownTheme: MarkdownTheme = {
   resolveLink: () => undefined,
 };
 
-const toolLabels = { checking: "Checking", running: "Running", ok: "Succeeded", error: "Failed", blocked: "Denied" };
+// Only the bundled theme. Rill owns the editor, keybindings and session.
+initTheme("dark", false);
 
-function toolLine(name: string, status: ToolStatus | "interrupted", exitCode?: number, denied?: boolean, detail?: string) {
-  const label = status === "interrupted" ? "Interrupted" :
-    status === "error" && denied ? "Denied" : toolLabels[status];
-  return `Tool ${truncateToWidth(plain(name).replace(/\s+/g, " "), 64, "…")} · ${label}` +
-    (detail ? ` · ${truncateToWidth(plain(detail).replace(/\s+/g, " "), 120, "…")}` : "") +
-    (Number.isInteger(exitCode) ? ` (exit ${exitCode})` : "");
+function displayFilter() {
+  const hide = credentialFilter();
+  return (value: string) => hide(plain(value).replaceAll("\t", "    ")
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, "[hidden]")
+    .replace(/(?:authorization|cookie|api[_-]?key|password|secret|token|credential)["']?\s*[:=]\s*[^\n]*/gi, "[hidden]")
+    .replace(/\b(?:bearer\s+\S+|sk-[\w-]{12,}|gh[pousr]_\w+)/gi, "[hidden]"));
 }
 
 function messageText(content: string | readonly { type: string; text?: string }[]) {
@@ -59,14 +63,30 @@ function messageText(content: string | readonly { type: string; text?: string }[
   return content.flatMap(part => part.type === "text" ? [part.text ?? ""] : []).join("");
 }
 
+function promptBlock(prompt: string, paint = color): Component {
+  const body = new UserMessageComponent(plain(prompt).replaceAll("\t", "    "), markdownTheme, 2);
+  let cached: { width: number; lines: string[] } | undefined;
+  return {
+    invalidate() { cached = undefined; body.invalidate(); },
+    render(width) {
+      if (cached?.width === width) return cached.lines;
+      const rows = body.render(Math.max(5, width - 2)).map(line => stripTerminalSequences(line));
+      const lines = ["", ...rows.map(line => paint ? " \x1b[30;107m" + line + "\x1b[0m" : " │ " + line.slice(2).trimEnd())];
+      cached = { width, lines };
+      return lines;
+    },
+  };
+}
+
 export function promptLines(prompt: string, width: number, paint = color) {
-  const inner = Math.max(1, width - 6);
-  return ["", ...wrapTextWithAnsi(plain(prompt).replaceAll("\t", "    "), inner).map(line => {
-    const content = truncateToWidth(line, inner, "");
-    if (!paint) return " │ " + content;
-    const pad = " ".repeat(inner - visibleWidth(content) + 2);
-    return " \x1b[30;107m  " + content + pad + "\x1b[0m";
-  })];
+  return promptBlock(prompt, paint).render(width);
+}
+
+class Reply extends AssistantMessageComponent {
+  override render(width: number) {
+    const rows = super.render(width);
+    return color ? rows : rows.map(line => stripTerminalSequences(line));
+  }
 }
 
 class SecretInput extends Input {
@@ -148,10 +168,11 @@ export class ChatView {
   private input = new Container();
   private status = new Container();
   private bar = new StatusBar();
-  private reply?: { body: Markdown; text: string };
-  private tools = new Map<string, { row: Text; name: string; status: ToolStatus; denied?: boolean; detail?: string }>();
-  private lastTool?: Text;
-  private reads?: { row: Text; count: number };
+  private reply?: AssistantMessageComponent;
+  private tools = new Map<string, ReturnType<typeof toolBlock>>();
+  private expanded = false;
+  private details: ((expanded: boolean) => void)[] = [];
+  private safe = displayFilter();
   private loader?: Loader;
   private editor!: ComposerEditor;
   private submitting = true;
@@ -172,8 +193,8 @@ export class ChatView {
 
   showSession(session?: SessionView) {
     this.transcript.clear();
-    this.reads = undefined;
-    this.lastTool = undefined;
+    this.details = [];
+    if (session) this.safe = displayFilter();
     this.reply = undefined;
     this.tools.clear();
     this.suggestion = undefined;
@@ -194,22 +215,18 @@ export class ChatView {
     });
     this.focusEditor();
     if (session?.summary) this.appendMarkdown("Earlier turns compacted", session.summary);
+    const calls = new Map<string, unknown>();
     for (const message of session?.messages ?? []) {
-      if (message.role === "toolResult") {
-        const denied = !message.toolName.startsWith("mcp__") && message.isError && /\bDenied\./.test(messageText(message.content));
-        const exitCode = message.toolName === "bash" ? (message.details as { exitCode?: unknown } | undefined)?.exitCode : undefined;
-        const mcp = message.details as { mcp?: unknown; unknown?: boolean } | undefined;
-        const detail = message.toolName === "skill" ? skillToolDetail(message.details) :
-          message.toolName.startsWith("mcp__") && typeof mcp?.mcp === "string"
-            ? mcp.mcp + (mcp.unknown ? " · Outcome unknown" : "") : undefined;
-        const row = this.toolRow(message.toolName);
-        row.setText(toolLine(message.toolName, toolOutcome(message.isError, message.durationMs),
-          typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : undefined, denied, detail));
-        if (message.toolName === "read" && !message.isError) this.groupReads(row);
+      if (message.role === "user") {
+        calls.clear();
+        this.addPrompt(messageText(message.content));
+      } else if (message.role === "assistant") {
+        this.assistant(message, true);
+        for (const part of message.content) if (part.type === "toolCall") calls.set(part.id, part.arguments);
       } else {
-        const text = messageText(message.content);
-        if (message.role === "user") this.addPrompt(text);
-        if (message.role === "assistant" && text) this.appendMarkdown("Rill", text);
+        const result = completedTool(message.toolName, message.toolCallId, message.isError, message.durationMs, message);
+        this.tool({ ...result, args: calls.get(message.toolCallId) });
+        calls.delete(message.toolCallId);
       }
     }
     this.refreshComposer();
@@ -219,18 +236,20 @@ export class ChatView {
   private appendMarkdown(label: string, text: string) {
     this.transcript.addChild(new Spacer(1));
     this.transcript.addChild(new Text(bold(label), 1, 0));
-    const body = new Markdown(plain(text), 1, 0, markdownTheme);
+    const body = new Markdown(this.safe(text), 1, 0, markdownTheme);
     this.transcript.addChild(body);
     return body;
   }
 
-  addPrompt(prompt: string) {
-    this.transcript.addChild({ invalidate() {}, render: width => promptLines(prompt, width) });
-    this.editor.addToHistory(prompt);
+  addPrompt(prompt: string, live = false) {
+    if (live) this.safe = displayFilter();
+    const text = this.safe(prompt);
+    this.transcript.addChild(promptBlock(text));
+    this.editor.addToHistory(text);
   }
 
   notice(message: string) {
-    this.transcript.addChild(new Text(plain(message), 1, 0));
+    this.transcript.addChild(new Text(this.safe(message), 1, 0));
     this.screen.requestRender();
   }
 
@@ -245,7 +264,7 @@ export class ChatView {
   }
 
   setSuggestion(text?: string) {
-    this.suggestion = text;
+    this.suggestion = text && this.safe(text) === text ? text : undefined;
     this.refreshComposer();
   }
 
@@ -339,7 +358,7 @@ export class ChatView {
   }
 
   setStatus(status: ChatStatus) {
-    this.bar.setStatus(status);
+    this.bar.setStatus({ ...status, permissions: this.safe(status.permissions) });
     this.screen.requestRender();
   }
 
@@ -366,48 +385,66 @@ export class ChatView {
     this.screen.requestRender();
   }
 
-  private toolRow(name: string) {
-    if (name === "skill" || this.transcript.children.at(-1) !== this.lastTool) {
-      this.transcript.addChild(new Spacer(1));
-    }
-    const row = new Text("", 1, 0);
-    this.transcript.addChild(row);
-    this.lastTool = name === "skill" ? undefined : row;
-    return row;
+  toggleDetails() {
+    this.expanded = !this.expanded;
+    for (const toggle of this.details) toggle(this.expanded);
+    this.screen.requestRender();
   }
 
-  private groupReads(row: Text) {
-    const children = this.transcript.children;
-    if (this.reads && children[children.indexOf(row) - 1] === this.reads.row) {
-      this.transcript.removeChild(row);
-      if (this.lastTool === row) this.lastTool = this.reads.row;
-      this.reads.row.setText(toolLine("read", "ok") + " × " + ++this.reads.count);
-    } else this.reads = { row, count: 1 };
+  private assistant(message: AssistantMessage, done: boolean) {
+    const content: AssistantMessage["content"] = [];
+    for (const part of message.content) {
+      if (part.type === "text") content.push({ type: "text", text: this.safe(part.text) });
+      if (part.type === "thinking" && !part.redacted && part.thinking.trim()) {
+        content.push({ type: "thinking", thinking: this.safe(part.thinking) });
+      }
+    }
+    const thinking = content.some(part => part.type === "thinking");
+    const requested = message.thinkingLevel && message.thinkingLevel !== "off";
+    const noThinking = done && !thinking &&
+      (requested || message.usage.reasoning || message.content.some(part => part.type === "thinking"));
+    if (!content.length && !this.reply) {
+      if (noThinking) this.notice("No visible thinking returned.");
+      return;
+    }
+    if (!this.reply) {
+      const block = new Reply(undefined, !this.expanded, markdownTheme, "Thinking……");
+      this.reply = block;
+      this.transcript.addChild(block);
+      this.details.push(expand => block.setHideThinkingBlock(!expand));
+    }
+    if (done && thinking) this.reply.setHiddenThinkingLabel("Thinking…… ▸ Expand · Ctrl+O");
+    this.reply.updateContent({ ...message, content, errorMessage: undefined, diagnostics: undefined }, !done);
+    if (noThinking) this.notice("No visible thinking returned.");
+    if (done) this.reply = undefined;
+  }
+
+  private tool(event: ToolProgress) {
+    const current = this.tools.get(event.id);
+    if (current) current.update(event);
+    else {
+      const item = toolBlock(this.screen, this.workspace, event, this.safe);
+      this.transcript.addChild(item.block);
+      this.details.push(expand => item.block.setExpanded(expand));
+      if (this.expanded) item.block.setExpanded(true);
+      this.tools.set(event.id, item);
+    }
+    if (event.status !== "running" && event.status !== "checking") this.tools.delete(event.id);
   }
 
   progress(event: Exclude<TurnProgress, { type: "usage" }>, cancelled: boolean) {
     switch (event.type) {
-      case "text": {
-        this.reply ??= { body: this.appendMarkdown("Rill", ""), text: "" };
-        this.reply.text += event.delta;
-        this.reply.body.setText(plain(this.reply.text));
+      case "thinking_end":
+        this.reply?.setHiddenThinkingLabel("Thinking…… ▸ Expand · Ctrl+O");
         break;
-      }
+      case "thinking":
+      case "text":
       case "reply_end":
-        this.reply = undefined;
+        this.assistant(event.message, event.type === "reply_end");
         break;
-      case "tool": {
-        const state = this.tools.get(event.id) ?? {
-          row: this.toolRow(event.name), name: event.name, status: event.status, denied: event.denied, detail: event.detail,
-        };
-        state.status = event.status;
-        state.denied = event.denied;
-        state.detail = event.detail ?? state.detail;
-        state.row.setText(toolLine(event.name, event.status, event.exitCode, event.denied, state.detail));
-        if (event.name === "read" && event.status === "ok") this.groupReads(state.row);
-        this.tools.set(event.id, state);
+      case "tool":
+        this.tool(event);
         break;
-      }
       case "compaction":
         if (event.status === "complete") {
           this.notice(`Compacted earlier turns (${event.report.tokensBefore} → ${event.report.tokensAfter} estimated tokens).`);
@@ -419,10 +456,9 @@ export class ChatView {
   }
 
   settle() {
+    this.reply?.setHiddenThinkingLabel("Thinking…… ▸ Interrupted");
     this.reply = undefined;
-    for (const { row, name, status } of this.tools.values()) {
-      if (status === "checking" || status === "running") row.setText(toolLine(name, "interrupted"));
-    }
+    for (const item of this.tools.values()) item.interrupt();
     this.tools.clear();
   }
 }

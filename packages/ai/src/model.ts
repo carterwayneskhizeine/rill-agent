@@ -1,4 +1,4 @@
-import type { Api, AssistantMessageEventStream, Model, TranscriptContext, Usage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, AssistantMessageEventStream, Model, TranscriptContext, Usage } from "@earendil-works/pi-ai";
 
 export interface ModelRequest {
   model: string;
@@ -24,6 +24,7 @@ export type ModelResult = {
 
 export interface ModelConnection {
   selected: Model<Api>;
+  reasoning?: Exclude<AssistantMessage["thinkingLevel"], "off">;
   stream(context: TranscriptContext, options?: {
     maxTokens: number;
     cacheRetention?: "none";

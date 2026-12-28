@@ -109,6 +109,12 @@ globalThis.fetch = async (url, init) => {
         }
       } else if (!tools.length) {
         whenReleased("release-summary", "SUMMARY_MARKER");
+      } else if (prompt === "THINK") {
+        chunk({ reasoning_content: "Visible " });
+        chunk({ reasoning_content: "stream" });
+        whenReleased("release-thinking", "**Final only**");
+      } else if (prompt === "RANGE" && last?.role !== "tool") {
+        tool("read", { path: "notes.txt", offset: 2, limit: 12 });
       } else if (prompt.startsWith("FIRST")) {
         chunk({ content: "## Stream head 中文\n\n" });
         whenReleased("release-first", "**REPLY-ONE**\n\n```ts\nconst 结果 = 7;\n```");

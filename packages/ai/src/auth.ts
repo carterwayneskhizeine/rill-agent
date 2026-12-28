@@ -128,3 +128,20 @@ export function sources(providers: string[]) {
   }
   return result;
 }
+
+// Capture a display filter once per turn or replay, never read auth.json per token.
+export function credentialFilter() {
+  const values = Object.entries(process.env).flatMap(([name, value]) =>
+    /(?:API_KEY|TOKEN|SECRET|PASSWORD)$/i.test(name) && value ? [value.trim()] : []);
+  try {
+    for (const value of store().values()) if (key(value)) values.push(String(value));
+  } catch {
+    // The provider lookup reports storage errors independently.
+    return () => "[Cannot check local credentials]";
+  }
+  const secrets = [...new Set(values.filter(Boolean))].sort((a, b) => b.length - a.length);
+  return (text: string) => {
+    for (const secret of secrets) text = text.replaceAll(secret, "[hidden]");
+    return text;
+  };
+}

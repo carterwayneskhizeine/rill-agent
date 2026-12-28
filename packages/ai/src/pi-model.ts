@@ -41,11 +41,12 @@ export function piAdapter(thinking?: string) {
       const { apiKey, variable } = auth;
       if (!apiKey) return { error: "Set " + variable + " or use /login in chat." };
 
+      const reasoning = level === "off" ? undefined : level;
       // Bind the key to the selected provider for the entire turn.
       return {
-        selected,
+        selected, reasoning,
         stream: (context, options) => models.streamSimple(selected, context, {
-          ...options, reasoning: level === "off" ? undefined : level, apiKey, sessionId, signal, maxRetries: 0, identity: { client: "rill" },
+          ...options, reasoning, apiKey, sessionId, signal, maxRetries: 0, identity: { client: "rill" },
         }),
       };
     },

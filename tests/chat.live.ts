@@ -119,6 +119,7 @@ console.log('check-ok');
   const pane = run.start("live-work", [
     "--model", opencode, "--allow-write", "--allow-bash", "node check.mjs",
   ], run.otherCwd, trace("work.trace"));
+  pane.resize(105, 60);
   await pane.waitFor(/Write enabled/);
   const started = await pane.waitFor(/Bash allowed \(node check\.mjs\)/);
   assert.match(started, /Tools: echo, read, write, edit, bash/);
@@ -200,6 +201,8 @@ console.log('check-ok');
   assert.equal(afterCheck.stdout.trim(), "check-ok");
 
   const resumed = run.start("live-resume", ["--session", id, "--no-suggestions"], run.home, trace("resume.trace"));
+  // Capture both saved tool blocks together even when the provider added extra reads.
+  resumed.resize(105, 60);
   const restored = await resumed.waitFor(new RegExp(`Read-only[\\s\\S]*Session:\\s+${id}`), {
     timeout: 20_000, scrollback: true,
   });

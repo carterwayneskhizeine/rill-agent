@@ -1,7 +1,7 @@
 import { readMcpConfig, type McpConfig, type McpStatus } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
 import { createInitialSystemMessage } from "@earendil-works/pi-ai";
-import { ProcessTerminal, TuiMainScreen, isKeyRelease, matchesKey } from "@earendil-works/pi-tui";
+import { ProcessTerminal, TuiAltScreen, isKeyRelease, matchesKey } from "@earendil-works/pi-tui";
 import { contextSnapshot } from "../../agent/src/context.ts";
 import {
   contextWindowLimit, executeTurn, modelProvider, modelSelectionError, prepareWorkspace, selectModel, workspacePath,
@@ -34,6 +34,7 @@ Grants apply only to this launch and are never restored from a saved conversatio
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
 Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS and ~/.agents/skills. Use /skills to list them.
 Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message.
+Ctrl+O toggles thinking and tool output. Page Up and Page Down scroll.
 Esc or Ctrl+C cancels a turn. Ctrl+C at idle leaves chat open; use /exit to leave.
 Suggested next messages are on by default. --no-suggestions or /suggestions off turns them off.
 They use the selected model once after a successful turn and are never saved unless entered.
@@ -71,7 +72,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     model: string | undefined, initial: SessionView | undefined, windowLimit: number | undefined,
     suggestionsEnabledInitially: boolean, trustProject: boolean, mcp?: McpConfig) {
   const terminal = new ProcessTerminal();
-  const screen = new TuiMainScreen(terminal, true);
+  const screen = new TuiAltScreen(terminal, true, undefined, { mouse: true, copyOnSelect: false });
   const view = new ChatView(screen, path, submit);
   const location = () => ({ cwd: path, workspace: workspacePath(access.root) });
   let session: SessionView | undefined = initial;
@@ -348,7 +349,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
           started = true;
           if (event.session?.revision && event.session.revision !== session?.revision) showSession(event.session, true);
           turn = undefined;
-          view.addPrompt(prompt);
+          view.addPrompt(prompt, true);
           updateStatus();
           break;
         case "usage":
@@ -455,7 +456,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       return;
     }
     const [command, ...args] = text.split(/\s+/);
-    if (command === "/thinking" || command === "/thinning") chooseThinking(args.join(" "));
+    if (command === "/thinking") chooseThinking(args.join(" "));
     else if (command === "/model" || command === "/login" || command === "/logout") {
       try {
         const configured = sources(adapter.providers);
@@ -515,6 +516,10 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   updateStatus();
   screen.addInputListener(key => {
     if (closing || isKeyRelease(key)) return { consume: true };
+    if (matchesKey(key, "ctrl+o")) {
+      view.toggleDetails();
+      return { consume: true };
+    }
     if (matchesKey(key, "ctrl+c")) {
       if (controller) interrupt(0);
       else if (!closing) view.notice("Ctrl+C cancels a running turn. Use /exit to leave chat.");

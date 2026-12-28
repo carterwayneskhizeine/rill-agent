@@ -22,9 +22,10 @@ export type ToolOutcome = "ok" | "error" | "blocked";
 export type ToolStatus = "checking" | "running" | ToolOutcome;
 
 export type TurnProgress =
-  | { type: "text"; delta: string }
-  | { type: "reply_end" }
-  | { type: "tool"; id: string; name: string; status: ToolStatus; exitCode?: number; denied?: boolean; detail?: string }
+  | { type: "text" | "thinking"; delta: string; message: AssistantMessage }
+  | { type: "thinking_end" }
+  | { type: "reply_end"; message: AssistantMessage }
+  | ToolProgress
   | { type: "usage"; usage: TokenUsage }
   | { type: "compaction"; status: CompactionStatus; report: CompactionReport };
 
@@ -50,9 +51,36 @@ export function toolNames(workspaceTools: readonly AgentTool<any>[], harnessTool
   return [echoName, ...workspaceTools.map(tool => tool.name), ...harnessTools.map(tool => tool.name)];
 }
 
-export function toolOutcome(isError: boolean, durationMs?: number): ToolOutcome {
-  if (!isError) return "ok";
-  return durationMs === undefined ? "blocked" : "error";
+export interface ToolProgress {
+  type: "tool";
+  id: string;
+  name: string;
+  status: ToolStatus;
+  args?: unknown;
+  output?: string;
+  diff?: string;
+  durationMs?: number;
+  unknown?: boolean;
+  exitCode?: number;
+  denied?: boolean;
+  detail?: string;
+}
+
+export function completedTool(name: string, id: string, isError: boolean, durationMs: number | undefined,
+    result: Pick<ToolResultMessage, "content" | "details">) {
+  const status: ToolOutcome = !isError ? "ok" : durationMs === undefined ? "blocked" : "error";
+  const details = result.details as { exitCode?: number; mcp?: string; unknown?: boolean; diff?: string } | undefined;
+  const output = result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
+  const mcp = name.startsWith("mcp__");
+  const detail = name === "skill" ? skillToolDetail(details) :
+    mcp && typeof details?.mcp === "string" ? details.mcp : undefined;
+  return {
+    type: "tool" as const, id, name, status, durationMs, output, detail,
+    exitCode: name === "bash" ? details?.exitCode : undefined,
+    diff: name === "edit" && !isError ? details?.diff : undefined,
+    denied: !mcp && isError && /\bDenied\./.test(output),
+    unknown: mcp && details?.unknown === true,
+  };
 }
 
 function addUsage(previous: TokenUsage | undefined, usage: Usage): TokenUsage {
@@ -177,7 +205,7 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
       ],
       { messages: [], tools: executingTools },
       {
-        model: connection.selected,
+        model: connection.selected, reasoning: connection.reasoning,
         // Insert history after this turn's system message and tool declarations.
         // Prior call IDs never participate in this turn's refusal or budget checks.
         convertToLlm: messages => {
@@ -195,39 +223,44 @@ export async function runTurn(adapter: ModelAdapter, request: TurnRequest,
       },
       event => {
         if (event.type === "tool_execution_start") {
-          emit({ type: "tool", id: event.toolCallId, name: event.toolName, status: "checking" });
+          emit({ type: "tool", id: event.toolCallId, name: event.toolName, status: "checking", args: event.args });
         }
         if (event.type === "tool_execution_end") {
-          const status = toolOutcome(event.isError, event.durationMs);
+          const progress = completedTool(event.toolName, event.toolCallId, event.isError, event.durationMs, event.result);
+          const { status, exitCode, detail } = progress;
           const name = validators.has(event.toolName) ? event.toolName : "unknown";
-          if (event.toolName === "history" && event.isError) historyFailed = true;
-          const exitCode = name === "bash" ? event.result.details?.exitCode : undefined;
-          const detail = name === "skill" ? skillToolDetail(event.result.details) :
-            name.startsWith("mcp__") ? event.result.details?.mcp : undefined;
-          const text = event.result.content.flatMap((part: { type: string; text?: string }) =>
-            part.type === "text" ? [part.text ?? ""] : []).join("");
-          if (name.startsWith("mcp__") && event.result.details?.unknown) unknownOutcome = text;
-          const denied = !name.startsWith("mcp__") && status !== "ok" && /\bDenied\./.test(text);
+          if (name === "history" && event.isError) historyFailed = true;
+          if (progress.unknown) unknownOutcome = progress.output;
           toolResults.push({ name, status, exitCode, ...(detail ? { detail } : {}) });
-          if (status === "blocked") refusals.set(event.toolCallId, blocked ?? "Invalid tool arguments.");
+          if (status === "blocked") {
+            progress.output = signal.aborted ? "Operation aborted" : blocked ?? "Invalid tool arguments.";
+            refusals.set(event.toolCallId, progress.output);
+          }
           if (event.isError) blocked ??= "Skipped because a previous tool in this batch failed.";
           else counts.toolCalls++;
-          emit({ type: "tool", id: event.toolCallId, name: event.toolName, status, exitCode,
-            ...(denied ? { denied: true } : {}), ...(detail ? { detail } : {}) });
+          emit(progress);
         }
         if (event.type === "message_end") {
           if (event.message.role === "user") save(event.message);
           if (event.message.role === "toolResult") save(toolResult(event.message));
         }
         if (signal.aborted) return;
-        if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-          emit({ type: "text", delta: event.assistantMessageEvent.delta });
+        if (event.type === "message_update") {
+          const update = event.assistantMessageEvent;
+          if (update.type === "text_delta") emit({ type: "text", delta: update.delta, message: update.partial });
+          if (update.type === "thinking_end") emit({ type: "thinking_end" });
+          if (update.type === "thinking_delta") {
+            const block = update.partial.content[update.contentIndex];
+            if (block?.type === "thinking" && !block.redacted) {
+              emit({ type: "thinking", delta: update.delta, message: update.partial });
+            }
+          }
         }
         if (event.type !== "message_end" || event.message.role !== "assistant") return;
         const message = event.message;
         usage = addUsage(usage, message.usage);
         emit({ type: "usage", usage });
-        emit({ type: "reply_end" });
+        emit({ type: "reply_end", message });
         if (message.stopReason === "aborted") {
           result = { reason: "aborted" };
           return;

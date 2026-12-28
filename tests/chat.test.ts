@@ -269,3 +269,69 @@ test("chat restores terminal modes after an active termination signal or uncaugh
   assert.equal(run.sessionFiles().length, 2);
   assert.ok(run.sessionFiles().every(name => !existsSync(join(run.dir, name + ".lock"))));
 });
+
+test("visible thinking and tool regions stream, toggle, scroll and replay", { skip: !hasTmux }, async t => {
+  const run = terminal(t, { NODE_OPTIONS: "--import=" + new URL("./chat-fetch.ts", import.meta.url).href,
+    DEEPSEEK_API_KEY: "sample-ds", OTHER_API_KEY: "fixture-secret" });
+  const file = join(run.workspace, "notes.txt");
+  writeFileSync(file, ["skip", "Authorization: Bearer private-value", "fixture-secret", "\x1b[31mclean",
+    ...Array.from({ length: 9 }, (_, i) => "row-" + i)].join("\n"));
+  writeFileSync(join(run.workspace, "sample.txt"), "blue\n");
+  writeFileSync(join(run.workspace, "check.mjs"), "console.log('check-ok')");
+  const pane = run.start("details", ["--model", deepseek, "--no-suggestions", "--allow-write", "--allow-bash", "node check.mjs"]);
+  pane.resize(120, 58);
+  await pane.waitFor(/Ready/);
+  function click(label: string) {
+    const y = pane.screen().split("\n").findIndex(line => line.includes(label)) + 1;
+    assert.ok(y > 0);
+    pane.type(`\x1b[<0;5;${y}M\x1b[<0;5;${y}m`);
+  }
+  pane.send("THINK");
+  await pane.waitFor(/Thinking……/);
+  click("Thinking……");
+  assert.doesNotMatch(await pane.waitFor(/Visible stream/), /Final only/);
+  writeFileSync(join(run.home, "release-thinking"), "");
+  const id = sessionId(await pane.waitFor(/Final only[\s\S]*Ready/));
+  click("Visible stream");
+  await pane.waitFor(/Thinking…… ▸ Expand/);
+  pane.send("RANGE");
+  const collapsed = await pane.waitFor(/notes.txt · lines 2–13[\s\S]*more lines[\s\S]*Tool finished[\s\S]*Ready/);
+  assert.doesNotMatch(collapsed, /row-8|private-value|fixture-secret|Authorization/);
+  click("Tool read");
+  assert.match(await pane.waitFor(/row-8/), /Thinking……/);
+  pane.keys("C-o");
+  await pane.waitFor(/Visible stream[\s\S]*row-8/);
+  pane.keys("C-o");
+  await pane.waitFor(/Thinking……[\s\S]*more lines/);
+  pane.send("EDIT CHECK");
+  await pane.waitFor(/Edited and checked: check-ok[\s\S]*Ready/);
+  for (const width of [40, 60, 80, 120]) {
+    pane.resize(width, 58);
+    if (width === 40) await pane.waitFor(/deepseek-flash · Thinking: default/);
+    const frame = await pane.waitFor(new RegExp("^─{" + width + "}$", "m"));
+    assert.match(frame, /Thinking……[\s\S]*Tool read[\s\S]*Tool edit[\s\S]*-\s*1 blue[\s\S]*\+\s*1 green/);
+    const styled = pane.styled();
+    assert.match(styled, /\x1b\[38;[^m]+m-1 [^\n]*blue/);
+    assert.match(styled, /\x1b\[38;[^m]+m\+1 [^\n]*green/);
+    pane.keys("C-o");
+    await pane.waitFor(/Visible stream[\s\S]*row-8/);
+    pane.keys("C-o");
+    await pane.waitFor(/Thinking……[\s\S]*more lines/);
+  }
+  pane.resize(40, 18);
+  await pane.waitFor(/deepseek-flash · Thinking: default/);
+  pane.keys("PageUp");
+  assert.doesNotMatch(await pane.waitFor(/8 more lines/), /Ready/);
+  pane.keys("PageDown");
+  await pane.waitFor(/Ready/);
+  pane.send("/exit");
+  await pane.waitFor(/Terminal restored/);
+  const before = readFileSync(join(run.home, "requests"), "utf8").length;
+  writeFileSync(file, "changed");
+  const replay = run.start("replay", ["--session", id, "--no-suggestions"]);
+  replay.resize(120, 58);
+  await replay.waitFor(/Thinking……[\s\S]*more lines[\s\S]*green[\s\S]*Ready/);
+  replay.keys("C-o");
+  assert.doesNotMatch(await replay.waitFor(/Visible stream[\s\S]*row-8/), /private-value|fixture-secret|changed/);
+  assert.equal(readFileSync(join(run.home, "requests"), "utf8").length, before);
+});

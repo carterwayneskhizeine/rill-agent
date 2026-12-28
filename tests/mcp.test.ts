@@ -172,6 +172,7 @@ test("chat shows MCP scope, cancellation, recovery and session switches", { skip
   stopped(ui.home);
   pane.send("MCP");
   const output = await pane.waitFor(/mcp__demo__lookup · Succeeded[\s\S]*MCP_DONE[\s\S]*closed · 2 tools/);
+  assert.match(output, /demo\/lookup.*"parcel":"P7"[\s\S]*LIME-831/);
   assert.doesNotMatch(output, /hidden-config-value|synthetic-key/);
   pane.send("/mcp");
   await pane.waitFor(/lookup → mcp__demo__lookup/);

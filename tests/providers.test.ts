@@ -69,7 +69,7 @@ test("login, replacement, thinking, model switch, restart and logout use fresh c
   assert.doesNotMatch(list, /anthropic\//);
   pane.keys("Escape");
   await pane.waitFor(/› Send a message/);
-  pane.send("/thinning");
+  pane.send("/thinking");
   await pane.waitFor(/Thinking · current: default/);
   pane.keys("Enter");
   await pane.waitFor(/Reasoning: off/);
@@ -78,7 +78,7 @@ test("login, replacement, thinking, model switch, restart and logout use fresh c
   const log = join(run.home, "requests");
   assert.ok(!existsSync(log));
   pane.send("Hello");
-  await pane.waitFor(/ACK Hello[\s\S]*Ready/);
+  await pane.waitFor(/ACK Hello[\s\S]*No visible thinking returned[\s\S]*Ready/);
   const body = JSON.parse(readFileSync(log, "utf8"));
   assert.equal(body.reasoning_effort, "high");
   assert.ok(body.messages[0].content.includes(run.workspace));
@@ -150,6 +150,8 @@ test("terminal reflows the mark, user band, Skills and footer at phone and deskt
   await pane.waitFor(/ACK 项目[\s\S]*Ready/);
   for (const width of [40, 60, 80, 120]) {
     pane.resize(width, 36);
+    // tmux can clip the previous wide frame to exactly 40 columns before SIGWINCH is handled.
+    if (width === 40) await pane.waitFor(/▐██ Rill/);
     const screen = await pane.waitFor(new RegExp("^─{" + width + "}\\n› Send a message…\\n─{" + width + "}$", "m"));
     assert.match(screen, width < 60 ? /▐██ Rill/ : /█████████████/);
     assert.match(screen, /Skills: 2/);
@@ -159,7 +161,9 @@ test("terminal reflows the mark, user band, Skills and footer at phone and deskt
     assert.match(styled, /\x1b\[30m\x1b\[107m[^\n]*项目/);
     assert.doesNotMatch(styled.slice(styled.indexOf("ACK 项目")), /107m/);
     assert.match(styled.slice(styled.lastIndexOf("107m"), styled.indexOf("ACK 项目")), /\x1b\[(?:0|49)m/);
-    for (const row of promptLines(prompt, width, true).slice(1)) {
+    const rows = promptLines(prompt, width, true).slice(1);
+    for (const blank of [rows[0], rows.at(-1)]) assert.equal(blank, " \x1b[30;107m" + " ".repeat(width - 2) + "\x1b[0m");
+    for (const row of rows) {
       assert.equal(visibleWidth(row), width - 1);
       assert.ok(row.endsWith("\x1b[0m"));
     }
@@ -170,7 +174,7 @@ test("terminal reflows the mark, user band, Skills and footer at phone and deskt
   await pane.waitFor(/alpha \[user\][\s\S]*Done\n\s*\n\s*beta \[user\]/, { scrollback: true });
   for (const name of ["sample", "second"]) writeFileSync(join(run.workspace, name + ".txt"), name);
   pane.send("READ twice");
-  await pane.waitFor(/Tool read · Succeeded × 2[\s\S]*Both files read/);
+  await pane.waitFor(/Tool read · Succeeded[\s\S]*Tool read · Succeeded[\s\S]*Both files read/);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
   assert.doesNotMatch(pane.styled().split("\n").find(line => line.includes("Terminal restored"))!, /107m/);

@@ -163,7 +163,7 @@ test("chat recalculates context status after compaction, a new conversation and 
   pane.keys("Enter");
   await pane.waitFor(/Compacting earlier turns/);
   run.release("summary");
-  const afterScreen = await pane.waitFor(/Compacted earlier turns[\s\S]*Turn tokens: 12 \(in 8, out 4\)/);
+  const afterScreen = await pane.waitFor(/Compacted earlier turns[\s\S]*Ready[\s\S]*Turn tokens: 12 \(in 8, out 4\)/);
   const after = afterScreen.match(/Context window (\d+)% left · input budget (\d+)% left/)!;
   assert.ok(Number(after[1]) > Number(before[1]), `${after[1]} > ${before[1]}`);
   assert.ok(Number(after[2]) > Number(before[2]), `${after[2]} > ${before[2]}`);
