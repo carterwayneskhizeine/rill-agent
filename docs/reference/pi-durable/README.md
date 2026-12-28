@@ -284,7 +284,7 @@ No. Rill's [current implementation](../../architecture.md#implementation-boundar
 
 ### 7.2 What Phase 3 can reuse or learn
 
-Phase 3 is defined as [task records and recovery, background work, worklines and delegation, external coding agents, and scheduled follow-ups](../../phase.md#phase-3--tasks-and-coordination-planned). Pi Durable maps closely to several of those needs, but not as a drop-in replacement for Rill's task model.
+Phase 3 is defined as [task records and recovery, background work, worklines and delegation, external coding agents, and scheduled follow-ups](../../phase.md#phase-3--tasks-and-coordination). Pi Durable maps closely to several of those needs, but not as a drop-in replacement for Rill's task model.
 
 | Rill Phase 3 need | Pi Durable mechanism and source | How Rill could use it |
 |---|---|---|
@@ -315,7 +315,7 @@ In short, `pi-agent-core` is a loop library; Pi Durable is a runtime built aroun
 
 ### 7.4 Five mechanisms worth studying next for Rill
 
-1. **Task checkpoints and the effect sandwich** (`src/types.ts:238-240`, `src/types.ts:373-396`, `docs/spec.md:2435-2452`): gives Phase 3 a concrete way to make task progress durable and to resume without repeating an effect. The part Rill must add is independent verification of a tool's effect.
+1. **Task checkpoints and the effect sandwich** (`src/types.ts:238-240`, `src/types.ts:373-396`, `docs/spec.md:2435-2452`): is a concrete way to make task progress durable and to resume without repeating an effect. Rill's [saved tasks](../../architecture.md#saved-tasks) take the two records around an effect and add what this package leaves to the task: an independent check of the file after a crash.
 2. **Durable sleeps and signals with typed payloads** (`src/signals.ts:74-95`, `src/signals.ts:198-250`, `src/types.ts:715-725`): gives scheduled follow-ups and approval waits a stored, process-free waiting model, including duplicate and expiry rules.
 3. **Submission admission and `requestId` deduplication** (`src/harness/submissions.ts:209-238`): a precise pattern for preventing duplicate inputs and task starts across retries and restarts.
 4. **Ownership and structured waits** (`README.md:917-1006`, `test/harness-ownership.test.ts:199-238`): foreground/background boundaries, `allSettled`/`failFast`/`any`, and bottom-up abort are directly useful for Rill's background work and worklines.

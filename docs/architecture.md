@@ -4,7 +4,7 @@ Rill runs its own TypeScript agent harness for one person on one machine. The ha
 
 ## Runtime flow
 
-![Both terminal clients use one turn entry point. Rill locks and restores a saved session, discovers authorized MCP tools, checks each request and feeds paired tool results back into the next request.](assets/runtime-flow.svg)
+![Both terminal clients use one turn entry point. Rill locks and restores a saved session, discovers authorized MCP tools, checks each request and feeds paired tool results back into the next request. A saved task records each file change before and after the write, and a new process checks the recorded changes before it resumes the task.](assets/runtime-flow.svg)
 
 ### One turn
 
@@ -18,7 +18,7 @@ Rill runs its own TypeScript agent harness for one person on one machine. The ha
 
 Ctrl+C signals the provider and tools to stop. Chat also accepts Esc and waits for cleanup before accepting the next turn. A partial stream can leave text on screen. Rill excludes incomplete assistant messages and unanswered prompts from the next request. Completed tool effects can survive a failed turn. Rill disables provider retries and never dispatches a saved call on restart.
 
-[Session recovery](../packages/agent/README.md#session-history) requires a recorded outcome and an intact history. Inspect the workspace before asking for another change. A new request with new permissions can change the same file again. Recovery of unattended tasks belongs to [later work](engineering.md#persisted-state-and-recovery).
+[Session recovery](../packages/agent/README.md#session-history) requires a recorded outcome and an intact history. Inspect the workspace before asking for another change. A new request with new permissions can change the same file again. A [saved task](#saved-tasks) adds the record that such a recovery needs: it tells a new process which file changes completed.
 
 ## Implementation boundaries
 
@@ -38,6 +38,7 @@ Rill chooses the model, tools, permissions and checks for each turn. The [system
 | Message rendering | The [chat view](../packages/cli/src/chat-view.ts) uses Pi coding-agent’s public `UserMessageComponent` with Rill’s white background and `AssistantMessageComponent` with a filtered snapshot of each reply. The [tool view](../packages/cli/src/tool-view.ts) supplies display functions to `ToolExecutionComponent` and passes the successful edit result’s diff to `renderDiff`. Pi provides the clickable regions. The bundled dark theme needs no watcher or Pi profile. The [turn loop](../packages/agent/src/turn.ts) and session replay use the same tool result fields. |
 | Interactive terminal | The [chat client](../packages/cli/src/chat.ts) submits prompts, selects a local session or a catalog model, and forwards cancellation. It prepares launch-time workspace grants and updates the footer from the turn events, model metadata and saved session. The [view](../packages/cli/src/chat-view.ts) uses public `@earendil-works/pi-tui` exports for input and rendering. `TuiAltScreen` and `ProcessTerminal` handle mouse dispatch, scrolling, redraws, resizing and terminal modes. `Editor` and `CombinedAutocompleteProvider` handle multiline input and slash commands; a small `Editor` subclass draws the prompt and suggestion placeholders while leaving the editor’s input handling intact. `Input` and `SelectList` handle choices. `Container`, `Text`, `Markdown` and `Loader` display the conversation and live status. The [brand](../packages/cli/src/brand.ts) renders the mark and version, and the [status module](../packages/cli/src/status.ts) formats the footer. `matchesKey`, `isKeyRelease` and `stripTerminalSequences` handle keys and remove terminal escapes from displayed content. |
 | Suggested next message | The [suggestion module](../packages/agent/src/suggestion.ts) builds a single user message from the most recent turns without tools or a system prompt, then sends one bounded request through the selected model adapter after a clean turn and lock release. It uses Pi AI’s context normalization and token estimator for the input cap, aborts on timeout or scope change, and rejects failed, malformed, overlong or stale answers. The result belongs only to the terminal UI; sending it is an ordinary user turn, and its usage is reported apart from the saved turn. |
+| Saved tasks | Rill's own [task store](../packages/agent/src/task-store.ts) and [task runner](../packages/agent/src/task.ts) record each attempt of a task. One attempt runs through the same turn entry point and the same Pi APIs as the rows above. [Saved tasks](#saved-tasks) explains the records and names what Rill wrote, what it reused and what it only referenced. |
 
 The [terminal source comparison](reference/README.md#terminal-layout-and-provider-selection) explains which interactions come from Pi and MiniMax Code. A separate Pi TUI `Input` renders a fixed prompt while the user types a key. The field never submits to the chat editor. The [credential writer](../packages/ai/src/auth.ts) opens the directory without following links and checks ownership. It locks before reading, rejects linked files and replaces the file by renaming a synchronized private temporary file in the same directory. A competing writer gets an error and can retry from fresh data.
 
@@ -53,6 +54,176 @@ The Model Context Protocol (MCP) lets a client discover operations and ask a ser
 2. Pi AI sends the allowed declarations with the request. A model may request a tool by its namespaced name. `runTurn` checks the entire batch against the active tools, raw argument sizes, schemas and any user call budget before Pi agent-core dispatches calls in order.
 3. The adapter sends the original name and arguments through `callTool`. Pi matches the server reply to the protocol request. Agent-core pairs the bounded result with the model’s tool call ID. The next budget check includes that tool message. Rill ignores server startup instructions and tool-list change notifications. A result enters conversation history as data and cannot add a grant.
 4. An unknown outcome stops the loop after pairing the batch. The harness closes the connection and releases the session lock before returning control to the terminal. A later turn can use the recorded result as evidence, but never dispatches a saved call.
+
+## Saved tasks
+
+The [terminal guide](cli.md#saved-tasks) owns the commands, flags, states and exit codes. This section explains the records behind them: what a task file holds, how a file change is recorded, who may write to a task, how Rill continues a task after a process exits, and how a task is judged complete.
+
+### Task, attempt and session
+
+A task is the owner's goal with the workspace and the check that decide when the goal is reached. An attempt is one execution of the goal by one process. Each `rill task run` or `rill task resume` that reaches the model creates a new attempt, and a new attempt never changes the records of an earlier one.
+
+```mermaid
+flowchart LR
+    subgraph task["Task file · one task"]
+        header["Task header<br/>ID, request ID, goal, workspace, check"]
+        a1["Attempt 1<br/>owner, session ID, records, outcome"]
+        a2["Attempt 2<br/>owner, session ID, records, outcome"]
+        header --> a1
+        header --> a2
+    end
+    subgraph session["Session file · the transcript"]
+        text["Prompts, model text, tool results"]
+    end
+    a1 -- "session ID" --> text
+    a2 -- "continues the same session" --> text
+```
+
+Rill saves each task as one append-only file and derives the task's state from its records on every read. No record stores the state itself.
+
+| Record | What it holds |
+|---|---|
+| Task header | Format version, task ID, request ID, goal, resolved workspace, working directory and check. It is the first line of the file. |
+| `started` | The attempt number and its owner: process ID, process start time and the boot ID of the machine. |
+| `session` | The ID of the session that holds this attempt's transcript. It is written when the session opens, before the first model request. |
+| `effect` | One `write` or `edit` on a file, recorded twice: as `intent` before the file changes and as `saved` after the saved file was read back. Both records hold the path, the name of the temporary file, a hash of the file's earlier content and a hash of the intended content. |
+| `call` | One `write`, `edit`, Bash or MCP call, recorded when it ends with its status and, for Bash, its exit code. An MCP call is also recorded when it starts. A call that was refused before it ran leaves no record, and read-only tools are not recorded. |
+| `settled` | The checked result of an effect or MCP call whose own record was missing or unknown: applied, not applied or unknown. |
+| `accepted` | The owner's decision to continue past one unknown result with `--accept-unknown`. |
+| `cancel` | The owner's request to stop the task. |
+| `finished` | The attempt's outcome, its reason, the check result and a turn summary: request and tool counts, token use and elapsed time. |
+
+The task file holds no provider key, no tool output and no model text. The transcript stays in the linked session file, which a later attempt opens and continues instead of keeping a second copy.
+
+### Recording a file change
+
+A tool call that passes the batch checks reaches the [task runner](../packages/agent/src/task.ts) before it runs, and the runner records it:
+
+1. Before an MCP tool runs, the runner saves a `call` record marked as started. For `write` and `edit`, the [file operations](../packages/tools/README.md) hand the runner the intended content, a hash of the target's current content and the name of the temporary file, before that temporary file exists. The runner saves the `intent` record.
+2. The tool runs. `write` and `edit` write a temporary file next to the target, rename it over the target and read the target back. When the bytes match, the runner saves the `saved` record. From then on the change counts as applied.
+3. When the tool call has ended, the runner saves a `call` record with its status.
+
+A tool call that the batch checks refused never reaches the runner, so it leaves no record. For example, when one call in a batch fails, the calls after it are skipped.
+
+A Bash call is recorded only at the third step. It runs in the [Bash sandbox](cli.md#workspace-tools) with a read-only view of the workspace, no network and a private temporary directory, so it cannot leave a change that recovery would need to check.
+
+A process can exit between any two of these steps, because no local record can make a file change atomic. Recovery therefore reads the file instead of trusting the record.
+
+| Where the process exited | The file on disk | What a later `resume` records |
+|---|---|---|
+| Before the `intent` record | Unchanged. | Nothing. There is no change to check. |
+| After `intent`, before the rename | Unchanged. A temporary file may remain next to it. | Not applied. Recovery removes the temporary file, and the next attempt can make the change. |
+| After the rename, before `saved` | Holds the intended content. | Applied. The change is not made again. |
+| After `saved`, before the attempt's `finished` record | Holds the intended content. | The change is already recorded as applied. `resume` runs the check and completes the task without a model request when it passes. |
+| At any point, when the file holds neither the earlier nor the intended content, or cannot be read | Changed by another person or program, or unreadable. | Unknown. Recovery changes nothing in the workspace, and only `--accept-unknown` starts the next attempt. |
+
+### States of a task
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: create saves the goal
+    pending --> running: run starts attempt 1
+    running --> running: a second process is refused
+    running --> complete: the turn ends and the check passes
+    running --> failed: the check does not pass, or Rill refuses the turn
+    running --> unverified: the turn ends and the task has no check
+    running --> unknown: a change or MCP call cannot be verified
+    running --> interrupted: Ctrl+C stops the turn, or the process exits
+    interrupted --> complete: resume finds the work done and the check passes
+    interrupted --> running: resume checks the earlier changes and starts the next attempt
+    interrupted --> unknown: resume finds a change it cannot verify
+    failed --> running: resume starts the next attempt
+    unverified --> running: resume starts the next attempt
+    unknown --> unknown: resume ends with the same result
+    unknown --> running: resume with --accept-unknown starts the next attempt
+    pending --> cancelled: cancel
+    running --> cancelled: cancel
+    interrupted --> cancelled: cancel
+    failed --> cancelled: cancel
+    unverified --> cancelled: cancel
+    unknown --> cancelled: cancel
+    complete --> [*]
+    cancelled --> [*]
+```
+
+A normal run goes from `pending` through `running` to `complete`, `failed` or `unverified`. A process exit moves the task to `interrupted`, and `resume` continues it in `running` or ends it as `complete` or `unknown`. `cancel` ends a task from any state except `complete`; `complete` and `cancelled` are final.
+
+### Recovery after a process exits
+
+Every command derives the state from the records and from the owner's liveness, by the first rule that applies:
+
+1. A `cancel` record makes the task `cancelled`, once no attempt is still running.
+2. An attempt with no `finished` record makes the task `running` while its owner process exists, and `interrupted` once that process is gone.
+3. A file change or MCP call that is still unknown and not accepted makes the task `unknown`.
+4. Otherwise the latest attempt's outcome is the state of the task.
+
+So an unknown file change shows as `interrupted` while its attempt has no `finished` record, and as `unknown` after `resume` ends that attempt.
+
+`resume` on an `interrupted` task works in this order:
+
+1. It reads each file whose change has no result or an unknown one and compares it with the recorded hashes. It removes the temporary file that a crash may have left next to the target, then runs the task's check on the files as they are.
+2. It repairs the linked session. Each tool call of the interrupted turn that has no result receives one: the comparison's result for a file change, and the sentence "The write was applied and the saved file was read back and matched." for a change that reached its `saved` record. A prompt that received no reply is left out of later requests, and the turn is closed with an error outcome. The next attempt can then open the session through the ordinary session path.
+3. In one locked step it saves the comparison results, ends the old attempt with a `finished` record and, when the work is not done, starts the next attempt. When the check passed, the old attempt ends as `passed` and `resume` reports `complete` without a model request. When a change is unknown and `--accept-unknown` is absent, the old attempt ends as `unknown`, nothing starts and `resume` exits with status 1.
+4. The next attempt continues the earlier attempt's session. Its prompt repeats the goal, lists the outcome of every earlier attempt and each change that was interrupted or not verified, and asks the model to read the current files before changing them. When the earlier session file was never written, the attempt starts a new session.
+
+An MCP call that returned no result cannot be checked afterward, because Rill cannot ask the server what happened. The runner records it as unknown at once when the call times out, loses its connection or is aborted, and a call that was recorded as started and never as ended stays unknown after a crash. It stays unknown until the owner accepts it.
+
+`resume` on a `failed` or `unverified` task runs the same comparison for results that are still unknown and then starts the next attempt. On an `unknown` task it starts the next attempt only with `--accept-unknown`. Without the flag it saves a comparison that now verifies a file, reports `unknown` again and exits with status 1: the attempt's outcome stands in its `finished` record.
+
+Rill never starts an attempt by itself. Only the owner's `run` starts the first attempt and only `resume` starts the next one, so a task that keeps failing cannot restart in a loop.
+
+### Who may write to a task
+
+One process owns a task at a time. Each update takes the lock of the task file, reads the records, decides what to append, checks that the lock is still its own and appends with a flush to disk. The [task store](../packages/agent/src/task-store.ts) owns this step.
+
+The runner adds one rule: a process may append only while the latest attempt is its own and has no outcome. A process that was stopped while another one took the task over loses at its first late append. The same check runs before every write to the session, so a late model reply cannot fork the session that the new owner continues.
+
+The same holds when a record cannot be written, for example because the task file became unreadable. The calls that remain in the batch are refused and the turn ends with that reason, so no further change follows a change that has no record.
+
+A `cancel` record waits for the owner's answer. It blocks every other append until the running process ends the attempt as `cancelled`. When the attempt's process is already gone, the `cancel` command ends the attempt itself and leaves its interrupted file changes unchecked.
+
+### How a task is judged
+
+The model's text, the stop reason and the process exit code never complete a task. After the turn ends, Rill's own code runs the check on the files as they are: a comparison of each expected file with its expected content, then the check command, which must exit with status 0. The attempt's outcome is decided in this order:
+
+1. A recorded cancel makes it `cancelled`.
+2. An attempt that Rill could not start, or that lost the task to another process, makes it `failed`.
+3. A turn stopped by Ctrl+C makes it `interrupted`.
+4. A file change or MCP call that could not be verified makes it `unknown`, whatever the check says. This includes an MCP call that returned no result.
+5. A turn that the batch checks of the [turn](#one-turn) refused before the tools ran makes it `failed`.
+6. Otherwise the turn has ended, normally or with an error such as a failed tool or a provider failure, and the check decides: `passed` when it passes, `failed` when it does not pass, and `unverified` when the task has no check.
+
+A tool error that the model saw and worked around does not decide the outcome. The model can read a file that does not exist yet, receive the error and write the file next; the check then verifies the file. An error that ends the turn for another reason, such as a provider failure, leaves the outcome to the check in the same way.
+
+### Storage and format changes
+
+The [terminal guide](cli.md#task-storage) owns the location and limits of the task files. Rill appends each record with one write and flushes it to disk.
+
+A crash can cut the last record short, even inside a character that takes several bytes. The reading commands wait 200 ms for a writer that may still be appending, then report the file as damaged and change nothing. The next writer first copies the incomplete bytes to a `.torn-` file next to the task file, then removes them from the task file and appends after the last complete record. A complete record with bytes that are not valid text, and a file with no complete record at all, are left as they are.
+
+The header's format version decides how a file is read. Rill refuses a newer version and leaves the file unchanged. An older version is read through the upgrade registered for its format. Reading upgrades the records in memory and leaves the file as it is. The first append rewrites the file in the current format, after Rill has copied the original bytes to a `.vN` backup next to it. When no upgrade exists for that version, or when an upgrade fails, Rill refuses the file and leaves it as it was. Format 1 is the first format, so no upgrade is registered yet.
+
+### What Rill wrote, reused and referenced
+
+| Part | Source |
+|---|---|
+| Task file, lock and derived state | Rill's own code in the [task store](../packages/agent/src/task-store.ts). It uses no storage library and no lock library: sessions are already JSONL files under `~/.rill`, and tasks use the same kind of storage, with their own lock directory. |
+| Record validation | Pi Schema, which Rill already uses for tool arguments. Every record is checked before it is written and again when it is read. |
+| Claiming an attempt, the records around tool calls, recovery, the check and the prompts | Rill's own code in the [task runner](../packages/agent/src/task.ts) and the [cancel command](../packages/agent/src/task-cancel.ts). |
+| Running one attempt | Reused unchanged from [one turn](#one-turn): the shared turn entry point with Pi agent-core, the Pi coding-agent tools and `SessionManager`. |
+| Hooks for the records | Rill's additions, each optional so that `rill model` and `rill chat` behave as before: `WriteHooks` in the [tools](../packages/tools/README.md), `ToolJournal` in the [turn](../packages/agent/src/turn.ts), and `onOpen` and `beforeSessionWrite` on the session. |
+| Repair of an interrupted session | Rill's own code in the [session adapter](../packages/agent/README.md#session-history), writing through Pi's `SessionManager`. |
+
+No Pi package provides the record format, the ownership rule or the recovery. Rill wrote them after studying four harnesses; the table names what each one contributed to the design. Rill does not import their code.
+
+| Mechanism | Reference | What Rill took from it |
+|---|---|---|
+| Save the intent before an effect and the outcome after it | [Pi Durable](reference/pi-durable/README.md#42-task-state-machines-the-effect-sandwich-and-crash-recovery), [Batty](reference/batty/README.md#41-durable-state-restart-recovery-and-duplicate-prevention) | Two records around each file change. Pi Durable asks a task definition to commit a checkpoint around its effect; Rill saves hashes and then checks the file itself. |
+| A task separate from each attempt, with an unknown outcome instead of a guess | [Orca](reference/orca/current-reading.md#3-recovery-fencing-and-duplicate-suppression), [GSD Pi](reference/gsd-pi/README.md#47-verification-attempts-recovery-and-liveness) | One `finished` record per attempt and the `unknown` state. Rill does not choose between "never ran" and "ran twice" when it cannot tell. |
+| A submission identifier compared with the content | [Pi Durable](reference/pi-durable/README.md#72-what-phase-3-can-reuse-or-learn), [Orca](reference/orca/current-reading.md#request-receipts-and-mutation-idempotency) | The same content under the same request ID returns the same task; the same ID with other content is refused and writes nothing. |
+| One owner, with a stale owner stopped from writing | [Orca](reference/orca/current-reading.md#consumer-generations-and-delivery-fences), [GSD Pi](reference/gsd-pi/README.md#47-verification-attempts-recovery-and-liveness) | Every append checks that the writer still owns the latest unfinished attempt, before the task file and before the session. |
+| Completion by the host's own check, not by a report | [GSD Pi](reference/gsd-pi/README.md#47-verification-attempts-recovery-and-liveness), [Orca](reference/orca/current-reading.md#not-worth-copying-for-rill) | Rill runs the check in its own code after the turn. A model that says it is done completes nothing. |
+| A task linked to its own session instead of a copy of the transcript | [Batty](reference/batty/README.md#phase-3-task-records-recovery-and-background-work) | A `session` record with the session ID. The task file stays small and holds no tool output. |
 
 ## Product integrations
 
@@ -74,7 +245,7 @@ Episodic memory is a kind of long-term memory. A dated account of a past project
 
 ## What persists
 
-The harness saves session history and turn outcomes. The remaining records below describe the planned personal assistant.
+The harness saves session history, turn outcomes and [saved tasks](#saved-tasks). The remaining records below describe the planned personal assistant.
 
 | Record | Purpose |
 |---|---|
@@ -83,12 +254,12 @@ The harness saves session history and turn outcomes. The remaining records below
 | Interaction preference | A standing instruction for how to work with the user, including writing, coding, and reporting habits. |
 | Skill | A reusable procedure, including when it applies and how to check its result. |
 | Conversation | Messages and their associated outputs, kept independently of the model provider's conversation history. |
-| Task | The goal, relevant instructions, last verified step, results, outstanding decisions, and any scheduled follow-up. |
+| Task | A [saved task](#saved-tasks) stores the goal, workspace, check and the checked result of each attempt. Relevant instructions, outstanding decisions and scheduled follow-ups belong to the planned personal assistant. |
 | Authorization | The user's permissions and limitations on actions, separate from factual memory. A one-time permission belongs to its original task. |
 
 ## Portable memory files
 
-The user chooses where their records are stored. Personal source material, records, credentials, and backups do not belong in this public repository. Imported data and saved memory have a documented layout; the user can read, edit, delete, export, back up, and restore them with ordinary tools, without an account at the original provider. The later memory design uses Markdown for authoritative narrative facts, preferences, and notes, and SQLite for authoritative structured records and episodes. A configurable personal knowledge directory can contain an index of topics, personal notes, project notes, and Skills. SQLite stores dated events, structured data, and task records; the search index is derived from the active records. Each datum has one authoritative home. For example, use SQLite to calculate totals from structured transactions, not estimates from vector search or from a separately maintained prose total. Markdown may link to the query or report rather than duplicate the ledger.
+The user chooses where their records are stored. Personal source material, records, credentials, and backups do not belong in this public repository. Imported data and saved memory have a documented layout; the user can read, edit, delete, export, back up, and restore them with ordinary tools, without an account at the original provider. The later memory design uses Markdown for authoritative narrative facts, preferences, and notes, and SQLite for authoritative structured records and episodes. A configurable personal knowledge directory can contain an index of topics, personal notes, project notes, and Skills. SQLite stores dated events and structured data; [saved tasks](#saved-tasks) are stored as files by the task store. The search index is derived from the active records. Each datum has one authoritative home. For example, use SQLite to calculate totals from structured transactions, not estimates from vector search or from a separately maintained prose total. Markdown may link to the query or report rather than duplicate the ledger.
 
 The personal directory and SQLite database are separate from the public source checkout. A backup includes the authoritative files and database, identifiers and source references needed to interpret them, and records of user corrections or removals. The search index can be rebuilt after a restore. The memory design does not require a separate memory server.
 

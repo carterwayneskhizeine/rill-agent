@@ -2,13 +2,21 @@
 
 Both terminal clients submit prompts through the [shared entry point](src/execute.ts) and display its events. The [model adapter](../ai/src/pi-model.ts) binds the selected model and credential for the turn. Rill passes that adapter to the [loop](src/turn.ts) and checks each completed batch before execution. See the [terminal guide](../../docs/cli.md) for runnable examples and the active limits.
 
-Rill uses the public `runAgentLoop` export of `@earendil-works/pi-agent-core` for one turn. The event callback checks the assistant's entire batch against Pi Schema before dispatch. The `beforeToolCall` hook enforces denials and skips calls after a failure. On cancellation, `finishTurn` stops further model requests after Pi has paired the remaining calls with errors.
+Rill uses the public `runAgentLoop` export of `@earendil-works/pi-agent-core` for one turn. The event callback checks the assistant's entire batch against Pi Schema before dispatch. The `beforeToolCall` hook enforces denials and skips calls after a failure. On cancellation, `finishTurn` stops further model requests after Pi has paired the remaining calls with errors. An optional `ToolJournal` lets a caller record each tool call before and after execution; without one the loop behaves as before.
 
 ## Session history
 
 For a [saved conversation](../../docs/cli.md#saved-sessions), the [session adapter](src/session.ts) holds a `proper-lockfile` lock from before opening the file until the final append. Pi supplies the entry tree and storage. Rill checks that the file ends on a complete line, that entries form a single chain and that the last turn recorded its outcome. A hard interruption can leave the effects of a tool uncertain, so Rill refuses to continue an unfinished turn.
 
 The loop saves each user message, validated assistant call, paired tool result and completed answer as Pi emits them. A Pi context edit excludes an unanswered prompt from future requests while retaining the original record. Rill records the turn ID and stop reason in a custom entry outside model context. The next request places the restored conversation after the current system instructions and tool declarations. Only new calls count against the turn limits.
+
+## Saved tasks
+
+The [task store](src/task-store.ts) and the [task runner](src/task.ts) implement [saved tasks](../../docs/architecture.md#saved-tasks); the [terminal guide](../../docs/cli.md#saved-tasks) owns the commands. This page lists what the package adds to the shared entry point for them.
+
+The runner reaches the turn through three optional additions to the shared entry point. `session.onOpen` gives it the session ID before the first model request. `session.beforeSessionWrite` runs before each write to the linked session and stops a process that no longer owns the attempt. `toolJournal` supplies the calls before and after each tool. `rill model` and `rill chat` pass none of them.
+
+`settleInterruptedSession` in the [session adapter](src/session.ts) runs the [repair of an interrupted session](../../docs/architecture.md#recovery-after-a-process-exits). The adapter's session lock removes only a lock directory that carries the modification time this process last set. A process that was stopped while another one took its session over therefore leaves that other lock in place when it exits.
 
 ## Project instructions and Skills
 

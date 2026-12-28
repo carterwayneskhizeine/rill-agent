@@ -187,6 +187,122 @@ cat "$demo/cost.mjs" "$demo/check.mjs"
 
 Inspect both files before running any changed code yourself. A workspace write grant covers the entire directory. The request to leave tests alone does not restrict file permissions.
 
+A conversation does not record which file changes completed. To continue work after a process exits, use a [saved task](#saved-tasks).
+
+## Saved tasks
+
+`rill model` and `rill chat` run one turn per prompt and record the conversation. A saved task also records what each run changed, so a new process can show the state of the work and continue it after the old process exits or crashes. The task runs in the foreground of the command that starts it. The [architecture](architecture.md#saved-tasks) explains the records and the recovery.
+
+| Command | Action |
+|---|---|
+| `rill task create [flags] GOAL` | Save the goal as a new task in state `pending` and print its ID. The goal is one argument, or stdin. |
+| `rill task list` | Print the saved tasks as a JSON array, newest first. A task file that Rill cannot read appears with the state `damaged`, its path and the reason. |
+| `rill task show ID` | Print one task: its state, its workspace and working directory, the work still outstanding, and each attempt with its session ID, outcome, check result, file changes and tool calls. |
+| `rill task run ID [flags]` | Start the first attempt of a `pending` task. Any other state is refused with exit status 2. |
+| `rill task resume ID [flags]` | Check what the earlier attempt changed, then continue the task with a new attempt. A `pending` task is refused with exit status 2: use `run`. |
+| `rill task cancel ID` | Stop a task that has not completed. |
+
+`create`, `list`, `show` and `cancel` print one JSON value on stdout. `run` and `resume` stream the model's text to stdout and print one JSON line on stderr when the attempt ends. The line holds the task ID, attempt number, state, outcome, reason, check result, turn summary and session ID. Tool results stay in the linked session.
+
+### Task flags
+
+A flag that belongs to another command is refused with exit status 2. For example, `--expect` cannot be added to `run`.
+
+| Flag | Command | Meaning |
+|---|---|---|
+| `--workspace DIR` | `create` | Let the task's file tools read `DIR`. Required with `--expect` or `--check`. Without it the task has no file tools. |
+| `--workspace DIR` | `run`, `resume` | Pass the task's directory again. It must resolve to the directory stored at creation, or, for a task without a workspace, to the directory the task was created in. |
+| `--expect PATH=CONTENT` | `create` | After the model stops, compare the workspace file with this exact content. Repeat the flag for several files. |
+| `--check COMMAND` | `create` | After the model stops, run this one command in the Bash sandbox. It must exit with status 0. |
+| `--request-id ID` | `create` | Name the submission. The ID has 1 to 128 printable ASCII characters without spaces. |
+| `--allow-write`, `--allow-bash COMMAND`, `--trust-project` | `run`, `resume` | Grant file changes, exact commands and project trust for this attempt, with the same [restrictions](#workspace-tools) as `rill model`. Each requires `--workspace`. |
+| `--model provider/id`, `--thinking LEVEL`, `--mcp-config FILE` | `run`, `resume` | Select the model, the [reasoning level](#provider-keys-and-thinking) and the [MCP server](#local-mcp-tools) for this attempt. |
+| `--accept-unknown` | `resume` | Continue although an earlier change could not be verified. Rill records that the owner accepted it. |
+
+The check is fixed when the task is created. Repeating a `create` with the same goal, workspace and check returns the existing task with `"existing":true`; without `--request-id` Rill derives the request ID from those three values. The same request ID with a different goal, workspace or check is refused, and nothing is written.
+
+A task without `--workspace` is created for the directory the command runs in and keeps it as its working directory. The directory is part of the task's content: the same goal in another directory is another task, and an explicit request ID already used for another directory is refused.
+
+Each attempt uses only the flags given to its command. The task record and the linked session grant nothing: a check command runs only when the same command is granted again with `--allow-bash`. A later attempt does not inherit the model saved in its session; without `--model` it uses `RILL_MODEL` or the default model.
+
+### Task states
+
+Every `run` or `resume` is one attempt. Each attempt is saved separately, and a new attempt never changes the record of an earlier one. `run` starts only a `pending` task; the table says what `resume` does in each state.
+
+| State | Meaning | What `resume` does |
+|---|---|---|
+| `pending` | The task is saved and has no attempt. | Refused with exit status 2: the task has not started. Use `run`. |
+| `running` | An attempt is unfinished and its process is alive. | Refused with exit status 2: the task is running in another process. |
+| `interrupted` | An attempt is unfinished and its process is gone. Ctrl+C, a crash or a kill leaves this state. | Compares each file change of the earlier attempt with the files on disk. It reports `complete` without a new attempt when the check passes, ends with `unknown` when a change cannot be verified, and otherwise starts a new attempt. |
+| `failed` | The check did not pass, the turn was refused before its tools ran, or the attempt could not start or lost the task to another process. | Starts a new attempt. |
+| `unverified` | The turn ended and the task has no check, so Rill cannot verify the result. | Starts a new attempt. |
+| `unknown` | A file change or MCP call could not be verified, for example an MCP call that timed out. | Ends with the same result and exit status 1. With `--accept-unknown` it starts a new attempt. |
+| `complete` | The check passed. | Refused with exit status 2. |
+| `cancelled` | The owner cancelled the task. | Refused with exit status 2. |
+
+A task without `--expect` and `--check` can end `unverified` but never `complete`: Rill completes a task only when its own check passes, not when the model says it is done. A tool error that the model worked around does not decide the outcome; the check does.
+
+### Recovering an interrupted task
+
+Rill records a file change in the task file before the write starts and after the saved file is read back. When `resume` finds a change without a result, it compares the current file with the content the model intended and with the content the file had before:
+
+- The file holds the intended content. Rill records the change as applied and does not write it again. If the task's check passes on the files as they are, `resume` reports `complete` without a model request.
+- The file still holds its earlier content. Rill records the change as not applied, and the new attempt can make it.
+- The file holds anything else, or cannot be read. Rill changes nothing, ends with `unknown` and exit status 1, and names the file in the reason. A later person or program changed the file, so the owner decides. `resume --accept-unknown` starts the next attempt and records the owner's acceptance.
+
+A call to an MCP tool that returned no result cannot be checked afterward, whether the call timed out, lost its connection or was cut short by the process exiting. It ends `unknown` until the owner accepts it with `--accept-unknown`.
+
+A process that was killed or crashed leaves the lock of its session behind. `resume` waits for that lock, for at most 10 seconds, before it repairs the session.
+
+A new attempt continues the session of the attempt it follows, so the model keeps the conversation. Its prompt lists the outcome of each earlier attempt and each file change that was interrupted or not verified. `show` lists under `remaining` what the latest attempt left open: each file change or MCP call that was interrupted or could not be verified, and each check result that did not pass.
+
+### Cancelling and exit codes
+
+`cancel` on a `pending` task makes it `cancelled` at once. While an attempt runs, the running process notices the cancel within about half a second, stops its turn and exits with 130. If the attempt's process is already gone, `cancel` records the cancelled attempt without checking its interrupted file changes. A task whose attempt already ended as `failed`, `unverified` or `unknown` becomes `cancelled` as well. A cancelled task cannot be resumed.
+
+Ctrl+C during `run` or `resume` is different from `cancel`: it stops the turn, the attempt ends `interrupted`, and `resume` can continue the task.
+
+| Exit status of `run` and `resume` | Meaning |
+|---|---|
+| 0 | The task is `complete`. |
+| 1 | The attempt ended `failed`, `unverified` or `unknown`, or Rill cannot read the task file. |
+| 2 | No attempt started: invalid arguments, a missing grant, a different directory, a task that is `running`, `complete` or `cancelled`, `run` on a task that already has an attempt, or `resume` on a task that has none. |
+| 130 | The task is `cancelled`, or Ctrl+C interrupted the turn. |
+
+### Example
+
+```sh
+demo=$(mktemp -d)
+./rill task create --workspace "$demo" --expect $'out.txt=color=green\n' \
+  'Create out.txt with exactly one line that reads color=green, ending with a newline.'
+read -r -p 'Task ID: ' id
+./rill task run "$id" --workspace "$demo" --allow-write
+./rill task show "$id"
+```
+
+Stop the run with Ctrl+C before it finishes to try the recovery: `show` reports `interrupted`, and `resume` continues or completes the task.
+
+```sh
+./rill task resume "$id" --workspace "$demo" --allow-write
+cat "$demo/out.txt"
+```
+
+### Task storage
+
+Rill saves each task as one file, `~/.rill/tasks/ID.jsonl`, with mode `600` inside a directory with mode `700`. The file holds the goal, the resolved workspace path, the check, and one line per record: each attempt with its process, session ID, file changes, tool calls, check result and outcome. The goal and the expected content are stored as given, so keep secrets out of them.
+
+The task file stores no provider key, no tool output and no model text. A later process must supply the key again, and the transcript stays in the linked [saved session](#saved-sessions).
+
+| Limit | Value |
+|---|---|
+| Goal | 32 KiB. |
+| Expected files | 16 per task. Each path is relative to the workspace and cannot contain `..`. |
+| Expected content | 64 KiB per file. |
+| Check command | 1,024 characters. It runs with the 30-second Bash timeout. |
+| Task file | 16 MiB. |
+
+`list` shows a task file that Rill cannot read as `damaged`, with its path and the reason. `show` prints the reason and exits with status 1, or with status 2 for a format this Rill cannot read, such as a newer version. What Rill does with a damaged file and with an older format is described under [Storage and format changes](architecture.md#storage-and-format-changes).
+
 ## Local MCP tools
 
 Choose a trusted, already installed stdio server. Save a JSON file outside the workspace, for example `$HOME/.config/rill/mcp.json`. Use a private directory and restrict the file to your account. Replace the example executable, arguments and exact tool names with the ones your server provides.
@@ -278,4 +394,4 @@ Rill checks a complete batch before dispatch. Invalid arguments or an unavailabl
 
 By default, Rill sets no fixed number of calls per turn. Context checks, repeated request detection, cancellation and individual tool limits still apply. To set a budget for either client, set `RILL_MAX_CALLS` to a positive integer. Rill applies the number separately to model requests (including compaction) and requested tools (including blocked calls). With a budget, the last model request is reserved for an answer.
 
-Run `npm run typecheck` and `npm test`. The [terminal tests](../packages/ai/test/model.test.ts) use scripted provider replies. The [session and compaction checks](evaluation.md#session-and-compaction-checks) inspect the requests sent across restarts. The [tool tests](../packages/tools/test/tools.test.ts) inspect real temporary files and process results. Tests that run sandboxed commands skip when Bubblewrap is absent.
+Run `npm run typecheck` and `npm test`. The [terminal tests](../packages/ai/test/model.test.ts) use scripted provider replies. The [session and compaction checks](evaluation.md#session-and-compaction-checks) inspect the requests sent across restarts. The [tool tests](../packages/tools/test/tools.test.ts) inspect real temporary files and process results. Tests that run sandboxed commands skip when Bubblewrap is absent. The [task checks](evaluation.md#task-checks) also start the real `rill task` against a scripted provider.

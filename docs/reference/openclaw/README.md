@@ -318,7 +318,7 @@ Two OpenClaw APIs are worth reading as design references even though their packa
 
 ## 7. Relevance to Rill
 
-Rill is a local terminal personal assistant in Phase 2, with Phase 3 planned for task records, background workers, delegation, optional external coding agents, and scheduled follow-ups ([phase.md](../../phase.md)). OpenClaw is a much larger platform, but several of its mechanisms answer questions Rill has already written into its roadmap. The points below are design references, not requirements or dependencies.
+Rill is a local terminal personal assistant whose [Phase 3](../../phase.md#phase-3--tasks-and-coordination) is under way: task records and recovery are done, and background workers, delegation, optional external coding agents and scheduled follow-ups are planned. OpenClaw is a much larger platform, but several of its mechanisms answer questions Rill has already written into its roadmap. The points below are design references, not requirements or dependencies.
 
 **For Phase 2, Step 5 (harness efficiency):**
 

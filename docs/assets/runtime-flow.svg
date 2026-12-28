@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 970" width="960" height="970" role="img" aria-labelledby="title desc">
-  <title id="title">A shared turn in the Rill terminal</title>
-  <desc id="desc">The single-turn and interactive clients submit prompts to the same harness. Rill locks a saved session and reads fresh history, reloads trusted project instructions and Skill metadata for the current turn, discovers allowed MCP tools from a trusted local server over stdio, checks each request, compacts when needed, and pairs tool calls with results. Rill saves the outcome and releases the lock before either client reports completion. After a successful chat turn, an optional suggestion uses one separate model request without tools or a saved session entry.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1501" width="960" height="1501" role="img" aria-labelledby="title desc">
+  <title id="title">A shared turn and a saved task in the Rill terminal</title>
+  <desc id="desc">The single-turn and interactive clients submit prompts to the same harness. Rill locks a saved session and reads fresh history, reloads trusted project instructions and Skill metadata for the current turn, discovers allowed MCP tools from a trusted local server over stdio, checks each request, compacts when needed, and pairs tool calls with results. Rill saves the outcome and releases the lock before either client reports completion. After a successful chat turn, an optional suggestion uses one separate model request without tools or a saved session entry. For a saved task, Rill records a file change before and after the write, runs the check after the turn and records the outcome. A new process that resumes the task compares the file with the recorded hashes: intended content was applied and is not repeated, earlier content was not applied, and any other content leaves the change unknown.</desc>
   <defs>
     <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#46607a"/></marker>
     <style>
@@ -11,7 +11,7 @@
       path.flow { marker-end: url(#arrow) }
     </style>
   </defs>
-  <rect width="960" height="970" rx="16" fill="#f7fafc"/>
+  <rect width="960" height="1501" rx="16" fill="#f7fafc"/>
   <text x="480" y="35" class="head">A shared turn in the Rill terminal</text>
 
   <rect x="88" y="56" width="342" height="65" rx="12" fill="#dcecfb"/>
@@ -84,4 +84,63 @@
   <text x="480" y="893" class="head">Both clients receive the same turn events.</text>
   <text x="480" y="919">The single-turn client writes to streams. Chat updates the transcript and footer.</text>
   <text x="480" y="945">An optional chat suggestion uses one separate request and never changes the saved session.</text>
+
+  <path d="M32 986H928" stroke="#becddd"/>
+  <text x="480" y="1017" class="head">A saved task records each file change and checks it after a crash</text>
+
+  <rect x="32" y="1040" width="285" height="84" rx="12" fill="#e1edfc"/>
+  <text x="174" y="1068" class="head">Record intent</text>
+  <text x="174" y="1093">Hash the file's earlier content</text>
+  <text x="174" y="1114">and the intended content.</text>
+  <rect x="338" y="1040" width="285" height="84" rx="12" fill="#e1edfc"/>
+  <text x="480" y="1068" class="head">Write and rename</text>
+  <text x="480" y="1093">Write a temporary file, then</text>
+  <text x="480" y="1114">rename it over the target.</text>
+  <rect x="644" y="1040" width="285" height="84" rx="12" fill="#d2f3ee"/>
+  <text x="786" y="1068" class="head">Read back and record saved</text>
+  <text x="786" y="1093">Read the target back. When the</text>
+  <text x="786" y="1114">bytes match, record it applied.</text>
+  <path class="flow" d="M317 1082H336"/>
+  <path class="flow" d="M623 1082H642"/>
+  <path class="flow" d="M786 1124V1140H174V1154"/>
+
+  <rect x="32" y="1156" width="285" height="84" rx="12" fill="#d2f3ee"/>
+  <text x="174" y="1184" class="head">Record the tool call</text>
+  <text x="174" y="1209">Save the call with its status.</text>
+  <rect x="338" y="1156" width="285" height="84" rx="12" fill="#eee7fc"/>
+  <text x="480" y="1184" class="head">Run the check</text>
+  <text x="480" y="1209">Compare each expected file.</text>
+  <text x="480" y="1230">Run the granted command.</text>
+  <rect x="644" y="1156" width="285" height="84" rx="12" fill="#fceac9"/>
+  <text x="786" y="1184" class="head">Record the outcome</text>
+  <text x="786" y="1209">passed, failed, unverified,</text>
+  <text x="786" y="1230">cancelled, unknown, interrupted</text>
+  <path class="flow" d="M317 1198H336"/>
+  <path class="flow" d="M623 1198H642"/>
+
+  <rect x="32" y="1272" width="285" height="84" rx="12" fill="#dcecfb"/>
+  <text x="174" y="1300" class="head">Resume after a crash</text>
+  <text x="174" y="1325">A new process compares the file</text>
+  <text x="174" y="1346">with the recorded hashes.</text>
+  <path class="flow" d="M786 1240V1256H174V1270"/>
+  <text x="621" y="1305">The process can exit between any</text>
+  <text x="621" y="1327">two steps above. Resume reads</text>
+  <text x="621" y="1349">the file, not the record.</text>
+  <path class="join" d="M174 1372H786"/>
+  <path class="flow" d="M174 1356V1386"/>
+  <path class="flow" d="M480 1372V1386"/>
+  <path class="flow" d="M786 1372V1386"/>
+
+  <rect x="32" y="1388" width="285" height="84" rx="12" fill="#e1edfc"/>
+  <text x="174" y="1416" class="head">The intended content</text>
+  <text x="174" y="1441">Applied. Rill does not</text>
+  <text x="174" y="1462">write it again.</text>
+  <rect x="338" y="1388" width="285" height="84" rx="12" fill="#e1edfc"/>
+  <text x="480" y="1416" class="head">The earlier content</text>
+  <text x="480" y="1441">Not applied. The next attempt</text>
+  <text x="480" y="1462">can make the change.</text>
+  <rect x="644" y="1388" width="285" height="84" rx="12" fill="#e1edfc"/>
+  <text x="786" y="1416" class="head">Other content or unreadable</text>
+  <text x="786" y="1441">Unknown. Nothing in the</text>
+  <text x="786" y="1462">workspace changes.</text>
 </svg>
