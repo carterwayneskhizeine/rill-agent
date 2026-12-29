@@ -1,3 +1,4 @@
+import { IconButton, Tooltip } from "@earendil-works/elanor-react";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useLinks } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
@@ -22,11 +23,33 @@ function Choose({ where }: ComposerButtonProps) {
   const action = useAction();
   const session = where.session;
   if (!session) return null;
-  if (current === session) return <span>Rill · Main chat</span>;
+  const selected = current === session;
+  const label = selected ? "Main chat" : "Set as main chat";
   return <>
-    <button type="button" disabled={action.pending} onClick={() => action.run(ctx => set(session, ctx))}>
-      Set as main chat
-    </button>
+    <Tooltip.Root>
+      <Tooltip.Trigger render={
+        <IconButton
+          aria-label={label}
+          aria-pressed={selected}
+          aria-disabled={selected || action.pending}
+          hierarchy="tertiary"
+          semantic={selected ? "information" : "neutral"}
+          onClick={() => {
+            if (!selected && !action.pending) action.run(ctx => set(session, ctx));
+          }}
+        />
+      }>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+          fill={selected ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+          <path d="m12 2 3 6.4 7 1-5 5 .9 7-5.9-3.3-6 3.3 1-7-5-5 7-1Z" />
+        </svg>
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Positioner side="top">
+          <Tooltip.Popup>{label}</Tooltip.Popup>
+        </Tooltip.Positioner>
+      </Tooltip.Portal>
+    </Tooltip.Root>
     <ErrorLine text={action.error} />
   </>;
 }
@@ -35,5 +58,5 @@ export default defineFacet((_host, self) => {
   self.contribute(CodingRailSections, [
     { slot: "header", order: 1, part: midi.id("shortcut"), component: Shortcut },
   ]);
-  composerPart(self, { slot: "below", part: midi.id("choose"), component: Choose });
+  composerPart(self, { slot: "controls", part: midi.id("choose"), component: Choose });
 });

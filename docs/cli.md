@@ -36,7 +36,7 @@ Avoid browsing project folders in this release. The [folder picker can inspect h
 
 With the server running, use `./rill midi plugin install` to install or update the bundled plugin. The launcher stages the source and [logo](assets/rill-logo.png) under the private profile, replaces its managed folder at `plugins/rill-midi` and runs Roam's Apply. Apply includes other pending plugin changes, so check `./rill midi plugin list` first. Confirm that `rill.midi` reports `on`. Use `./rill midi plugin off` and `./rill midi plugin on` to disable and re-enable it independently.
 
-In Coding, open an existing chat or send the first message in a new chat without a project. Click **Set as main chat** below the composer. **Rill · Main chat** confirms the choice. Click **Main chat** beside the Midi Rill logo in the sidebar to return. **New** leaves the choice alone. To switch, choose **Set as main chat** in another conversation. If the old chat is archived or inaccessible, restore access in Roam or select another chat. Disabling the plugin hides the shortcut and leaves saved conversations intact.
+In Coding, open an existing chat or send the first message in a new chat without a project. Click the outlined star (**Set as main chat**) beside Send. A filled star marks the main chat. Click **Main chat** beside the Midi Rill logo in the sidebar to return. **New** leaves the choice alone. To switch, click the outlined star in another conversation. If the old chat is archived or inaccessible, restore access in Roam or select another chat. Disabling the plugin hides the shortcut and leaves saved conversations intact.
 
 ## Independent terminal
 
