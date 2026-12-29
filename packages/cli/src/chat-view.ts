@@ -1,4 +1,4 @@
-import { AssistantMessageComponent, UserMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, UserMessageComponent, copyToClipboard, initTheme } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { credentialFilter } from "../../ai/src/auth.ts";
 import { toolBlock } from "./tool-view.ts";
@@ -14,6 +14,7 @@ import { statusLines, type ChatStatus } from "./status.ts";
 
 export const commands = [
   { name: "new", description: "Start a new conversation" },
+  { name: "copy", description: "Copy the last reply as Markdown" },
   { name: "tasks", description: "List tasks, filter with group NAME, inspect, cancel or resume" },
   { name: "resume", description: "Open a saved conversation" },
   { name: "model", description: "Choose a model from the catalog" },
@@ -385,6 +386,21 @@ export class ChatView {
     this.status.addChild(new Spacer(1));
     this.status.addChild(new Text(dim("Ready · @ file · / commands"), 1, 0));
     this.screen.requestRender();
+  }
+
+  async copyLastReply(session?: SessionView) {
+    const reply = session?.messages.findLast(message =>
+      message.role === "assistant" && message.stopReason === "stop" && messageText(message.content).trim());
+    if (!reply) {
+      this.notice("No reply to copy in this conversation.");
+      return;
+    }
+    try {
+      await copyToClipboard(this.safe(messageText(reply.content)));
+      this.notice("Sent the last reply to the clipboard.");
+    } catch (error) {
+      this.notice("Could not copy the reply. " + (error instanceof Error ? error.message : "Check clipboard access."));
+    }
   }
 
   toggleDetails() {

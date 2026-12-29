@@ -540,6 +540,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
         else manageKey(command === "/login", configured);
       } catch (error) { view.notice((error as Error).message); }
     }
+    else if (command === "/copy" && !args.length) perform("Copying reply…", () => view.copyLastReply(session));
     else if (command === "/tasks") taskCommand(args);
     else if (command === "/resume") chooseSession(args.join(" "));
     else if (command === "/new" && !args.length) {

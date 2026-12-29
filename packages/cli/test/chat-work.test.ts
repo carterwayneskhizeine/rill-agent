@@ -385,6 +385,40 @@ test("late suggestions are rejected after a new turn, session switch and model s
   await pane.waitFor(/Terminal restored, exit 0/);
 });
 
+test("/copy sends only the latest completed reply to the clipboard and follows session changes", { skip: !hasTmux }, async t => {
+  const run = scripted(t, { WAYLAND_DISPLAY: "test" });
+  const clipboard = join(run.home, "clipboard");
+  writeFileSync(join(run.home, "wl-copy"), '#!/bin/sh\ncat > "$HOME/clipboard"\n', { mode: 0o700 });
+  const pane = run.start("copy", ["--model", deepseek, "--no-suggestions"]);
+  await pane.waitFor(/Ready/);
+  run.release("first");
+  pane.send("FIRST");
+  await pane.waitFor(/REPLY-ONE[\s\S]*Ready/);
+  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  pane.send("/copy");
+  await pane.waitFor(/Sent the last reply to the clipboard/);
+  assert.equal(readFileSync(clipboard, "utf8"), "## Stream head 中文\n\n**REPLY-ONE**\n\n```ts\nconst 结果 = 7;\n```");
+  run.release("thinking");
+  pane.send("THINK");
+  await pane.waitFor(/Final only[\s\S]*Ready/);
+  pane.send("/new");
+  await pane.waitFor(/Ready/);
+  pane.send("/copy");
+  await pane.waitFor(/No reply to copy/);
+  rmSync(clipboard);
+  pane.send("/resume " + id);
+  await pane.waitFor(/Resume a session/);
+  pane.keys("Enter");
+  await pane.waitFor(/Final only[\s\S]*Ready/);
+  pane.send("/copy");
+  await pane.waitFor(/Sent the last reply to the clipboard/);
+  assert.equal(readFileSync(clipboard, "utf8"), "**Final only**");
+  rmSync(join(run.home, "wl-copy"));
+  pane.send("/copy");
+  await pane.waitFor(/Could not copy the reply[\s\S]*Ready/);
+  assert.equal(run.requests().length, 2);
+});
+
 test("--allow-all grants host Bash and network access for one chat launch", { skip: !hasTmux }, async t => {
   const server = createServer((_request, response) => response.end("check-ok"));
   server.listen(0, "127.0.0.1");

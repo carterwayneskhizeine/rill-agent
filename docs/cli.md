@@ -72,6 +72,7 @@ Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multi
 | Command | Action |
 |---|---|
 | `/new` | Start with an empty conversation and keep the selected model. The next turn saves a new session. |
+| `/copy` | Copy the latest completed reply in this conversation as Markdown. Rill keeps secrets masked and omits thinking and tool output. Remote terminals must allow OSC 52 clipboard writes. |
 | `/tasks` | List, inspect, cancel or resume [background tasks](#background-tasks). |
 | `/resume` | Open the workspace's session list. Filter by ID, then choose with the arrow keys and Enter. |
 | `/login` | Save or replace a [local provider key](#provider-keys-and-thinking). |
