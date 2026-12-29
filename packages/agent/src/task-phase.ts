@@ -1,3 +1,4 @@
+import type { BashCommands } from "../../tools/src/bash.ts";
 import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDocFamily, defineSignal, defineTask, type PhaseHandler, type TaskRuntime, type Tx, type TaskId, type ConversationId } from "@earendil-works/pi-durable";
@@ -15,7 +16,7 @@ export type TaskGrants = {
   command: "run" | "resume";
   workspace: string | null;
   write: boolean;
-  commands: readonly string[];
+  commands: BashCommands;
   model?: string;
   thinking?: string;
   mcpConfig?: string;

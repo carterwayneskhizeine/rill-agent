@@ -1,3 +1,4 @@
+import type { BashCommands } from "../../tools/src/bash.ts";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import {
   contentText, createInitialSystemMessage, getCurrentTools, getSupportedThinkingLevels, toToolDeclaration, type Message, type AssistantMessage, type Tool, type UserMessage,
@@ -47,7 +48,7 @@ const SummaryUsage = defineDoc<{ entry: number; calls: number; usage: JsonRepres
 export type TurnOptions = SessionLocation & {
   prompt: string; id?: string; fresh?: boolean; expectedProvider?: string | null;
   model?: string; thinking?: string; windowLimit?: number;
-  write?: boolean; commands?: readonly string[]; trustProject?: boolean; selectedSkill?: string;
+  write?: boolean; commands?: BashCommands; trustProject?: boolean; selectedSkill?: string;
   mcp?: McpConfig; settings: LaunchSettings;
 };
 export type LaunchSettings = {

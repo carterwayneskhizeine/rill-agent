@@ -1,3 +1,4 @@
+import type { BashCommands } from "../../tools/src/bash.ts";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, sep } from "node:path";
@@ -20,7 +21,7 @@ export interface ChatStatus {
   workspace: string;
   branch?: string;
   write: boolean;
-  commands: readonly string[];
+  commands: BashCommands;
   tools: readonly string[];
   model: string;
   thinking?: string;
@@ -58,7 +59,8 @@ export function readGitBranch(workspace: string): string | undefined {
   return;
 }
 
-export function permissionSummary(write: boolean, commands: readonly string[]) {
+export function permissionSummary(write: boolean, commands: BashCommands) {
+  if (commands === "all") return "Write enabled · All Bash commands (writable sandbox)";
   if (!write && !commands.length) return "Read-only";
   const parts: string[] = [];
   if (write) parts.push("Write enabled");
@@ -145,9 +147,9 @@ export function statusLines(status: ChatStatus, width: number) {
   const branch = status.branch ? `⎇ ${cleanStatus(status.branch)}` : undefined;
   const bash = status.commands.length > 0;
   const permissions = [status.write ? "Write enabled" : "Read-only",
-    bash && "Bash allowed", status.mcp && "MCP"].filter(Boolean).join(" · ");
+    status.commands === "all" ? "All Bash commands" : bash && "Bash allowed", status.mcp && "MCP"].filter(Boolean).join(" · ");
   const shortPermissions = [status.write ? "Write" : "Read-only",
-    bash && "Bash", status.mcp && "MCP"].filter(Boolean).join("+");
+    status.commands === "all" ? "All Bash" : bash && "Bash", status.mcp && "MCP"].filter(Boolean).join("+");
   const name = cleanStatus(status.capabilities?.name ?? status.model.split("/").at(-1)!);
   const effort = status.capabilities?.reasoning ? status.thinking ?? "default" : "off";
   const percent = status.context?.inputPercentLeft;

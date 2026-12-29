@@ -28,10 +28,11 @@ import {
   displayPath, formatProjectInstructions, readGitBranch, statusReport, type ChatStatus, type TurnStatus,
 } from "./status.ts";
 
-const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--mcp-config FILE] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
+const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--mcp-config FILE] [--allow-all] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
 
 Chat associates saved conversations with the workspace. Use /login or set <PROVIDER>_API_KEY for the selected model.
 Workspace access starts read-only. --allow-write enables write and edit. Repeat --allow-bash for each exact command.
+--allow-all enables write, edit and any Bash command in a writable workspace sandbox.
 Grants apply only to this launch and are never restored from a saved conversation.
 --mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
@@ -663,7 +664,7 @@ async function main() {
   try {
     ({ values } = parseArgs({ options: {
       model: { type: "string" }, session: { type: "string" }, workspace: { type: "string" },
-      "allow-write": { type: "boolean" }, "allow-bash": { type: "string", multiple: true },
+      "allow-all": { type: "boolean" }, "allow-write": { type: "boolean" }, "allow-bash": { type: "string", multiple: true },
       "mcp-config": { type: "string" }, "trust-project": { type: "boolean" }, "no-suggestions": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     } }));
@@ -700,7 +701,8 @@ async function main() {
   }
   let access;
   try {
-    access = await prepareWorkspace(values.workspace, values["allow-write"] ?? false, commands);
+    const all = values["allow-all"] ?? false;
+    access = await prepareWorkspace(values.workspace, all || !!values["allow-write"], all ? "all" : commands);
   } catch {
     console.error("Cannot open workspace. Use an existing Linux directory that does not contain ~/.rill.");
     return 2;

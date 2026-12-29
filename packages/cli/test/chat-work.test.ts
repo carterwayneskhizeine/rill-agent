@@ -383,6 +383,28 @@ test("late suggestions are rejected after a new turn, session switch and model s
   await pane.waitFor(/Terminal restored, exit 0/);
 });
 
+test("--allow-all lets Bash write in the chat workspace for one launch", { skip: !hasTmux || !existsSync("/usr/bin/bwrap") }, async t => {
+  const run = scripted(t);
+  writeFileSync(join(run.workspace, "sample.txt"), "blue\n");
+  writeFileSync(join(run.workspace, "check.mjs"), `import { writeFileSync } from 'node:fs';
+writeFileSync('result.txt', 'check-ok');
+console.log('check-ok');
+`);
+  const pane = run.start("all", ["--model", deepseek, "--allow-all", "--no-suggestions"]);
+  await pane.status(/All Bash commands/);
+  pane.send("EDIT CHECK");
+  await pane.waitFor(/Tool bash · Succeeded [\s\S]*check-ok[\s\S]*Ready/);
+  assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
+  assert.equal(readFileSync(join(run.workspace, "result.txt"), "utf8"), "check-ok");
+  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  pane.send("/exit");
+  await pane.waitFor(/Terminal restored, exit 0/);
+  const resumed = run.start("restricted", ["--session", id, "--no-suggestions"]);
+  const status = await resumed.status(/Tools: echo, read/);
+  assert.match(status, /Read-only/);
+  assert.doesNotMatch(status, /All Bash commands|Tools: echo, read, write/);
+});
+
 test("chat edits a file and runs an authorized check, then a launch without grants refuses both", { skip: !hasTmux }, async t => {
   const run = scripted(t);
   writeFileSync(join(run.workspace, "sample.txt"), "blue\n");

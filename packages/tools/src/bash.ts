@@ -4,7 +4,9 @@ import type { FileHandle } from "node:fs/promises";
 import { createBashTool as piBash, DEFAULT_MAX_BYTES, truncateTail,
   type BashToolInput } from "@earendil-works/pi-coding-agent";
 
-async function runSandbox(root: FileHandle, command: string, timeout: number, signal?: AbortSignal) {
+export type BashCommands = readonly string[] | "all";
+
+async function runSandbox(root: FileHandle, writable: boolean, command: string, timeout: number, signal?: AbortSignal) {
   signal?.throwIfAborted();
   // Pass the pinned workspace descriptor to Bubblewrap. Never fall back to a host shell.
   const child = spawn("/usr/bin/bwrap", [
@@ -12,7 +14,7 @@ async function runSandbox(root: FileHandle, command: string, timeout: number, si
     "--ro-bind", "/usr/bin", "/usr/bin", "--ro-bind", "/usr/lib", "/usr/lib",
     "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--ro-bind", "/lib64", "/lib64",
     "--ro-bind", process.execPath, "/runtime/node", "--dev", "/dev", "--tmpfs", "/tmp",
-    "--ro-bind", "/proc/self/fd/3", "/work", "--chdir", "/work",
+    writable ? "--bind" : "--ro-bind", "/proc/self/fd/3", "/work", "--chdir", "/work",
     "--clearenv", "--setenv", "PATH", "/runtime:/usr/bin:/bin",
     "/bin/bash", "--noprofile", "--norc", "-c", command,
   ], { detached: true, env: {}, stdio: ["ignore", "pipe", "pipe", root.fd] });
@@ -51,8 +53,11 @@ async function runSandbox(root: FileHandle, command: string, timeout: number, si
   }
 }
 
-export function createBashTool(root: FileHandle, commands: readonly string[]) {
-  const allowed = new Set(commands);
+export function createBashTool(root: FileHandle, commands: BashCommands) {
+  const allowed = commands === "all" ? undefined : new Set(commands);
+  const permission = allowed
+    ? "Read-only workspace. Only these exact commands are authorized: " + JSON.stringify(commands)
+    : "Any command is authorized in the writable workspace sandbox. No host network access.";
   const tool = piBash("/work", { exposeSessionEnvironment: false });
   const props = tool.parameters.properties;
   return {
@@ -60,7 +65,7 @@ export function createBashTool(root: FileHandle, commands: readonly string[]) {
     // Strict sampling would require null for omitted numbers, which Rill rejects.
     constrainedSampling: false as const,
     description: tool.description.replace("If truncated, full output is saved to a temp file.",
-      "Output stays in memory.") + " Read-only workspace. Only these exact commands are authorized: " + JSON.stringify(commands),
+      "Output stays in memory.") + " " + permission,
     parameters: { ...tool.parameters, additionalProperties: false, properties: {
       command: { ...props.command, minLength: 1 },
       timeout: { ...props.timeout, exclusiveMinimum: 0, maximum: 60, description: "Timeout in seconds (default 30)" },
@@ -71,10 +76,10 @@ export function createBashTool(root: FileHandle, commands: readonly string[]) {
         exposeSessionEnvironment: false,
         operations: {
           async exec(command, _cwd, { onData, timeout = 30, signal }) {
-            if (!allowed.has(command)) throw new Error("Denied. Only the listed commands are authorized.");
+            if (allowed && !allowed.has(command)) throw new Error("Denied. Only the listed commands are authorized.");
             if (!(timeout > 0 && timeout <= 60)) throw new Error("Expected a timeout above 0 and at most 60 seconds.");
             // Pi persists oversized output to a host file. Feed it only the bounded tail.
-            const result = await runSandbox(root, command, timeout, signal);
+            const result = await runSandbox(root, commands === "all", command, timeout, signal);
             truncated = result.truncated;
             onData(Buffer.from(result.output));
             return { exitCode: result.exitCode };

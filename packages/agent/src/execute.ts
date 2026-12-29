@@ -1,3 +1,4 @@
+import type { BashCommands } from "../../tools/src/bash.ts";
 import { checkWorkspace } from "../../ai/src/auth.ts";
 import { realpathSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -15,7 +16,7 @@ export interface TurnWorkspace {
   root: FileHandle;
   tools: readonly AgentTool<any>[];
   write: boolean;
-  commands: readonly string[];
+  commands: BashCommands;
 }
 
 export interface TurnReport extends ModelResult {
@@ -64,7 +65,7 @@ export function workspacePath(root: FileHandle) {
   return realpathSync("/proc/self/fd/" + root.fd);
 }
 
-export async function prepareWorkspace(path: string, write = false, commands: readonly string[] = [],
+export async function prepareWorkspace(path: string, write = false, commands: BashCommands = [],
     hooks?: import("../../tools/src/workspace.ts").WriteHooks): Promise<TurnWorkspace> {
   const root = await openWorkspace(path);
   try {
