@@ -35,6 +35,12 @@ Deploy on the owner's server with authenticated access and user-controlled data.
 
 Roam is evolving upstream software. Use its published interfaces and check compatibility during implementation. Preserve existing terminal data without automatically replaying tasks or importing historical grants. A supported, explicit migration must preserve source references and distinguish archived work from active work.
 
+### Rill data directory
+
+Rill keeps its own application profile at `~/.rill`. This is a product requirement, including when Roam and its plugins provide the underlying runtime. All Rill-managed persistent configuration, provider credentials, conversations, runtime databases, tasks, schedules, installed plugins and personal memory belong to Rill's own profile or to an explicitly configured user-controlled path. Preserve the existing Rill profile and support an explicit migration when a stored format changes.
+
+Configure Roam and its extensions to use the Rill profile through supported configuration or a narrow integration change. Do not read, create, modify, import from or fall back to `~/.pi` or a project's `.pi` directory during normal Rill operation. Reusing Pi packages must not silently share settings, credentials or state with a separately installed Pi application. An external coding agent may retain its own independently managed profile; that does not make its profile Rill's data directory.
+
 ## Existing terminal implementation
 
 The following runtime, saved task, tool and implementation sections describe code currently available in this repository. They are useful for learning and as behavioral reference during adoption, not a second set of mechanisms to recreate in the target application.
