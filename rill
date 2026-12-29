@@ -3,6 +3,10 @@ set -euo pipefail
 umask 077
 here=$(dirname "$(realpath "$0")")
 case ${1:-} in
+  midi)
+    shift
+    exec env -i HOME="${HOME:-}" "$(type -P node)" "$here/packages/cli/src/midi.ts" "$@"
+    ;;
   model) shift ;;
   chat)
     shift
@@ -23,7 +27,7 @@ case ${1:-} in
     shift
     exec node "$here/packages/cli/src/task.ts" "$@"
     ;;
-  ""|-h|--help) printf '%s\n' 'Usage: rill model --help' '       rill chat --help' '       rill task --help' '       rill runtime [stop]'; exit 0 ;;
+  ""|-h|--help) printf '%s\n' 'Usage: rill model --help' '       rill chat --help' '       rill task --help' '       rill runtime [stop]' '       rill midi --help'; exit 0 ;;
   *) echo "Usage: rill model --help, rill chat --help or rill task --help" >&2; exit 2 ;;
 esac
 exec node "$here/packages/cli/src/terminal.ts" "$@"

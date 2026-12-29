@@ -2,6 +2,22 @@
 
 This guide documents Rill CLI and its saved records. The [global terminal command](phase.md#global-terminal-command-planned) is planned; the commands below describe the current implementation. Midi Rill is the complementary Pi Roam-based application, with its own management command and interface.
 
+## Midi Rill
+
+Install the [official npm application](https://www.npmjs.com/package/@earendil-works/pi-roam) separately on Linux. Check the current Node requirement before installing. The [installation check](evaluation.md#midi-rill-installation) records the tested release.
+
+```sh
+npm view @earendil-works/pi-roam version engines bin
+npm install -g --prefix "$HOME/.local/share/rill-roam" @earendil-works/pi-roam
+./rill midi --version
+./rill midi paths --json
+./rill midi status
+```
+
+The launcher selects `$HOME/.local/share/rill-roam/bin/pi-roam` and verifies its npm target. Use `./rill midi paths` for readable output. A stopped instance reports `not running` and exits with status 1.
+
+`./rill midi start` requests a background server and `./rill midi server` runs it in the foreground. Both accept `--port N`. Use `./rill midi stop` or `./rill midi restart` with optional `--wait SECONDS`. Restart also accepts the port. Rill supplies the loopback address and [private profile](architecture.md#rill-data-directory). The [server acceptance step](phase.md#next-implementation--adopt-pi-roam-directly) covers live operation and discovery controls.
+
 ## Independent terminal
 
 The [launcher](../rill) uses Bash, GNU realpath and Node with native TypeScript support. From the repository root, install the dependencies and supply the DeepSeek key through the environment. The example hides input and keeps the key out of shell history.

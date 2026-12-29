@@ -13,6 +13,14 @@ Use the [terminal scenarios](phase.md#acceptance-scenarios) to test the independ
 | User effort | Count repeated explanations, corrective messages, time spent supervising, and manual repairs. Track necessary permissions separately. |
 | Cost and time | Record model input/output tokens, delegated calls, elapsed time, and failures. Compare total cost for a verified result, not just one model response. |
 
+## Midi Rill installation
+
+On 2026-12-29 the [installation commands](cli.md#midi-rill) on Contabo installed `@earendil-works/pi-roam` 1.12.0 with Node 26.15.1 (required range `>=26.15.1`). The npm executable resolved to the package's `dist/pi-roam.js`. npm skipped the esbuild and protobufjs postinstall scripts. The actual version query returned `1.12.0`. Both path formats reported `/root/.rill/roam` for config, data and state, with cache, plugins, log, sources and copies in the [expected locations](reference/pi-roam/storage-and-profile.md#what-is-configurable). File traces of version and JSON path queries showed no user or project Pi profile access. Status reported a stopped instance.
+
+Run `node --test packages/cli/test/midi.test.ts` for [mock executable checks](../packages/cli/test/midi.test.ts). The tests verified lifecycle arguments, exit status, environment filtering, unsafe path and configuration rejection, and preservation of synthetic Pi, project and terminal records. The existing model, chat and task help commands also passed.
+
+Step 1.2 must verify server and subprocess isolation before opening projects. In the upstream Roam application, `plugins/prompt/skills-found.ts:103` constructs a project-relative `.pi/skills` path and `plugins/mcp/file-servers.ts:631` constructs `.pi/mcp.json`. A private home cannot redirect those lookups. Follow the [discovery checks](reference/pi-roam/storage-and-profile.md#minimum-change-and-acceptance) before enabling project access. Step 1.1 exercised startup and shutdown only through the mock executable.
+
 ## Harness checks
 
 The [Phase 1 report](harness-acceptance.md) records live and scripted results separately. For failure recovery, interrupt the reply after a verified write. Change the file independently, resume with write permission and check that the saved call and result appear once without another write. Repeat a model request for the old write without renewing the grant and inspect the refusal.

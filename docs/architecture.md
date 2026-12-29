@@ -45,6 +45,10 @@ Roam is evolving upstream software. Use its published interfaces and check compa
 
 Rill keeps its own application profile at `~/.rill`. This is a product requirement, including when Roam and its plugins provide the underlying runtime. All Rill-managed persistent configuration, provider credentials, conversations, runtime databases, tasks, schedules, installed plugins and personal memory belong to Rill's own profile or to an explicitly configured user-controlled path. Midi Rill uses `~/.rill/roam/` for Roam-owned state; the CLI retains its existing profile and runtime records. Preserve the existing Rill profile and support an explicit migration when a stored format changes.
 
+The [Midi Rill launcher](cli.md#midi-rill) resolves the owner's home before changing the child environment. It passes the absolute profile to `--dir` and checks the complete `paths --json` result before each lifecycle command. The child starts in its own home under the profile with a fixed search path, private XDG directories, temporary storage and Node compile cache. The launcher passes only these settings to the upstream process.
+
+The launcher requires private, user-owned profile directories and marks an empty Roam directory with `.rill-profile`. It rejects unmarked existing data, links in the profile and attempts to select another instance. Start and restart also check the [sibling vault directories](reference/pi-roam/storage-and-profile.md#what-is-configurable) and refuse unverified device policy under `/etc/pi` or profile configuration in `pi.json`.
+
 Configure Roam and its extensions to use the Rill profile through supported configuration or a narrow integration change. Do not read, create, modify, import from or fall back to `~/.pi` or a project's `.pi` directory during normal Rill operation. Reusing Pi packages must not silently share settings, credentials or state with a separately installed Pi application. An external coding agent may retain its own independently managed profile; that does not make its profile Rill's data directory.
 
 ## Existing terminal implementation

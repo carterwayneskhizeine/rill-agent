@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { test, type TestContext } from "node:test";
+
+function fixture(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), "rill midi "));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const prefix = join(home, ".local/share/rill-roam");
+  const bin = join(prefix, "bin/pi-roam");
+  const entry = join(prefix, "lib/node_modules/@earendil-works/pi-roam/dist/pi-roam.js");
+  const data = join(home, ".rill/roam");
+  const project = join(home, "project");
+  const records = [".pi/settings.json", "project/.pi/mcp.json", ".rill/runtime.sqlite", ".config/pi/pi.json"];
+  for (const file of records) {
+    mkdirSync(dirname(join(home, file)), { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, file), file);
+  }
+  mkdirSync(dirname(entry), { recursive: true });
+  mkdirSync(dirname(bin));
+  symlinkSync(entry, bin);
+  writeFileSync(entry, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const d = args[args.indexOf("--dir") + 1];
+if (args[0] === "paths") {
+  console.log(JSON.stringify({config:d, data:d, state:d, cache:d+"/cache", plugins:[d+"/plugins"],
+    log:d+"/logs/server.log", sources:d+"/plugin-sources", copies:d+"/plugin-copies"}));
+} else {
+  console.log(JSON.stringify({args, env:process.env, cwd:process.cwd()}));
+  if (args[0] === "stop") process.exitCode = 17;
+}`, { mode: 0o700 });
+  function run(...args: string[]) {
+    return spawnSync(resolve("rill"), ["midi", ...args], {
+      cwd: project, encoding: "utf8",
+      env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: join(home, ".pi"),
+        XDG_CONFIG_HOME: join(home, ".config"), NODE_OPTIONS: "--require=/missing", OPENAI_API_KEY: "private" },
+    });
+  }
+  return { run, home, data, records, entry };
+}
+
+test("midi uses the installed CLI with a private environment and preserves terminal and Pi files", t => {
+  const { run, home, data, records } = fixture(t);
+  for (const command of ["start", "server", "restart", "status", "stop"]) {
+    const starts = ["start", "server", "restart"].includes(command);
+    const flags = starts ? ["--port", "0"] : [];
+    if (command === "restart" || command === "stop") flags.push("--wait", "2");
+    const result = run(command, ...flags);
+    assert.equal(result.status, command === "stop" ? 17 : 0, result.stderr);
+    const { args, env, cwd } = JSON.parse(result.stdout);
+    assert.deepEqual(args, [command, "--dir", data, ...flags, ...(starts ? ["--host", "127.0.0.1"] : [])]);
+    assert.equal(cwd, join(data, "home"));
+    assert.equal(env.HOME, cwd);
+    for (const key of ["PI_CODING_AGENT_DIR", "OPENAI_API_KEY", "NODE_OPTIONS"]) assert.equal(env[key], undefined);
+    for (const key of ["TMPDIR", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "NODE_COMPILE_CACHE"]) {
+      assert.ok(env[key].startsWith(data + "/"));
+    }
+  }
+  assert.deepEqual(JSON.parse(run("--version").stdout).args, ["--version"]);
+  assert.equal(JSON.parse(run("paths", "--json").stdout).data, data);
+  for (const file of records) assert.equal(readFileSync(join(home, file), "utf8"), file);
+});
+
+test("midi refuses profile overrides, linked directories, unknown profiles and conflicting paths", t => {
+  const { run, home, data, entry } = fixture(t);
+  for (const args of [["list"], ["start", "--pi", "default"], ["stop", "--dir=/tmp"], ["server", "--port", "--dir"]]) {
+    assert.match(run(...args).stderr, /Usage/);
+  }
+  symlinkSync(join(home, ".pi"), data);
+  assert.match(run("status").stderr, /private directory/);
+  rmSync(data);
+  mkdirSync(data, { mode: 0o700 });
+  writeFileSync(join(data, "pi.json"), "{}");
+  assert.match(run("start").stderr, /Refusing to adopt/);
+  rmSync(join(data, "pi.json"));
+  assert.equal(run("status").status, 0);
+  writeFileSync(join(data, "pi.json"), "{}");
+  assert.match(run("restart").stderr, /Unverified Pi configuration/);
+  rmSync(join(data, "pi.json"));
+  const vault = join(home, ".rill/.roam.secrets-key-test");
+  symlinkSync(join(home, ".pi"), vault);
+  assert.match(run("start").stderr, /private directory/);
+  rmSync(vault);
+  symlinkSync(join(home, ".pi"), join(data, "plugins"));
+  assert.match(run("status").stderr, /Unsafe Roam/);
+  rmSync(join(data, "plugins"));
+  writeFileSync(entry, '#!/usr/bin/env node\nconsole.log(\'{"data":"/other"}\')');
+  assert.match(run("stop").stderr, /Unexpected Pi Roam paths/);
+  rmSync(join(home, ".local/share/rill-roam/bin/pi-roam"));
+  assert.match(run("--version").stderr, /Install @earendil-works/);
+});
