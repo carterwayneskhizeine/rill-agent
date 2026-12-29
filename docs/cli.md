@@ -30,7 +30,7 @@ Check that your profile shows Owner. On Home, look under Models for OpenCode Go.
 
 Open Coding and choose New. Keep **Work without a project**. Click the model name beside the message box and select **DeepSeek V4.1 Flash 1214** under **OpenCode Go** (`deepseek-v4.1-flash`). Send a message to create the session. To read a file, give the full server path of an authorized file and ask for a single `read`. Expand **Read a file** and then the filename to inspect the result. Reopen the conversation from the sidebar after reconnecting or restarting.
 
-Avoid browsing project folders in this release. The [folder picker can inspect hidden entries](../postmortem/015-roam-folder-picker.md). The private profile [limits configuration discovery](architecture.md#rill-data-directory). A request to read one file does not restrict the worker's operating system permissions.
+Avoid browsing project folders in this release. The [folder picker can inspect hidden entries](../postmortem/015-roam-folder-picker.md). The private profile [limits configuration discovery](architecture.md#rill-data-directory). Native project instructions, Skills and MCP stay locked off because enabling them accesses project `.pi` and other fixed roots before switches apply; the [project access gaps](reference/pi-roam/project-access-gaps.md) page records the source sites and the proposed change. A request to read one file does not restrict the worker's operating system permissions.
 
 ### Primary conversation
 

@@ -2,7 +2,7 @@
 
 Read on 2026-12-29. This is source research and a proposed integration. The [architecture](../../architecture.md#target-architecture) and [roadmap](../../phase.md) own product decisions.
 
-**Can we upgrade Roam like a global CLI?** Yes for the application distribution. [npm ships the command and the plugin API](public-interfaces.md). For the complete Rill product, one installation flag falls short. [Machine and project discovery](storage-and-profile.md) can still touch Pi files. The [official site](https://pi.dev/roam) calls Roam an alpha. Keep the application replaceable, extend it from inside its supported plugin hosts and qualify each release before switching. Ask upstream for configurable discovery roots. Carry a small reviewed change only if required and approved.
+**Can we upgrade Roam like a global CLI?** Yes for the application distribution. [npm ships the command and the plugin API](public-interfaces.md). For the complete Rill product, one installation flag falls short. [Machine and project discovery](storage-and-profile.md) can still touch Pi files. The [official site](https://pi.dev/roam) calls Roam an alpha. Keep the application replaceable, extend it from inside its supported plugin hosts and qualify each release before switching. Ask upstream for configurable discovery roots. Carry a small reviewed change only if required and approved. The [project access gaps](project-access-gaps.md) page records the source sites, the reproduction and the proposed change.
 
 ## The boundary
 
@@ -38,7 +38,7 @@ The plugin runs inside Roam. The boxes separate maintenance responsibilities. Ri
 | --- | --- |
 | What may Rill call? | [Published surface and declaration audit](public-interfaces.md) |
 | What changes on an upgrade? | [Release, cutover and recovery procedure](upgrade-and-maintenance.md) |
-| What blocks deployment? | [Profile and data ownership](storage-and-profile.md) |
+| What blocks deployment? | [Profile and data ownership](storage-and-profile.md) and [project access gaps](project-access-gaps.md) |
 | How does a turn run? | [Hosts, processes and message sequence](architecture.md) |
 | What can the ecosystem supply? | [Plugins and Skills](plugins-and-skills.md) and [machines and desktop control](browser-and-computer-use.md) |
 | What should we build first? | [Integration design and proposed clarifications](rill-integration-design.md) |
