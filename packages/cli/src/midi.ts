@@ -2,16 +2,19 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { deployMidi } from "./midi-plugin.ts";
 
 const usage = `Midi Rill
 
 Usage: rill midi --version | paths [--json] | status
+       rill midi plugin install|on|off|list
        rill midi login --link
        rill midi start|server [--port N]
        rill midi restart [--port N] [--wait SECONDS]
        rill midi stop [--wait SECONDS]`;
 
 function checkArguments(command: string, args: string[]) {
+  if (command === "plugin" && args.length === 1 && ["install", "on", "off", "list"].includes(args[0])) return;
   if (command === "login" && args.length === 1 && args[0] === "--link") return;
   if (command === "paths" && args.length === 1 && args[0] === "--json") return;
   if (!["--version", "version", "paths", "status", "start", "server", "restart", "stop"].includes(command)) {
@@ -130,7 +133,7 @@ function run([command, ...args]: string[]) {
   if (!isDeepStrictEqual(JSON.parse(paths), expected)) throw new Error(`Unexpected Pi Roam paths for ${data}`);
   if (command === "paths" && args.length) return process.stdout.write(paths);
 
-  if (["start", "server", "restart", "login"].includes(command)) {
+  if (["start", "server", "restart", "login", "plugin"].includes(command)) {
     // The file vault keeps its key beside the data directory.
     for (const name of readdirSync(root)) {
       if (name.startsWith(".roam.secrets-key-")) {
@@ -141,6 +144,15 @@ function run([command, ...args]: string[]) {
     }
     if (lstatSync("/etc/pi", { throwIfNoEntry: false })) throw new Error("Unverified device policy: /etc/pi");
     checkConfig(data);
+    if (command === "plugin") {
+      if (args[0] === "install") {
+        execFileSync(bin, ["status", ...dir], { env, stdio: "ignore" });
+        deployMidi(data);
+        process.execve!(bin, [bin, "apply", ...dir], env);
+      }
+      if (args[0] !== "list") args.push("rill.midi");
+      process.execve!(bin, [bin, command, ...args, ...dir], env);
+    }
     args.push("--host", profile.host);
 
     // Native starts print a fresh owner link. Only explicit login may display one.

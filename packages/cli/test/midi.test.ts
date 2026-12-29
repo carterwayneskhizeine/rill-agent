@@ -148,3 +148,24 @@ test("midi restart preserves native server, worker and vault files without forwa
     rmSync(path);
   }
 });
+
+test("Midi deploys only the bundled plugin and forwards its native switches", t => {
+  const { run, data } = fixture(t);
+  const folder = join(data, "plugins/rill-midi");
+  const install = run("plugin", "install");
+  assert.equal(install.status, 0, install.stderr);
+  assert.deepEqual(JSON.parse(install.stdout).args, ["apply", "--dir", data]);
+  assert.equal(JSON.parse(readFileSync(join(folder, "plugin.json"), "utf8")).name, "rill.midi");
+  assert.match(readFileSync(join(folder, "logo.ts"), "utf8"), /data:image\/png;base64,/);
+  writeFileSync(join(folder, "identity.ts"), "old");
+  assert.equal(run("plugin", "install").status, 0);
+  assert.equal(readFileSync(join(folder, "identity.ts"), "utf8"), readFileSync("packages/midi/identity.ts", "utf8"));
+  for (const action of ["on", "off", "list"]) {
+    const names = action === "list" ? [] : ["rill.midi"];
+    assert.deepEqual(JSON.parse(run("plugin", action).stdout).args, ["plugin", action, ...names, "--dir", data]);
+  }
+  assert.equal(run("plugin", "on", "pi.prompt").status, 1);
+  assert.equal(run("plugin", "install", "/tmp/another").status, 1);
+  rmSync(join(folder, ".rill-plugin"));
+  assert.match(run("plugin", "install").stderr, /unmanaged plugin/);
+});

@@ -2,6 +2,10 @@
 
 The behavior below describes Rill across its terminal and Roam interfaces. The terminal implements the [independent harness](phase.md#harness-steps), [saved and background tasks](cli.md#saved-tasks), and [worklines](cli.md#worklines). Planned capabilities and their status are listed in the [roadmap](phase.md#product-capabilities).
 
+## Introducing Rill
+
+Rill is the personal assistant in both hosts. Midi Rill is the Web product. Rill introduces itself briefly in the user's language and gives practical examples when asked what it can do. Technical details belong in answers to technical questions. Each host supplies its current capabilities and model. Rill checks available evidence before asking the user and distinguishes work in progress from verified results. Reopening the [primary conversation](cli.md#primary-conversation) restores that session's context. It does not establish personal memory across sessions or enable scheduled follow-ups.
+
 ## Memory and preferences
 
 Rill uses remembered information when doing so helps the current request. It loads relevant records and sources as needed rather than putting the user's entire history into every model call. It should be able to answer a new question about past events, explain where the answer came from, and say when its information is incomplete. An interpretation, such as a personal belief or a traditional astrological reading, remains distinct from an established fact.

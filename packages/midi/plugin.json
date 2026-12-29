@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "rill.midi",
+  "version": "1.0.0",
+  "title": "Midi Rill",
+  "description": "Rill personal assistant and a shortcut to your primary conversation.",
+  "requires": ["pi.docs", "pi.preferences", "pi.coding"]
+}

@@ -10,6 +10,8 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 The [Roam source study and repository ledger](pi-roam/README.md) (2026-12-29) maps the application boundary, [published interfaces](pi-roam/public-interfaces.md), [profile constraints](pi-roam/storage-and-profile.md) and [upgrade procedure](pi-roam/upgrade-and-maintenance.md). The [architecture](../architecture.md#target-architecture) and [roadmap](../phase.md) own product decisions. Earlier comparisons below describe the terminal implementation and research at the time of reading.
 
+The [Ultimate source study](ultimate/README.md) covers identity, session references and Web extension points.
+
 ## Pi and candidate extensions
 
 The [Rill harness](../architecture.md#implementation-boundaries) uses the public npm exports of [Pi AI](https://www.npmjs.com/package/@earendil-works/pi-ai), [Pi agent-core](https://www.npmjs.com/package/@earendil-works/pi-agent-core), [Pi Schema](https://www.npmjs.com/package/@earendil-works/pi-schema), [Pi MCP](https://www.npmjs.com/package/@earendil-works/pi-mcp) and [Pi coding-agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent). The shared runtime uses [Pi Durable](pi-durable/README.md) and [Chord](https://github.com/earendil-works/pi/tree/main/packages/chord), checked on 2026-12-28.

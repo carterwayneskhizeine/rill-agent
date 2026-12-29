@@ -9,9 +9,9 @@ Keep one independently installed Roam application as Midi Rill alongside Rill CL
 | Proposed Rill code | Responsibility and dependency direction |
 | --- | --- |
 | Roam management command | Resolve the owner's root once, select a trusted executable and isolated child environment, pass `--dir`, verify paths and forward supported lifecycle commands. It does not replace the interactive Rill terminal. [Profile rules](storage-and-profile.md) |
-| One plugin's `plugin.ts`, `contract.ts` and `server.ts` | Declare the Rill settings kind, owner authorization, primary session reference and specific memory operations. Use `v1/server` and `v1/sessions`. Add authenticated channel ingress here only when needed. |
-| Same plugin's `worker.ts` | Use `thingHarness` for the assistant's name, concise behavior rules and scoped retrieval. Use tool and generation hooks for explicit evidence. Keep external actions under the host's permissions. |
-| Optional `web.tsx` | Add a primary-session chooser, evidence links, corrections and the outcomes missing from existing views. Use session and coding UI extension points. No separate frontend framework. |
+| One plugin's `plugin.ts`, `contract.ts` and `server.ts` | Register the [primary session preference](../../architecture.md#midi-rill-identity-and-sessions). Keep future memory operations under owner authorization. Add authenticated channel ingress here only when needed. |
+| Same plugin's `worker.ts` | Wrap the [identity section](../ultimate/README.md#identity) through the worker harness. Use tool and generation hooks for explicit evidence. Keep external actions under the host's permissions. |
+| Same plugin’s `web.tsx` | Add a primary-session chooser, evidence links, corrections and the outcomes missing from existing views. Use session and coding UI extension points. No separate frontend framework. |
 | Personal knowledge functions | Implement the [memory design](../../architecture.md#memory-architecture) with its own provenance, correction and retention rules. Accept domain values and opaque references. Keep Roam imports in the facets. |
 
 These are responsibilities, not five packages. Start without a general adapter class, local HTTP proxy or duplicate session model. The plugin depends on exported contracts. The launcher depends on the CLI. Roam has no dependency on Rill application internals.
