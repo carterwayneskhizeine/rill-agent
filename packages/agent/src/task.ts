@@ -6,7 +6,8 @@ import { doubts, hash, TaskStoreError, validateInput, validEvidence, validInput,
 import { nativeId, setLocation, type openConversations } from "./conversation.ts";
 import { archivedTasks, rejectArchivedRequest } from "./archive.ts";
 import { realpathSync } from "node:fs";
-import { taskResults } from "./task-results.ts";
+import { worklineOwner } from "./workline.ts";
+import { Displayed, taskResults, workerResult, type WorkerResult } from "./task-results.ts";
 import { selectModel } from "./execute.ts";
 import { readMcpConfig } from "./mcp.ts";
 import { checkWorkspace } from "../../ai/src/auth.ts";
@@ -18,13 +19,14 @@ const refuse = (message: string) => new TaskStoreError(message, "refused");
 
 function content(input: TaskSubmission) {
   return JSON.stringify({ goal: input.goal, workspace: input.workspace,
-    directory: input.workspace ?? input.cwd, check: input.check });
+    workline: input.workline, readOnly: input.readOnly, directory: input.workspace ?? input.cwd, check: input.check });
 }
 
 export function taskCommands(conversations: Awaited<ReturnType<typeof openConversations>>,
     taskDefinition: ReturnType<typeof definition>, launches: Map<TaskId, Launch>) {
   const { harness } = conversations;
   const starting = new Set<TaskId>();
+  const runningAttempts = new Map<string, Promise<void>>();
 
   async function inspect(id: string) {
     if (/^[a-f0-9]{12}$/.test(id) && archivedTasks().some(task => task.id === id)) {
@@ -51,8 +53,8 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
     }
     const status = state.status === "terminal"
       ? state.outcome.status === "completed" ? "complete" : state.outcome.status === "aborted" ? "cancelled" : "faulted"
-      : launches.has(task.id) ? "running"
-      : !last ? "pending" : last.outcome ?? "interrupted";
+      : launches.get(task.id)?.queued ? "queued" : launches.has(task.id) ? "running"
+      : evidence.waiting ? "waiting" : !last ? "pending" : last.outcome ?? "interrupted";
     const remaining = last && status !== "complete" ? [
       ...doubts(last),
       ...(last.check ?? []).flatMap(entry => entry.kind === "expect"
@@ -64,7 +66,7 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
       ...input, id, state: status, attempts, remaining, worker: evidence.worker, origin: String(task.conversationId), cancelled: status === "cancelled",
       conversation: String(evidence.conversation),
       updated: task.endedAt ? new Date(task.endedAt).toISOString() : last?.started ?? input.created,
-      durable: { id: task.id, version: task.version, status: state.status, restarts: task.restarts ?? 0,
+      durable: { id: task.id, owner: task.owner, version: task.version, status: state.status, restarts: task.restarts ?? 0,
         phase: state.checkpoint?.phase, abortRequested: task.abortRequested, outcome: state.outcome?.status },
     } };
   }
@@ -80,8 +82,8 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
       for (const item of page.items) {
         const id = String(item.id);
         try {
-          const { state, created, updated, goal, attempts, worker, origin: taskOrigin } = await readTask(id);
-          if (!origin || worker) result.push({ id, state, created, updated, goal, attempts: attempts.length, worker, origin: taskOrigin });
+          const { state, created, updated, goal, workline, attempts, worker, origin: taskOrigin } = await readTask(id);
+          if (!origin || worker) result.push({ id, state, created, updated, goal, workline, attempts: attempts.length, worker, origin: taskOrigin });
         } catch (error) {
           result.push({ id, state: "damaged", reason: (error as Error).message });
         }
@@ -112,7 +114,9 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
         return { id, created: false };
       }
       if (!model) rejectArchivedRequest(requestId);
-      const id = await tx.createTask(taskDefinition, input, { ownership: { kind: "conversation" }, background: true });
+      const id = input.workline && model
+        ? await tx.createTask(taskDefinition, input, { ownership: { kind: "task", taskId: await worklineOwner(tx, main.id, input.workline) } })
+        : await tx.createTask(taskDefinition, input, { ownership: { kind: "conversation" }, background: true });
       const worker = await tx.createConversation({ ownership: { kind: "task", taskId: id } });
       await setLocation(tx, worker.id, { cwd: input.cwd, workspace: input.workspace, role: "worker" });
       const evidence = await tx.doc(EvidenceDoc, String(id), null);
@@ -178,6 +182,7 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
     const release = () => {
       launches.delete(task.id);
       starting.delete(task.id);
+      runningAttempts.delete(id);
     };
     try {
       harness.resume();
@@ -194,13 +199,14 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
       if (view.worker) {
         const model = grants.model ?? view.worker.model;
         const thinking = grants.thinking ?? (model === view.worker.model ? view.worker.thinking : undefined);
-        const mcp = launch.mcp ?? readMcpConfig(grants.mcpConfig);
+        const mcp = view.readOnly ? undefined : launch.mcp ?? readMcpConfig(grants.mcpConfig);
         if (model !== view.worker.model || thinking !== view.worker.thinking) {
           await harness.commit(async tx => {
             (await tx.doc(EvidenceDoc, String(task.id), null)).worker = { model, ...(thinking ? { thinking } : {}) };
           }, ctx);
         }
-        launch = { ...launch, mcp, background: true, grants: { ...grants, model, thinking, mcpConfig: undefined }, settings: {
+        launch = { ...launch, mcp, background: true, grants: { ...grants, model, thinking, mcpConfig: undefined,
+          ...(view.readOnly ? { write: false, commands: [] } : {}) }, settings: {
           ...launch.settings, maxCalls: launch.settings.maxCalls ?? 24,
         } };
       }
@@ -212,6 +218,7 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
         if (result !== "delivered" && result !== "duplicate" && result !== "closed") throw refuse("Cannot wake this task.");
         wake.resolve();
       }).finally(release);
+      runningAttempts.set(id, done);
       void done.catch(wake.reject);
       await wake.promise;
       return { done };
@@ -232,7 +239,7 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
       await startTask(receipt.view.id, { ...launch, grants: { ...grants, model },
         emit() {}, interrupt: new AbortController().signal });
     }
-    return { id: receipt.view.id, state: (await readTask(receipt.view.id)).state, created: receipt.created };
+    return { id: receipt.view.id, workline: receipt.view.workline, state: (await readTask(receipt.view.id)).state, created: receipt.created };
   }
 
   async function resumeWorker(id: string, launch: Omit<Launch, "emit" | "interrupt">, origin?: Conversation) {
@@ -242,10 +249,67 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
     return { id, state: (await readTask(id)).state };
   }
 
+  async function currentResult(result: WorkerResult) {
+    const view = await readTask(String(result.task));
+    return view.state === result.outcome && view.conversation === String(result.conversation) &&
+      view.attempts.length === result.attempt;
+  }
+
+  async function workerStatus(selection: { ids?: string[]; workline?: string }, origin?: Conversation, wait?: AbortSignal) {
+    const { workline, ids } = selection;
+    const targets = ids?.length ? [...new Set(ids)] : (await listTasks(origin)).flatMap(row =>
+      "worker" in row && row.worker && (!workline || row.workline === workline) ? [row.id] : []);
+    if (!targets.length) throw refuse("No matching background tasks.");
+    const views = await Promise.all(targets.map(readTask));
+    if (views.some(view => !view.worker || (origin && view.origin !== String(origin.id)) ||
+        (workline && view.workline !== workline))) throw refuse("Unknown background task in this selection.");
+    if (workline && new Set(views.map(view => view.origin)).size > 1) {
+      throw refuse("Several conversations use this workline name. Select task IDs from rill task list.");
+    }
+    if (wait) {
+      // Each promise observes a new sleep key or a terminal commit. Waiting
+      // for terminal tasks alone would hang on an unverified report.
+      wait.throwIfAborted();
+      const cancelled = Promise.withResolvers<void>();
+      const stop = () => cancelled.reject(wait.reason);
+      wait.addEventListener("abort", stop, { once: true });
+      try { await Promise.race([Promise.all(targets.map(id => runningAttempts.get(id))), cancelled.promise]); }
+      finally { wait.removeEventListener("abort", stop); }
+    }
+    return Promise.all(views.map(async initial => {
+      const view = wait ? await readTask(initial.id) : initial;
+      const last = view.attempts.at(-1);
+      const result = workerResult(view.durable.id, Number(view.conversation), last, view.workline);
+      return { id: view.id, workline: view.workline, goal: view.goal.slice(0, 300), state: view.state,
+        remaining: view.remaining, ...(result.outcome === view.state ? { result } : {}) };
+    }));
+  }
+
   async function activity(origin: Conversation, after?: number) {
     const active = await Promise.all([...launches].flatMap(([id, launch]) => launch.background ? [harness.getTask(id, ctx)] : []));
-    const running = active.filter(task => task?.conversationId === origin.id && task.state.status !== "terminal").length;
-    return { running, ...await taskResults(origin, after, after === undefined ? 100 : Infinity) };
+    const running = active.filter(task => task?.conversationId === origin.id && task.state.status !== "terminal" && !launches.get(task.id)?.queued).length;
+    const cursor = after ?? (await harness.snapshot(Displayed, origin.id, ctx))?.entry;
+    return { running, ...await taskResults(origin, currentResult, cursor, Infinity) };
+  }
+
+  async function acknowledge(origin: Conversation, entry: number) {
+    await origin.commit(async tx => {
+      const displayed = await tx.doc(Displayed, origin.id);
+      displayed.entry = Math.max(displayed.entry, entry);
+    }, ctx);
+  }
+
+  function coordination(origin: Conversation) {
+    return {
+      currentResult,
+      status: async (workline?: string) => {
+        const rows = await workerStatus({ workline }, origin);
+        return JSON.stringify(rows.slice(-16).map(({ id, workline, goal, state, result, remaining }) => ({
+          id, workline, goal, state, remaining: remaining.slice(0, 3), answer: result?.answer.slice(0, 1000),
+          verification: result?.verification, files: result?.files,
+        })));
+      },
+    };
   }
 
   async function runTask(id: string, grants: TaskGrants, emit: (event: TurnEvent) => void,
@@ -262,7 +326,7 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
       exitCode: latest.state === "complete" ? 0 : latest.cancelled || interrupt.aborted ? 130 : 1 };
   }
 
-  return { activity, createTask, dispatchTask, listTasks, readTask, resumeWorker, runTask, cancelTask };
+  return { acknowledge, activity, coordination, workerStatus, createTask, dispatchTask, listTasks, readTask, resumeWorker, runTask, cancelTask };
 }
 
 export type TaskRunOutcome = Awaited<ReturnType<ReturnType<typeof taskCommands>["runTask"]>>;

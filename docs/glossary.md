@@ -9,6 +9,7 @@
 | Project instructions | Workspace guidance read from a file at the workspace root when the user trusts the project. |
 | Session | A conversation with the assistant. |
 | Task | A requested outcome and the work needed to reach it. |
+| Workline | A named group of background tasks in one conversation. |
 | Attempt | One execution of a saved task through Rill’s turn entry point. Recovery can verify an attempt without starting another. |
 | Activity | The view for checking [current and past tasks](behavior.md#activity). |
 | Memory | Information available for use during a task or retained for future tasks. See [memory architecture](architecture.md#memory-architecture) for working, long-term, and episodic memory. |

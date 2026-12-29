@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 576" width="960" height="576" role="img" aria-labelledby="title desc">
   <title id="title">Rill shared runtime</title>
-  <desc id="desc">Saved terminal commands connect to one local Rill runtime through a private Unix socket. One Pi Durable Harness schedules a background task with an independent worker conversation. Rill verifies results and writes one report per attempt outcome to the originating conversation in runtime.sqlite. A one-shot model command uses an in-memory Harness.</desc>
+  <desc id="desc">Saved terminal commands connect to one local Rill runtime through a private Unix socket. One Pi Durable Harness schedules two children of a background workline. Each child has an independent conversation and grants. Rill verifies results and writes one report per attempt outcome to the originating conversation in runtime.sqlite. A one-shot model command uses an in-memory Harness.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
       <path d="M0 0L8 4L0 8Z" fill="#385b76"/>
@@ -21,9 +21,10 @@
   <text x="217" y="113">Chat or a saved model turn</text>
   <rect x="568" y="67" width="350" height="58" rx="9" fill="#dceafa"/>
   <text x="743" y="102" class="label">rill task dispatch</text>
-  <path d="M217 125V160H420V191 M743 125V160H540V191" class="arrow"/>
+  <path d="M270 125V160H420V191" class="arrow"/>
+  <path d="M743 125V160H540V191" class="arrow"/>
   <text x="165" y="153">Delegate</text>
-  <text x="743" y="153">Private Unix socket</text>
+  <text x="834" y="153">Private Unix socket</text>
 
   <rect x="313" y="192" width="334" height="61" rx="9" fill="#d9ede8"/>
   <text x="480" y="217" class="label">Resident Rill process</text>
@@ -31,24 +32,27 @@
   <path d="M480 253V280" class="arrow"/>
 
   <rect x="313" y="281" width="334" height="60" rx="9" fill="#d9ede8"/>
-  <text x="480" y="306" class="label">Background task</text>
-  <text x="480" y="328">Owns one worker conversation</text>
-  <path d="M480 341V371" class="arrow"/>
-  <rect x="313" y="372" width="334" height="60" rx="9" fill="#d9ede8"/>
-  <text x="480" y="397" class="label">Independent worker conversation</text>
-  <text x="480" y="419">Current model and authorized tools</text>
-
-  <rect x="689" y="372" width="229" height="60" rx="9" fill="#dceafa"/>
-  <text x="804" y="397" class="label">Rill checks the outcome</text>
-  <text x="804" y="419">File evidence and report</text>
-  <path d="M647 402H688 M804 432V474H646" class="arrow"/>
-
-  <rect x="313" y="450" width="334" height="63" rx="9" fill="#e6e2f4"/>
+  <text x="480" y="306" class="label">Background workline</text>
+  <text x="480" y="328">Durable waits for its children</text>
+  <path d="M480 341V354H361V371" class="arrow"/>
+  <path d="M480 354H599V371" class="arrow"/>
+  <rect x="253" y="372" width="216" height="60" rx="9" fill="#d9ede8"/>
+  <text x="361" y="397" class="label">Coding worker</text>
+  <text x="361" y="419">Write and check a file</text>
+  <rect x="491" y="372" width="216" height="60" rx="9" fill="#d9ede8"/>
+  <text x="599" y="397" class="label">Planning worker</text>
+  <text x="599" y="419">Read and propose tests</text>
+  <path d="M361 432V449" class="arrow"/>
+  <path d="M599 432V449" class="arrow"/>
+  <rect x="253" y="450" width="454" height="63" rx="9" fill="#e6e2f4"/>
   <text x="480" y="477" class="label">~/.rill/runtime.sqlite</text>
-  <text x="480" y="499">Tasks, conversations and reports</text>
-  <path d="M313 482H217V126" class="arrow"/>
-  <text x="128" y="290">Read the result</text>
-  <text x="128" y="312">without a model call</text>
+  <text x="480" y="499">Separate conversations, evidence and reports</text>
+  <path d="M253 482H217V126" class="arrow"/>
+  <text x="112" y="290">Return each result</text>
+  <text x="112" y="312">without a model call</text>
+  <text x="826" y="390">Each worker has</text>
+  <text x="826" y="412">its own grants</text>
+  <text x="826" y="434">and task ID</text>
 
   <text x="480" y="547">A one-shot model turn uses the same Harness in memory.</text>
 </svg>

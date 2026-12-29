@@ -18,6 +18,7 @@ export interface SessionState {
 export interface SessionView extends SessionState {
   messages: ConversationMessage[];
   summary?: string;
+  hasTasks?: boolean;
   usage?: TokenUsage;
   reason?: string;
   elapsedMs?: number;
@@ -41,6 +42,7 @@ export function historicalMessage(message: ConversationMessage): ConversationMes
   // Keep local tool output and call pairs, but send Skill bodies only during the current turn.
   if (message.role !== "toolResult") return message;
   const text = message.toolName === "history" ? "Earlier history lookup omitted." :
+    message.toolName === "task_status" ? "Earlier task snapshot omitted. Check current task status." :
     message.toolName === "skill" && !message.isError
       ? "Skill content from an earlier turn is omitted. Load the current Skill again if needed." : undefined;
   if (!text || (message.content.length === 1 && message.content[0].type === "text" &&

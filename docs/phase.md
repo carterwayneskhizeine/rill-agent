@@ -72,7 +72,7 @@ Measure representative file-reading and editing work with the same model, prompt
 
 The goal is to let the owner discuss one matter while Rill carries out another, return to unfinished work after a restart, and receive a useful follow-up when a condition changes. One primary conversation coordinates work; independent tasks do not become personal memories or replace that conversation.
 
-[Saved foreground tasks](architecture.md#saved-tasks) implement Step 1. [Background workers](architecture.md#background-workers) implement Step 2. The Phase 2 efficiency checks stay open.
+[Saved foreground tasks](architecture.md#saved-tasks) implement Step 1. [Background workers](architecture.md#background-workers) implement Step 2. [Worklines](cli.md#worklines) implement Step 3. The Phase 2 efficiency checks stay open.
 
 Pi Durable provides the lifecycle for this phase. [Batty](reference/batty/README.md) illustrates how to keep a worker conversation separate from the task that owns an assignment. [Orca](reference/orca/current-reading.md), [GSD Pi](reference/gsd-pi/README.md) and [MiniMax Code](reference/minimax-code/README.md) inform the later delegation and delivery steps.
 
@@ -94,9 +94,12 @@ The [task commands](cli.md#saved-tasks) run one foreground attempt per task at a
 
 In [chat](cli.md#background-tasks), ask Rill to carry out a longer assignment in the background and continue talking. The [worker flow](architecture.md#background-workers) uses the same task and evidence as Step 1. The [acceptance checks](evaluation.md#background-worker-checks) exercise the runtime and the terminal clients.
 
+### Step 3 · Worklines and delegation
+
+The [coordination checks](evaluation.md#workline-checks) exercise same-turn delegation, bounded parallel work, individual cancellation, waiting, recovery and separate delivery through the [shared runtime](architecture.md#worklines).
+
 ### Reusing Durable in later steps
 
-- Step 3 can create child tasks, join them with Durable wait policies, and send scoped results to the main conversation by submission ID. Each worker keeps its own transcript.
 - Step 4 can call an external coding adapter from a task phase. Save the external job ID before waiting and check whether effects can be verified independently.
 - Step 5 can use Durable sleeps and wake times. Define how the service handles an overdue occurrence and deduplicates its delivery.
 - Later memory work can reference the primary conversation and verified task evidence by Durable ID. Memory extraction, retrieval and decisions about which records to retain require their own design.

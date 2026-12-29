@@ -248,3 +248,28 @@ The repair run passes all 118 tests with zero failures and zero skips, including
 | Resources · attempted grant escalation | Durable retains the actual name of a blocked tool. | The report identifies `write` and `bash` as blocked. Neither appears in the declarations, and neither action takes effect. |
 | Resources · compaction and transient instructions | Rill compared the standalone summarizer input with the normal reply input. | The estimates describe the same conversation before and after. The provider sees the older prompt in the summary source, then the saved summary and the intact new prompt in the reply request. Current rules and the selected Skill body stay out of the summary and stored history. |
 | Resources · instructions and unselected Skill budgets | The preflight exception discarded structured resource diagnostics and returned a usage error. | The report records the budget refusal and instruction truncation with zero requests. Untrusted instructions and unselected Skill bodies do not consume that budget. |
+
+## Workline checks
+
+On 2026-12-29 the [worker launcher suite](../packages/cli/test/worker.test.ts) exercised four additional cases in disposable homes. Run `node --test --test-name-pattern='workline|queued work' packages/cli/test/worker.test.ts` with tmux installed.
+
+- A scripted provider requests two assignments in one response. The test holds both workers, inspects their tools and native owner, gets another answer from the main conversation and waits for the writer while the planner remains busy. A group wait returns both outcomes. After restart the test reads the reports through the model tool, cancels the planner and checks the next provider input for stale text.
+- Four held assignments produce two provider requests. Repeating a request ID returns the same task. Cancelling a queued task prevents its request. Cancelling an active task frees capacity for the remaining worker.
+- The runtime dies after replacing a file while the planner is busy. Resuming the writer verifies the file without another model request. The planner remains read-only after resume even when the launcher offers write access.
+- A tmux client lists a group, disconnects and reopens to receive both reports. A second reconnect can still list the results without displaying the notices again. The [background tests](#background-worker-checks) also exercise missing credentials, revoked access, changed files and a lost MCP reply.
+
+The full suite passed all 122 tests in 168.8 seconds with zero skips, including the original 118 tests. An earlier draft of the delegation prompt pushed a plain request to 735 estimated tokens against a 728-token budget and a compacted request to 2,035 against 2,015. Shorter instructions and tool descriptions restored both cases with the original budgets and assertions. Type checking, repository checks and whitespace checks passed.
+
+### Live inventory trial
+
+On 2026-12-29 two trials used `opencode-go/deepseek-v4.1-flash`, temporary homes, a one-line inventory note and the [workline example](cli.md#worklines) adapted to a single saved model turn. Both trials returned two IDs and answered an unrelated addition question with `8`. The second trial included a separate summary request after stopping and reopening the runtime. The table shows that trial's launcher reports and saved attempt usage. Turn times overlap.
+
+| Turn | Requests | Tool calls | Input | Output | Cache read | Cache write | Total tokens | ms |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| Assign both | 2 | 2 delegate | 3,441 | 542 | 0 | 0 | 3,983 | 10,854 |
+| Code | 3 | 1 write, 1 read | 2,257 | 1,218 | 3,072 | 0 | 6,547 | 8,589 |
+| Plan | 2 | 1 read | 1,000 | 365 | 768 | 0 | 2,133 | 3,735 |
+| Addition | 1 | 0 | 2,038 | 3 | 0 | 0 | 2,041 | 7,605 |
+| Summarize | 2 | 1 task_status | 4,502 | 131 | 1,024 | 0 | 5,657 | 11,647 |
+
+The first dispatch command through the group wait took 23.55 seconds including CLI startup, listing and the addition turn. Conversation 7 received one SQLite report each for tasks 22 and 35 under parent 21. The coordinator estimated 31 bytes in the coding goal. The independent check and a separate file read found the requested 33 bytes in `double.js`, with no final newline. The exact content passed. The read-only planner proposed boundary tests for negative quantities and a regression fixture for exports. No tests were implemented or run by the planner. The summary correctly reported `complete` and `unverified`. No external MCP service was contacted.

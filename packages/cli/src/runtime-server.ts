@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { openConversations } from "../../agent/src/conversation.ts";
 import { definition, type Launch } from "../../agent/src/task-phase.ts";
+import { Workline } from "../../agent/src/workline.ts";
 import { taskCommands } from "../../agent/src/task.ts";
 import { TaskStoreError } from "../../agent/src/task-evidence.ts";
 import type { TurnEvent } from "../../agent/src/execute.ts";
@@ -18,7 +19,7 @@ export async function openRuntime(database: string) {
   const launches = new Map<TaskId, Launch>();
   let conversations: Awaited<ReturnType<typeof openConversations>>;
   const task = definition(() => conversations, launches);
-  registry.install(defineExtension({ name: "rill-tasks", tasks: [task] }));
+  registry.install(defineExtension({ name: "rill-tasks", tasks: [task, Workline] }));
   const storage = await openNodeSqliteStorage(database);
   conversations = await openConversations(storage, registry);
   const { harness } = conversations;
@@ -62,7 +63,7 @@ export function operations(runtime: Runtime, signal: Signal, emit: Emit) {
         ? await conversations.find(request.id, request)
         : await conversations.open(request, request.fresh ?? false);
       await conversations.run(conversation, request, emit, signal, undefined,
-        (submission, launch, admissionSignal) => tasks.dispatchTask(submission, launch, conversation, admissionSignal));
+        (submission, launch, admissionSignal) => tasks.dispatchTask(submission, launch, conversation, admissionSignal), tasks.coordination(conversation));
     },
     createTask: (submission: Parameters<typeof tasks.createTask>[0]) => tasks.createTask(submission),
     dispatchTask: async (submission: Parameters<typeof tasks.dispatchTask>[0],
@@ -70,6 +71,8 @@ export function operations(runtime: Runtime, signal: Signal, emit: Emit) {
       const origin = await conversations.open({ cwd: submission.cwd, workspace: submission.workspace ?? undefined }, false);
       return tasks.dispatchTask(submission, launch, origin, signal);
     },
+    acknowledge: async (id: string, location: Parameters<typeof conversations.find>[1], entry: number) =>
+      tasks.acknowledge(await conversations.find(id, location), entry),
     activity: async (id: string, location: Parameters<typeof conversations.find>[1], after?: number) =>
       tasks.activity(await conversations.find(id, location), after),
     resumeWorker: (id: string, launch: Parameters<typeof tasks.resumeWorker>[1]) => tasks.resumeWorker(id, launch),
@@ -83,6 +86,8 @@ export function operations(runtime: Runtime, signal: Signal, emit: Emit) {
       if (!view.worker || view.origin !== String(origin.id)) throw new TaskStoreError("Unknown background task in this conversation.", "refused");
       return cancel ? tasks.cancelTask(id) : view;
     },
+    workerStatus: (selection: Parameters<typeof tasks.workerStatus>[0], wait: boolean) =>
+      tasks.workerStatus(selection, undefined, wait ? signal : undefined),
     listTasks: () => tasks.listTasks(),
     listChatTasks: async (id: string, location: Parameters<typeof conversations.find>[1]) =>
       tasks.listTasks(await conversations.find(id, location)),

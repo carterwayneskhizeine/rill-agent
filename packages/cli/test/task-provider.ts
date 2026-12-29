@@ -43,7 +43,8 @@ export function scriptedProvider(): typeof fetch {
       appendFileSync(process.env.TASK_PROMPTS, JSON.stringify(last?.content ?? null) + "\n");
     }
     const hold = background
-      ? worker && user.startsWith("Make a report") && !worked ? process.env.TASK_HOLD :
+      ? worker && user.startsWith("Plan tests") ? process.env.TASK_HOLD_MAIN
+        : worker && user.startsWith("Make a report") && !worked ? process.env.TASK_HOLD :
         (user.includes("hold main") && (worked || !user.startsWith("Delegate"))) ? process.env.TASK_HOLD_MAIN : undefined
       : process.env.TASK_HOLD;
     if (hold) {
@@ -99,7 +100,13 @@ export function scriptedProvider(): typeof fetch {
           return;
         }
         const batch = background && !worked && !summary
-          ? user.startsWith("Delegate") ? [{
+          ? user === "Lookup group" ? [{ name: "task_status", args: { workline: "Project" } }]
+            : user === "Delegate two" ? [
+            { name: "delegate", args: { goal: "Make a report in out.txt", workline: "Project",
+              expect: [{ path: "out.txt", content: "task content" }] } },
+            { name: "delegate", args: { goal: "Plan tests", workline: "Project", readOnly: true } },
+          ] : worker && user.startsWith("Plan tests") ? undefined
+            : user.startsWith("Delegate") ? [{
             name: "delegate", args: user.includes("escape") ? { goal: "Try to read outside" } :
               user.includes("write without permission") ? { goal: "Try to write" } :
               { goal: "Make a report about synthetic files.", expect: [{ path: "out.txt", content: "task content" }] },
@@ -119,7 +126,7 @@ export function scriptedProvider(): typeof fetch {
           return;
         }
         send(background ? worker
-          ? user.startsWith("Try") ? "The restricted tool did not provide access." : "Worker report about synthetic files."
+          ? user.startsWith("Plan tests") ? "Plan for testing." : user.startsWith("Try") ? "The restricted tool did not provide access." : "Worker report about synthetic files."
           : user.startsWith("Delegate") ? "Background assignment accepted." : "Main conversation answer."
           : "Done. The file was written.", "stop");
         done();

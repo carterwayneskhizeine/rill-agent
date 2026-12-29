@@ -8,8 +8,9 @@ import { text } from "node:stream/consumers";
 import { realpathSync, statSync } from "node:fs";
 
 const help = `Usage: rill task create [--request-id ID] [--workspace DIR] [--expect PATH=CONTENT]... [--check COMMAND] GOAL
-       rill task dispatch [--request-id ID] [--workspace DIR] [--expect PATH=CONTENT]... [run flags] GOAL
-       rill task list
+       rill task dispatch [--workline NAME] [--request-id ID] [--workspace DIR] [--expect PATH=CONTENT]... [run flags] GOAL
+       rill task list [--workline NAME]
+       rill task wait ID... | --workline NAME
        rill task show ID
        rill task run ID [--workspace DIR] [--allow-write] [--allow-bash COMMAND]... [--model provider/id] [--thinking LEVEL] [--mcp-config FILE] [--trust-project]
        rill task resume ID [same flags as run] [--accept-unknown]
@@ -19,6 +20,8 @@ A saved task keeps the goal, workspace and check. Each run records its attempt
 in ~/.rill/runtime.sqlite and links to its conversation.
 dispatch starts a background task and returns its ID. A background resume also
 returns immediately. Use show or list to check the outcome.
+wait returns current reports when selected attempts stop or need attention.
+Use task wait --workline NAME for a group or task wait ID... for specific tasks.
 run starts attempt 1 of a pending foreground task. resume continues an interrupted,
 failed, unverified or unknown task after checking what the earlier attempt
 actually changed. cancel stops a task at any point.
@@ -62,7 +65,7 @@ async function main() {
   let args;
   try {
     args = parseArgs({ allowPositionals: true, options: {
-      "request-id": { type: "string" }, workspace: { type: "string" },
+      workline: { type: "string" }, "request-id": { type: "string" }, workspace: { type: "string" },
       expect: { type: "string", multiple: true }, check: { type: "string" },
       "accept-unknown": { type: "boolean" }, "allow-write": { type: "boolean" },
       "allow-bash": { type: "string", multiple: true }, model: { type: "string" },
@@ -80,6 +83,9 @@ async function main() {
   const [command, ...positionals] = args.positionals;
   const values = args.values;
   try {
+    if (values.workline !== undefined && !["dispatch", "list", "wait"].includes(command)) {
+      throw new TaskStoreError("--workline applies to dispatch, list or wait.", "usage");
+    }
     switch (command) {
       case "create":
       case "dispatch": {
@@ -97,6 +103,7 @@ async function main() {
           throw new TaskStoreError("Use --workspace DIR with --expect or --check.", "usage");
         }
         const submission = {
+          ...(values.workline !== undefined ? { workline: values.workline } : {}),
           requestId: values["request-id"], goal, workspace,
           cwd: command === "dispatch" && workspace ? workspace : process.cwd(),
           check: expects.length || values.check !== undefined
@@ -117,7 +124,16 @@ async function main() {
         }));
         return 0;
       }
+      case "wait":
       case "list": {
+        if (command === "wait" || values.workline !== undefined) {
+          if (Object.keys(values).some(key => key !== "workline") ||
+              (values.workline !== undefined ? !values.workline.trim() || positionals.length : !positionals.length)) {
+            throw new TaskStoreError("Use task wait ID... or task list/wait --workline NAME.", "usage");
+          }
+          console.log(JSON.stringify(await call("workerStatus", [{ workline: values.workline, ids: positionals }, command === "wait"])));
+          return 0;
+        }
         if (positionals.length || unknownFlags(values)) throw new TaskStoreError("rill task list takes no arguments.", "usage");
         console.log(JSON.stringify(await call("listTasks", [])));
         return 0;

@@ -17,6 +17,7 @@ export class TaskStoreError extends Error {
 const text = str({ minLength: 1 });
 const digest = str({ pattern: "^[0-9a-f]{64}$" });
 const input = obj({
+  workline: opt(str({ minLength: 1, maxLength: 80 })), readOnly: opt(bool()),
   requestId: str({ pattern: "^[!-~]{1,128}$" }), goal: text, cwd: text, workspace: nullable(text),
   created: text, check: nullable(obj({
     expect: arr(obj({ path: text, content: str() }), { maxItems: 16 }), command: nullable(text),
@@ -29,6 +30,8 @@ export const hash = (value: string) => createHash("sha256").update(value).digest
 export function validateInput(task: TaskInput) {
   const { goal, check, requestId } = task;
   const usage = (reason: string) => { throw new TaskStoreError(reason, "usage"); };
+  if (task.workline !== undefined && (!task.workline.trim() || task.workline !== task.workline.trim() ||
+      /[\x00-\x1f\x7f]/.test(task.workline) || task.workline.length > 80)) usage("Use a workline name of 1 to 80 characters without surrounding whitespace.");
   if (!goal.trim() || Buffer.byteLength(goal) > 32768) usage("Use a nonempty goal of at most 32 KiB.");
   if (!/^[!-~]{1,128}$/.test(requestId)) usage("Use 1 to 128 printable ASCII characters without spaces.");
   if (check) {

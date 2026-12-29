@@ -21,9 +21,9 @@ A new runtime process uses `Harness.inspect()` to find unfinished native runs an
 
 ## Saved tasks
 
-The root conversation owns foreground saved tasks. The originating conversation owns each background task. Each record owns an independent worker conversation with its own workspace, prompt and model history. The worker's model requests are native submissions. A foreground command wakes its saved task with a Durable signal and observes its next sleep or terminal receipt. Durable owns all task scheduling.
+The root conversation owns foreground saved tasks. The originating conversation owns standalone background tasks and [worklines](#worklines). Each record owns an independent worker conversation with its own workspace, prompt and model history. The worker's model requests are native submissions. A foreground command wakes its saved task with a Durable signal and observes its next sleep or terminal receipt. Durable owns all task scheduling.
 
-Rill creates the task, worker, evidence document and passive admission receipt in one commit. `Tx.submissionByRequest()` looks up the request ID in the originating conversation. Rill compares the saved goal, workspace and checks before reusing the task. The CLI displays task evidence through `rill task show`.
+Rill creates the task, worker, evidence document and passive admission receipt in one commit. `Tx.submissionByRequest()` looks up the request ID in the originating conversation. Rill compares the saved goal, workspace, workline, read-only restriction and checks before reusing the task. The CLI displays task evidence through `rill task show`.
 
 ### Background workers
 
@@ -31,18 +31,31 @@ Rill creates the task, worker, evidence document and passive admission receipt i
 flowchart TD
     Chat[Saved conversation] -->|delegate| Runtime[Resident Rill runtime]
     Terminal[rill task dispatch] --> Runtime
-    Runtime -->|admit and signal| Task[Pi Durable background task]
-    Task -->|owns| Worker[Independent worker conversation]
-    Worker --> Model[Current model and authorized tools]
-    Worker --> Verify[Rill checks the outcome]
+    Runtime -->|delegate twice| Group[Background workline]
+    Group --> Code[Coding task and conversation]
+    Group --> Plan[Read-only planning task and conversation]
+    Runtime -->|standalone| Task[Background task and conversation]
+    Code --> Verify[Rill checks each outcome]
+    Plan --> Verify
+    Task --> Verify
     Verify -->|save evidence and report together| DB[(Shared runtime.sqlite)]
     DB -->|read report without a model call| Chat
 ```
 
-1. The [delegate tool](../packages/agent/src/conversation.ts) sends the goal and relevant constraints into the [task admission transaction](../packages/agent/src/task.ts). The transaction creates a task with native `background: true` ownership, creates its worker conversation and records a submission receipt. The originating turn supplies a stable request ID. The worker starts with an empty transcript and receives only its assignment, current workspace guidance and available Skills. The delegate tool is available only in saved interactive or headless turns.
+1. The [delegate tool](../packages/agent/src/conversation.ts) sends the goal and relevant constraints into the [task admission transaction](../packages/agent/src/task.ts). The transaction creates a standalone background task or a native child of the workline, creates its worker conversation and records a submission receipt. Rill hashes the turn ID and tool call ID together. Replaying one call finds its receipt while a different call in the same turn has a separate ID. The worker starts with an empty transcript and receives only its assignment, current workspace guidance and available Skills. The delegate tool is available only in saved interactive or headless turns.
 2. The runtime holds the current workspace and tool grants and model credentials in memory. It wakes the task with a Durable signal and returns the task ID. Durable's background boundary excludes the worker from the originating turn's cancellation and idle wait. The worker has its own model call budget, and the detached runtime keeps working when the client disconnects.
 3. The [task phase](../packages/agent/src/task-phase.ts) records file and tool evidence, runs exact-file checks when specified and saves a bounded final answer. The transaction that commits an attempt's outcome also uses `Conversation.admit()` to write a [display-only result](../packages/agent/src/task-results.ts) with a stable request ID for that task, attempt and outcome. The write leaves an active turn alone. Chat reads the saved report directly. A later user-initiated turn can also see excerpts from recent reports.
 4. On a runtime restart, unfinished work waits for explicit resume with fresh access. A file check can finish the task without a new model request. The [recovery rules](#recovery-after-a-process-exits) govern uncertain effects.
+
+### Worklines
+
+A [workline](../packages/agent/src/workline.ts) has a name within one conversation. Each task stores its name so old tasks remain visible when a later dispatch reuses the name. Existing tasks without a name are standalone. A Durable document maps the conversation and name to the current background parent. The admission transaction creates a new parent if the previous one has finished. Durable owns the child tasks and each child owns its worker conversation. Only the main conversation receives delegation tools.
+
+The parent uses `TaskRuntime.ownedTasks()` and the native `allSettled` wait policy. When Durable wakes the parent, it checks again for children admitted during the wait. Cancelling one child leaves the others alone. A worker whose result needs attention can sleep indefinitely for a resume signal. The [CLI wait](cli.md#worklines) therefore observes the same commit notifications as the launcher and returns at the next sleep or terminal receipt for each selected attempt. Disconnecting a waiter releases its connection. The tasks keep running.
+
+Two background workers at a time may enter the execution phase across the runtime. An in-memory counter and abortable queue limit access to that phase. Durable still owns every queued invocation, its cancellation signal and recovery. This limit leaves the main conversation available. Each worker gets its own launch grants. A read-only assignment drops write, shell and MCP access on every launch, including resume. Workers can share workspace files, so assign different targets to concurrent writers.
+
+The report reader matches the task, attempt, worker conversation and current outcome before showing a report. A conversation document records the last entry acknowledged by Chat. A crash between display and acknowledgement can redisplay a notice. The submission receipt remains unique. On a later user turn, `task_status` can retrieve current reports for a named group. Rill omits previous status tool output from later model requests and keeps the full worker history in its own conversation.
 
 ### Storage and ownership
 

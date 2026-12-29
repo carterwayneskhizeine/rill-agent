@@ -1,5 +1,5 @@
 import { call, launchSettings, runTurn } from "./runtime-client.ts";
-import { buildTurnSystemPrompt, delegationInstructions, delegationTool } from "../../agent/src/system-prompt.ts";
+import { buildTurnSystemPrompt, delegationInstructions, delegationTool, statusTool } from "../../agent/src/system-prompt.ts";
 import { readMcpConfig, type McpConfig, type McpStatus } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
 import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai";
@@ -130,9 +130,10 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     }
     const selected = pendingSkill ? { skill: pendingSkill.info, body: pendingSkill.body } : undefined;
     const harness = [...skillTools(pendingSkill?.info.name), ...historyTools(session?.summary)];
+    const background = session?.hasTasks ? [delegationTool, statusTool] : [delegationTool];
     const system = createInitialSystemMessage(
       buildTurnSystemPrompt(current, resources, selected, workspace) + "\n\n" + delegationInstructions,
-      [...turnToolDeclarations(access.tools, harness), ...mcpDeclarations, toToolDeclaration(delegationTool)],
+      [...turnToolDeclarations(access.tools, harness), ...mcpDeclarations, ...background.map(tool => toToolDeclaration(tool))],
     );
     const history = sessionHistory({
       messages: session?.messages ?? [], ...(session?.summary === undefined ? {} : { summary: session.summary }),
@@ -143,7 +144,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     const status: ChatStatus = {
       thinking: adapter.thinking(), workspace: path, runningTasks, ...(branch === undefined ? {} : { branch }),
       write: access.write, commands: access.commands,
-      tools: [...toolNames(access.tools, harness), delegationTool.name], model: current, ...(capabilities ? { capabilities } : {}),
+      tools: [...toolNames(access.tools, harness), ...background.map(tool => tool.name)], model: current, ...(capabilities ? { capabilities } : {}),
       ...(context ? { context } : {}), ...(session ? { session: session.id } : {}),
       ...(turn ? { turn } : {}), suggestions: suggestionsEnabled,
       mcp: mcpStatus, projectInstructions: resources.instructions, skills: resources.skills.skills.length,
@@ -160,8 +161,12 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     try {
       const activity = await call("activity", [session.id, location(), deliveryCursor], { signal: shutdown.signal, start: false });
       if (scope !== deliveryScope || closing || pending) return;
-      deliveryCursor = activity.latest;
       for (const { result } of activity.results) view.notice(resultText(result));
+      deliveryCursor = activity.latest;
+      if (activity.results.length) {
+        await call("acknowledge", [session.id, location(), deliveryCursor], { signal: shutdown.signal, start: false });
+        if (scope !== deliveryScope || closing) return;
+      }
       if (runningTasks !== activity.running) {
         runningTasks = activity.running;
         updateStatus();
@@ -176,17 +181,18 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     const id = session.id;
     perform("Looking up tasks…", async () => {
       try {
-        if (!args.length) {
+        if (!args.length || (args[0] === "group" && args.length > 1)) {
           const tasks = await call("listChatTasks", [id, location()], { signal: shutdown.signal });
-          view.notice(tasks.length ? tasks.map(task => "goal" in task && task.goal
-            ? `#${task.id} · ${task.state} · ${task.goal.replace(/\s+/g, " ").slice(0, 100)}`
+          const selected = args.length ? tasks.filter(task => "workline" in task && task.workline === args.slice(1).join(" ")) : tasks;
+          view.notice(selected.length ? selected.map(task => "goal" in task && task.goal
+            ? `#${task.id} · ${task.state} · ${task.workline ? task.workline + " · " : ""}${task.goal.replace(/\s+/g, " ").slice(0, 100)}`
             : `#${task.id} · ${task.state}`).join("\n") : "There are no background tasks for this conversation.");
         } else if (args.length === 1 && /^[1-9][0-9]*$/.test(args[0])) {
           const task = await call("chatTask", [args[0], location(), id], { signal: shutdown.signal });
           const last = task.attempts.at(-1);
           view.notice([
             `Task ${task.id} · ${task.state} · worker conversation ${task.conversation}`,
-            task.goal, `${task.worker?.model} · attempt ${last?.attempt ?? 0}`,
+            task.workline, task.goal, `${task.worker?.model} · attempt ${last?.attempt ?? 0}`,
             last?.answer, last?.reason, ...task.remaining,
             ...last?.effects.map(effect => `${effect.path} · ${effect.outcome ?? effect.phase}`) ?? [],
           ].filter(Boolean).join("\n"));
@@ -198,7 +204,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
             settings: launchSettings(), mcp, windowLimit,
           }], { signal: shutdown.signal });
           view.notice(`Task ${task.id} · ${task.state}`);
-        } else view.notice("Use /tasks, /tasks ID, /tasks cancel ID or /tasks resume ID.");
+        } else view.notice("Use /tasks, /tasks group NAME, /tasks ID, /tasks cancel ID or /tasks resume ID.");
       } catch (error) {
         if (!closing) view.notice((error as Error).message);
       }

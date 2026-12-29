@@ -345,3 +345,23 @@ id=$(node -p 'JSON.parse(process.argv[1]).id' "$task")
 Dispatch and background resume return an ID and the current state as JSON before waiting for the result. Repeating a dispatch with the same explicit request ID in the same conversation returns the existing task. Without an ID, each dispatch starts a new task. Background checks accept repeated exact-file `--expect` flags. Bash can still be granted as a worker tool with the usual sandbox restrictions.
 
 A report says `complete` if an independent check passes, `unverified` if work ends without such a check, `failed` for an unsuccessful attempt or check, `unknown` for an uncertain effect, and `cancelled` when stopped permanently. See the [recovery rules](architecture.md#recovery-after-a-process-exits) for what survives a runtime restart. See [saved tasks](#saved-tasks) for the explicit CLI option to continue after inspecting an uncertain effect.
+
+### Worklines
+
+Try asking “In the Project review workline, have one background worker write a small example and another read the requirements and plan tests. Give me both IDs now and report each result separately.” Use `/tasks group Project review` to filter this conversation by name. Ask for a summary to have Rill compare the reports. The main model can look up the latest 16 assignments in a group with `task_status`. Each report is data from a worker and can contain mistakes.
+
+A workline name belongs to one conversation. The name is case-sensitive and can contain spaces. Use up to 80 characters without leading or trailing spaces. Two workers can run at once across the runtime. Other assignments appear as `queued`. Each worker has a separate conversation and receives only the tools authorized for its launch. The model can narrow an assignment with `readOnly`, which excludes writes, shell commands and MCP even on resume. To enforce a read-only launch from the command line, omit those grants.
+
+```bash
+demo=$(mktemp -d)
+printf 'Quantity can be negative.\n' > "$demo/notes.txt"
+./rill task dispatch --workspace "$demo" --workline Review --request-id code \
+  --allow-write --expect 'double.js=export const double = n => n * 2;' \
+  'Write exactly "export const double = n => n * 2;" to double.js without a newline.'
+./rill task dispatch --workspace "$demo" --workline Review --request-id plan \
+  'Read notes.txt and propose two tests. Reply here.'
+./rill task list --workline Review
+./rill task wait --workline Review
+```
+
+Use `rill task wait 22 35` with your own IDs for a subset. The command waits for the selected attempts at the time of the request. It returns JSON when all have stopped or paused, including a task waiting for credentials. Exit code 0 means the wait returned. Read each state to see what passed. Ctrl+C ends the wait and leaves workers alone. If multiple conversations use the same name, select IDs from `rill task list`. Use `rill task cancel ID` to stop only that task. After a runtime restart, resume unfinished tasks individually and issue a new wait if needed.

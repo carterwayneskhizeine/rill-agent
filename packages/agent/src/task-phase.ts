@@ -32,6 +32,7 @@ export type Launch = {
   mcp?: McpConfig;
   apiKey?: string;
   background?: boolean;
+  queued?: boolean;
 };
 
 // Keep evidence available even when Durable retires the live checkpoint.
@@ -54,6 +55,24 @@ type Conversations = Awaited<ReturnType<typeof openConversations>>;
 type Phase = PhaseHandler<TaskInput, Checkpoint, Checkpoint, number, object>;
 
 export function definition(conversations: () => Conversations, launches: ReadonlyMap<TaskId, Launch>) {
+  // Limit only background work. A queued invocation belongs to Durable and
+  // can be aborted before it opens a workspace or contacts a provider.
+  let available = 2;
+  const queue = new Set<() => void>();
+  async function acquire(signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (available) {
+      available--;
+      return;
+    }
+    const slot = Promise.withResolvers<void>();
+    queue.add(slot.resolve);
+    const cancel = () => { queue.delete(slot.resolve); slot.reject(signal.reason); };
+    signal.addEventListener("abort", cancel, { once: true });
+    try { await slot.promise; }
+    finally { signal.removeEventListener("abort", cancel); }
+  }
+
   const run: Phase = async (task, runtime, ctx) => {
     const doc = await runtime.snapshot(EvidenceDoc, String(runtime.taskId), ctx);
     if (!doc?.conversation) throw new Error("Missing task conversation.");
@@ -67,7 +86,20 @@ export function definition(conversations: () => Conversations, launches: Readonl
       }), ctx);
       return;
     }
-    await work(task.input, runtime, ctx, launch, structuredClone(doc.attempts), doc.conversation, conversations(), doc.worker, task.conversationId);
+    if (doc.worker) {
+      launch.queued = available === 0;
+      await acquire(runtime.signal);
+      launch.queued = false;
+    }
+    try {
+      await work(task.input, runtime, ctx, launch, structuredClone(doc.attempts), doc.conversation, conversations(), doc.worker, task.conversationId);
+    } finally {
+      if (doc.worker) {
+        const next = queue.values().next().value;
+        if (next) { queue.delete(next); next(); }
+        else available++;
+      }
+    }
   };
   return defineTask<TaskInput, Checkpoint, number>({
     name: "rill.task", version: 1,
@@ -85,8 +117,8 @@ export function definition(conversations: () => Conversations, launches: Readonl
           markUnfinishedCalls(last);
         }
         if (doc.worker && origin) {
-          const result = workerResult(runtime.taskId, doc.conversation, last);
-          await deliverResult(tx, origin, { ...result, outcome: "cancelled",
+          const result = workerResult(runtime.taskId, doc.conversation, last, task.input.workline);
+          await deliverResult(tx, origin, { ...result, outcome: "cancelled", answer: "",
             verification: last?.outcome === "cancelled" ? result.verification : "Cancelled. See the task for earlier evidence." });
         }
         return { status: "terminal", outcome: { status: "aborted" } };
@@ -134,7 +166,7 @@ async function work(input: TaskInput, runtime: Runtime, ctx: Context, launch: La
     if (!origin) throw new Error("The task origin is missing.");
     await runtime.commit(async tx => {
       if (worker) {
-        await deliverResult(tx, origin, workerResult(runtime.taskId, conversationId, item));
+        await deliverResult(tx, origin, workerResult(runtime.taskId, conversationId, item, input.workline));
       } else if (item.outcome === "passed") {
         await origin.admit(tx, { type: "write", requestId: `rill.result:${runtime.taskId}`,
           entry: { kind: "rill.task-result", data: { task: runtime.taskId, conversation: conversationId,

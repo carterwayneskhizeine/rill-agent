@@ -99,3 +99,7 @@ These notes come from the same earlier research project, which designed a platfo
 | [MemCtrl](memctrl/README.md) | [Tong et al., 2026 preprint](https://arxiv.org/abs/2612.16892) | 2026-12-19 | Respect limits on what to save or use while keeping permitted information useful. |
 
 The examples in these notes are optional research trials. Rill has no benchmark or example results from these readings. The later personal assistant has its own [acceptance scenarios](../phase.md#personal-assistant-acceptance-scenarios).
+
+### Workline source reading
+
+On 2026-12-29 the local source review covered [Batty's group waits](https://github.com/jeffton/batty/blob/main/src/server/orchestration-await-group.ts) and worker delivery, [Pi Durable ownership, signals and wait policies](https://github.com/earendil-works/pi/tree/main/packages/durable/src), [Bunny's assignment report fields](https://github.com/MiniMax-AI/minimax-code/blob/main/packages/shared/src/bunny-task-report.ts) and [Orca's handling of uncertain operations](https://github.com/stablyai/orca/blob/main/src/cli/orchestration/recovery/orchestration-mutation-recovery.ts). The [Rill design](../architecture.md#worklines) uses the installed Durable APIs and keeps assignment evidence separate from model claims.
