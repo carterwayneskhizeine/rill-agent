@@ -24,7 +24,7 @@ These are intended uses, not a list of integrations that already exist. No one n
 ## What makes Rill different
 
 - Personal knowledge accumulates instead of belonging to a single provider's conversation history. The user can inspect, correct, delete, and back up that knowledge.
-- Rill owns the logic that connects models, personal knowledge, tools, and tasks. It can carry out work and continue tasks after the conversation ends.
+- Rill defines its own assistant identity, personal knowledge, learning and work habits. Pi Roam provides the underlying runtime and product interface, so work can continue when the user disconnects.
 - Rill learns useful preferences and procedures from real work, so the user does not have to explain the same working habits over and over.
 - Rill integrates with existing tools when they are already good at a job. It does not need to build another coding agent, note-taking app, or issue tracker to help the user with those tasks.
 - Ordinary work should proceed under the user's established rules rather than require constant manual approval.
@@ -33,21 +33,23 @@ These are intended uses, not a list of integrations that already exist. No one n
 
 Rill is a personal assistant that keeps working independently of the user's device. The [product roadmap](docs/phase.md#product-capabilities) defines the capabilities needed to reach that experience: durable work and Activity, external agents, proactive follow-ups, personal memory and automatic learning, browser automation, authorized remote computers, shared access from web, desktop, mobile and Telegram, and usable deliverables.
 
-Rill builds on its existing runtime and available tools instead of reproducing a graphical cloud desktop or creating separate assistant runtimes for each client. Existing MCP tools and Skills can help the assistant work with the owner's projects. A general-purpose integration platform is not part of the current roadmap.
+Rill uses [Pi Roam](https://pi.dev/roam) as its product foundation, runs it on the owner's infrastructure, and extends it through supported plugins. The [target architecture](docs/architecture.md#target-architecture) explains what Roam supplies and what Rill builds. Existing MCP tools and Skills can help the assistant work with the owner's projects. A general-purpose integration platform is not part of the current roadmap.
 
 ## Status
+
+The Roam-based product is the next implementation stage. The following describes the existing terminal, which remains available while the product adopts Roam.
 
 The [Rill runtime](docs/architecture.md#runtime-flow) uses Pi Durable for saved conversations, model and tool execution, and tasks. Use [`rill chat`](docs/cli.md#interactive-terminal) for a continuous terminal conversation with explicit launch-time workspace grants, a footer that fits a phone screen, optional next-message suggestions, and [trusted project instructions and Skills](docs/cli.md#project-instructions-and-skills). Use [`rill model`](docs/cli.md#independent-terminal) for a single turn, including scripts and [authorized file changes and checks](docs/cli.md#workspace-tools). Both clients share [local API keys and model reasoning settings](docs/cli.md#provider-keys-and-thinking). Both clients can call [explicitly authorized tools from one trusted local MCP server](docs/cli.md#local-mcp-tools). Ask Rill to [run several tasks in the background](docs/cli.md#worklines) and continue chatting. For example, one worker can write a small function while another plans tests. Group them under a name, inspect each result or cancel either task independently. Use [`rill task`](docs/cli.md#saved-tasks) to run saved goals, inspect the evidence and resume with fresh grants after a runtime restart. The [remaining product capabilities](docs/phase.md#product-capabilities) are planned, not claims of currently implemented features.
 
 Both clients present Rill as the same personal assistant when you change providers. See the [main conversation prompt](docs/cli.md#main-conversation-prompt).
 
-[Rill controls each turn](docs/architecture.md#runtime-flow), including the model, permissions, budgets and final status. The runtime uses published Pi libraries and runs independently of the Pi executable and profile.
+[The terminal controls each turn](docs/architecture.md#runtime-flow), including the model, permissions, budgets and final status. The runtime uses published Pi libraries and runs independently of the Pi executable and profile.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md): what the system needs to store and run.
 - [Assistant behavior](docs/behavior.md): how Rill remembers, works, follows up, and learns.
-- [Development roadmap](docs/phase.md): the harness, interactive terminal, and later work.
+- [Development roadmap](docs/phase.md): Roam adoption, personal memory, and the existing terminal milestones.
 - [Evaluation](docs/evaluation.md): how to measure whether the assistant is actually useful.
 - [Glossary](docs/glossary.md): terms used in the design.
 - [References](docs/reference/README.md): books, research, and existing products worth studying.

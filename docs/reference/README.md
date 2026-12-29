@@ -6,6 +6,10 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 [Building Agentic AI Systems, Second Edition](https://www.packtpub.com/en-us/product/building-agentic-ai-systems-9781807302535) is a starting point for studying agent architecture, execution, integrations, and evaluation. The book is background reading, not an implementation plan for Rill.
 
+## Pi Roam
+
+The [Roam reference](pi-roam/README.md) identifies the product host and reusable extensions. The [target architecture](../architecture.md#target-architecture) and [roadmap](../phase.md) define Rill's current adopted design; the earlier project comparisons below describe the terminal implementation and research at the time of reading.
+
 ## Pi and candidate extensions
 
 The [Rill harness](../architecture.md#implementation-boundaries) uses the public npm exports of [Pi AI](https://www.npmjs.com/package/@earendil-works/pi-ai), [Pi agent-core](https://www.npmjs.com/package/@earendil-works/pi-agent-core), [Pi Schema](https://www.npmjs.com/package/@earendil-works/pi-schema), [Pi MCP](https://www.npmjs.com/package/@earendil-works/pi-mcp) and [Pi coding-agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent). The shared runtime uses [Pi Durable](pi-durable/README.md) and [Chord](https://github.com/earendil-works/pi/tree/main/packages/chord), checked on 2026-12-28.
@@ -33,7 +37,7 @@ Source reading on 2026-12-28 covered [Pi](https://github.com/earendil-works/pi/t
 
 ## Pi ecosystem survey
 
-The [Pi ecosystem comparison](pi-ecosystem/README.md) reads the projects below side by side on 2026-12-28: how each uses or forks Pi, how its loop, sessions, context, tools, Skills, MCP, tasks, workers, and memory work, and which mechanisms matter to Rill's current phase. Each project note is a source reading; the [foreground task checks](../evaluation.md#saved-task-checks) cover the installed Pi Durable package separately.
+The [Pi ecosystem comparison](pi-ecosystem/README.md) reads the projects below side by side on 2026-12-28: how each uses or forks Pi, how its loop, sessions, context, tools, Skills, MCP, tasks, workers, and memory work, and which mechanisms informed Rill's terminal implementation and earlier roadmap. Each project note is a source reading; the [foreground task checks](../evaluation.md#saved-task-checks) cover the installed Pi Durable package separately.
 
 | Notes | Public source | Read | What to investigate |
 |---|---|---|---|

@@ -1,5 +1,7 @@
 # Rill terminal
 
+This guide documents the existing terminal application and its saved records. The [product roadmap](phase.md) adopts Pi Roam as the next application host; this guide does not describe the Roam interface.
+
 ## Independent terminal
 
 The [launcher](../rill) uses Bash, GNU realpath and Node with native TypeScript support. From the repository root, install the dependencies and supply the DeepSeek key through the environment. The example hides input and keeps the key out of shell history.

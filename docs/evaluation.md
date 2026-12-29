@@ -1,6 +1,8 @@
 # Evaluating Rill
 
-Use the [first-release scenarios](phase.md#acceptance-scenarios) to test the independent harness. The first question is whether Rill can consistently execute a model-and-tool loop, preserve a session, and handle failure without the Pi executable. The table below also covers the [later personal assistant](phase.md#personal-assistant-acceptance-scenarios); memory quality and background work are not Phase 1 release checks.
+For the Roam-based product, use the [adoption checks](phase.md#next-implementation--adopt-pi-roam-directly) and [personal assistant scenarios](phase.md#personal-assistant-acceptance-scenarios) through the actual deployment. The earlier terminal checks and results below are implementation evidence, not evidence that the Roam product works.
+
+Use the [terminal scenarios](phase.md#acceptance-scenarios) to test the independent harness. The first question is whether Rill can consistently execute a model-and-tool loop, preserve a session, and handle failure without the Pi executable. The table below also covers the [later personal assistant](phase.md#personal-assistant-acceptance-scenarios); memory quality and background work are not Phase 1 release checks.
 
 | Measure | How to check it |
 |---|---|

@@ -1,26 +1,39 @@
 # Development roadmap
 
-Rill aims to provide a self-hosted personal assistant with the everyday experience described in the [OpenAI Dot product reference](reference/openai/README.md#dot-a-personal-assistant-that-follows-up). The capabilities below define the product scope. Completed steps describe the tested implementation; planned steps describe work that has not yet been implemented. The owner reviews each step's design and dependency choices before implementation.
+Rill is a self-hosted personal assistant based on [Pi Roam](https://pi.dev/roam). The product goal remains the everyday experience described in the [OpenAI Dot reference](reference/openai/README.md#dot-a-personal-assistant-that-follows-up). The [target architecture](architecture.md#target-architecture) defines the boundary between Roam and Rill. The next implementation step is direct adoption of Roam, not another standalone experiment.
 
 ## Product capabilities
 
-| Capability | Current status | Development step |
-|---|---|---|
-| Long-lived primary conversation | Available: saved conversations and terminal resume | Phase 1, Phase 2 |
-| Always-on runtime | Available: resident Linux runtime continues background work after the client disconnects | Phase 3 Step 1 |
-| Background tasks | Available: independent worker conversations and saved results | Phase 3 Step 2 |
-| Multiple agent coordination | Basic support available: parallel workers, worklines and independent cancellation | Phase 3 Step 3 |
-| Activity | Partial: `/tasks` and saved task reports | Phase 3 Step 6 |
-| External agents | Planned: delegate and steer specialized work, including coding with Codex | Phase 3 Step 4 |
-| Proactive follow-ups | Planned: scheduled checks, condition-triggered work and useful notifications | Phase 3 Step 5 |
-| Long-term personal memory | Planned: personal knowledge across conversations | Phase 4 Step 1 |
-| Automatic learning | Planned: retain verified facts, preferences and lessons from ordinary use | Phase 4 Step 2 |
-| Cloud computer and browser | Partial: Linux runtime and workspace tools; browser automation planned | Phase 5 Step 1 |
-| Multiple computers | Planned: work on authorized remote computers | Phase 5 Step 2 |
-| Multiple clients and messaging channels | Partial: terminal and SSH; web, desktop, mobile and Telegram access planned | Phase 5 Step 3 |
-| Files and deliverables | Partial: workspace files and worker reports; result access and delivery planned | Phase 3 Step 6 |
+No Roam-based Rill feature is marked complete until it works in the actual Rill deployment. The existing terminal is a working implementation of the earlier harness stages, not a second product runtime to maintain.
 
-The first release targets one owner. Rill uses ordinary browser automation, such as Chrome DevTools or Playwright, rather than a graphical cloud desktop with a live user takeover interface. Voice, phone calls, wearable inputs, a shared multi-user service, additional messaging channels and a general-purpose platform for other applications are outside the current roadmap. Existing workspace tools, Skills and local MCP support remain available. This scope does not require rebuilding them or adding a new dependency just to match another product.
+| Capability | Existing terminal | Roam-based product |
+|---|---|---|
+| Long-lived primary conversation | Saved conversations and resume | Roam sessions, one designated primary conversation |
+| Always-on runtime | Resident Linux process | Self-hosted Roam server |
+| Background tasks | Separate worker conversations | Roam Coordinator |
+| Multiple agent coordination | Worklines and parallel workers | Roam Coordinator |
+| Activity | Task list and saved reports | Roam session and task views; add missing result and progress views |
+| External agents | Not implemented | Supported adapters for Codex and other coding agents |
+| Proactive follow-ups | Not implemented | Roam Automation and Rill's follow-up rules |
+| Long-term personal memory | Not implemented | Phase 4 personal knowledge and retrieval |
+| Automatic learning | Not implemented | Phase 4 learning from conversations and verified work |
+| Cloud computer and browser | Linux workspace tools | Roam Browser; reuse Computer Use where supported |
+| Multiple computers | Not implemented | Roam machines and Pi Env |
+| Multiple clients and messaging channels | Terminal over SSH | Roam web, desktop and mobile access; Telegram bridge |
+| Files and deliverables | Workspace files and reports | Roam file access and result links |
+
+The release targets one owner. Voice, phone calls, wearable inputs, shared multi-user hosting, additional messaging channels and a general integration platform are out of scope. Use supported browser automation (including the existing graphical browser if useful); do not build a browser engine, remote desktop or separate native clients.
+
+## Next implementation · Adopt Pi Roam directly
+
+| Step | Runnable result | Acceptance |
+|---|---|---|
+| 1. Rill on Roam | Deploy Roam on the owner's Linux server and use its supported plugin interfaces to set Rill's identity, behavior, model configuration and owner access. Keep the existing Rill terminal source and records until the replacement is usable. | Talk to Rill from the actual web interface, call a configured model and an authorized tool, restart, and resume the same conversation. Confirm data is held on the owner's infrastructure. |
+| 2. Sessions, workers and Activity | Enable [Coordinator](reference/pi-roam/README.md#roam-extensions), reuse Roam's session and task UI, and make independent work and deliverables accessible to the primary conversation. Add only missing Rill-specific behavior. | Delegate two assignments, continue chatting, cancel one, inspect the other result and its actual file, disconnect and reconnect, and check that no old effect is repeated. |
+| 3. External agents | Use a supported external agent interface for Codex first; add others only as needed. Reuse existing integrations where suitable. | Resume and steer the same external session, inspect the actual changes and tests, and handle termination or uncertain effects independently of the primary session. |
+| 4. Proactive follow-ups | Use Roam Automation for scheduled work and add condition checks, reporting rules and supported event triggers where needed. | Restart before a scheduled check; report a meaningful result once without another message from the owner. Check silence for unchanged results, cancellation and duplicate prevention. |
+
+These are product implementation steps with ordinary acceptance checks, not a separate feasibility experiment. Use Roam's documented interfaces and retain upstream mechanisms for state, scheduling, tools, transport and UI. Do not port the old terminal runtime or create a second task store simply to reproduce its internal interfaces. A supported extension is preferred over a core fork. If an interface cannot meet a requirement, identify the gap before extending the host.
 
 ## Phase 1 · An independent agent harness
 
@@ -58,7 +71,7 @@ Phase 1 is complete when the same Rill-owned harness passes these checks without
 
 ## Phase 2 · Interactive assistant
 
-Phase 2 makes Rill useful for work in a continuous terminal conversation. Both terminal clients keep using one harness. [MiniMax Code](reference/minimax-code/README.md) is a source reference for terminal events, tool decisions, and efficient execution, not a dependency of Rill's own agent loop. Phase 3 considers its public SDK for delegated coding tasks.
+Phase 2 made Rill useful for work in a continuous terminal conversation. Both terminal clients keep using one harness. [MiniMax Code](reference/minimax-code/README.md) is a source reference for terminal events, tool decisions, and efficient execution, not a dependency of Rill's own agent loop. The terminal work is retained as an implementation and learning reference.
 
 ### Step 1 · Interactive Terminal (complete)
 
@@ -86,88 +99,52 @@ The [terminal checks](evaluation.md#phone-width-and-provider-checks) cover phone
 
 ### Step 5 · Harness efficiency (in progress)
 
-The [release task](evaluation.md#release-task) compares three successive summaries, restarts and recovery of an earlier decision. Repeat the comparison on varied files and ambiguous follow-up requests before enabling retrieval by default. Check missed constraints, uncertain tool effects, stream completeness and repeated calls before considering a change to the loop.
-
-Measure representative file-reading and editing work with the same model, prompt, workspace, and independent outcome checks. Record model requests, tool calls, input and output tokens (including cache use), elapsed time, failures and recovery. Study MiniMax Code's tool output handling, cache-friendly context assembly, stream completeness and loop detection. Implement only improvements supported by the measurements. Treat this as maintenance of the current harness, not a separate feature release. Do not replace the agent loop or introduce a new tool execution mechanism solely to match another project. A smaller token count cannot compensate for a failed task or a repeated side effect.
+The [release task](evaluation.md#release-task) records the terminal implementation's context measurements. Its efficiency work remains unfinished; it is not a prerequisite to adopting Roam. Preserve the measurement method for the product runtime instead of extending the old loop just to complete this step.
 
 ## Phase 3 · Tasks and coordination
 
-The goal is to let the owner discuss one matter while Rill carries out another, return to unfinished work after a restart, and receive a useful follow-up when a condition changes. One primary conversation coordinates work; independent tasks do not become personal memories or replace that conversation.
-
-[Saved foreground tasks](architecture.md#saved-tasks) implement Step 1. [Background workers](architecture.md#background-workers) implement Step 2. [Worklines](cli.md#worklines) implement Step 3. Steps 1–3 are complete. The Phase 2 efficiency checks stay open as maintenance.
-
-Pi Durable provides the lifecycle for this phase. [Batty](reference/batty/README.md) illustrates how to keep a worker conversation separate from the task that owns an assignment. [Orca](reference/orca/current-reading.md), [GSD Pi](reference/gsd-pi/README.md) and [MiniMax Code](reference/minimax-code/README.md) inform the later delegation and delivery steps.
-
-### Development steps
-
-| Step | Runnable result | What demonstrates success |
-|---|---|---|
-| 1. Task records and recovery | Create, list, inspect, run, resume and cancel a saved task through a small terminal command. A task owns a stable ID, goal, workspace, linked session, state, attempts, evidence and remaining work. Foreground commands use the shared Durable runtime and the task's own worker conversation. | A new process lists the same tasks and can safely continue an unfinished one. A repeated submission ID does not create a second task. An interrupted write is independently checked or reported as an unknown outcome; neither recovery nor resume blindly repeats it. Concurrent starts cannot own the same attempt. |
-| 2. Background work | The shared runtime runs a worker in an independent conversation and delivers a bounded result to its originating conversation. | Pass the [background worker checks](evaluation.md#background-worker-checks), including a continued main conversation, terminal disconnect, cancellation, scoped tools, restart and delivery. |
-| 3. Worklines and delegation | A primary conversation coordinates at least two independent assignments with distinct goals and histories. Related work may be grouped by a workline. Workers return a bounded progress or final report with evidence and resulting file links. | Demonstrate a coding task and a research or planning task. A worker's completion or cancellation does not affect the other. A restarted coordinator can recover both assignments and deliver each final result once, without copying whole worker transcripts or accepting an obsolete report. |
-| 4. External agents | Delegate a specialized assignment to an existing agent and continue sending instructions to its saved session. Start with one adapter using a documented public interface; [MiniMax Code SDK/ACP](reference/minimax-code/README.md#public-packages) is the first candidate, and Codex is a target through the same interface. General research and document work can use Rill's existing Workers; connect an external general-purpose agent only through a supported interface. | Delegate a synthetic coding task in an isolated workspace, stream progress, send a follow-up to the same agent session, independently check changes and tests, and cancel or recover without disrupting another task. Ordinary Rill turns work without the adapter. |
-| 5. Scheduled and proactive follow-ups | Save a reminder or deferred check with a deadline, source, condition, reporting rule, destination and cancellation state. Use periodic checks or supported events to detect changes. Wake the primary assistant when a result, blocker or decision deserves attention, without waiting for the user to send another message. | Restart before a due check; receive one useful result without a new user request. Verify recurring checks, unchanged-source silence, stop conditions, event deduplication, bounded retry, cancellation and no overlapping runs. An overdue occurrence follows a documented policy. |
-| 6. Activity and deliverables | Extend the existing task view into an overview of active and past work, meaningful progress, blockers, evidence, results and links to output files. Let the owner inspect or steer the original worker, stop or resume an assignment, and open or retrieve its deliverables. Support useful files such as Markdown reports, documents, spreadsheets and code through existing tools and libraries. | Find an earlier task and its actual report without searching the full chat. Verify a worker's output file independently, ask a follow-up, and see the updated state after reconnecting. A failed or uncertain operation must not appear complete. Reuse the same task records for later clients; do not introduce a parallel task database or custom office editors. |
+The existing terminal completed the first three steps. It uses a shared Pi Durable runtime, independent worker conversations and task verification. This is retained implementation evidence; the product's remaining coordination, external agent, follow-up and Activity work follows [Roam adoption](#next-implementation--adopt-pi-roam-directly).
 
 ### Step 1 · Task records and recovery
 
-The [task commands](cli.md#saved-tasks) run one foreground attempt per task at a time. The [shared runtime](architecture.md#runtime-flow) also hosts the primary conversation and the separate conversations used by tasks. Follow the [recovery rules](architecture.md#recovery-after-a-process-exits) and the [verification notes](evaluation.md#saved-task-checks) before extending it.
+[Saved tasks](architecture.md#saved-tasks) support stable identity, evidence, cancellation and recovery. The [foreground task checks](evaluation.md#saved-task-checks) record the verified behavior.
 
 ### Step 2 · Background work
 
-In [chat](cli.md#background-tasks), ask Rill to carry out a longer assignment in the background and continue talking. The [worker flow](architecture.md#background-workers) uses the same task and evidence as Step 1. The [acceptance checks](evaluation.md#background-worker-checks) exercise the runtime and the terminal clients.
+The [worker flow](architecture.md#background-workers) and [worker checks](evaluation.md#background-worker-checks) cover separate conversations and saved results after terminal disconnect.
 
 ### Step 3 · Worklines and delegation
 
-The [coordination checks](evaluation.md#workline-checks) exercise same-turn delegation, bounded parallel work, individual cancellation, waiting, recovery and separate delivery through the [shared runtime](architecture.md#worklines).
-
-### Reusing Durable in later steps
-
-- Step 4 can call an external agent adapter from a task phase. Save the external job and session IDs before waiting or sending a follow-up; check whether effects can be verified independently.
-- Step 5 can use Durable sleeps, signals and wake times. Persist the condition and authorized scope of each unattended check; an earlier one-time grant is not sufficient to restart external work.
-- Step 6 reads the existing task, conversation and evidence records. Clients receive stable result references rather than copies of every worker transcript.
-- Later memory work can reference the primary conversation and verified task evidence by Durable ID. Memory extraction, retrieval and decisions about which records to retain require their own design.
-
-### Phase 3 boundaries and acceptance
-
-Each step needs its own implementation and independently verified terminal test before the next starts. Status transitions, scheduling, cancellation, duplicate prevention and result delivery belong in program code, not solely in prompts. A report from a model or a worker is a claim until the result has been checked.
-
-External workers receive only the task information and access required for their assignment. Rill does not assume that an external process enforces Rill's tool restrictions: the adapter must establish and test filesystem, credential, network and cancellation boundaries. Reuse a verified adapter interface for later coding agents instead of installing every available agent.
-
-At the end of Phase 3, test a synthetic personal-assistant workflow across a process restart: keep the primary conversation responsive, delegate two distinct assignments, verify and retrieve their results from Activity, steer an existing external agent session, cancel one pending assignment and receive a saved follow-up without a new user message. Record failures and unknown outcomes without replaying uncertain operations. Check that the existing Phase 1 and Phase 2 behavior remains intact.
-
-Task state is not personal memory: it describes current commitments, progress and results. Personal knowledge and automatic learning belong to Phase 4. Browser automation, remote computers and additional clients belong to Phase 5.
+The [coordination checks](evaluation.md#workline-checks) cover bounded parallel work, individual cancellation, waiting, recovery and separate delivery. These outcomes remain useful acceptance scenarios even though Roam supplies the target coordination mechanism.
 
 ## Phase 4 · Personal memory and learning
 
-The goal is for Rill to understand its owner better through ordinary use, without requiring a special command for every fact or preference. Use the existing [memory design](architecture.md#memory-architecture) and [memory behavior](behavior.md#memory-and-preferences) as the starting point. Review storage and retrieval choices before implementation; a reference project's database is not a dependency decision.
+Rill's distinctive work is understanding its owner through ordinary use. Build this on Roam's supported conversation, tool, task and plugin interfaces, using [memory architecture](architecture.md#memory-architecture) and [memory behavior](behavior.md#memory-and-preferences). Do not treat every transcript or tool result as permanent personal knowledge.
 
-| Step | Runnable result | What demonstrates success |
+| Step | Runnable result | Acceptance |
 |---|---|---|
-| 1. Long-term memory | Import or reference personal source material, find relevant knowledge across conversations, and support remembering, correction, forgetting and portable export. Distinguish current facts, dated experiences, preferences and unsupported inferences. | Pass the [memory retrieval checks](evaluation.md#memory-retrieval) and scenarios 1–2 below with a synthetic knowledge base, then try ordinary questions against owner-approved local records. An old conversation or stale index cannot restore a corrected or deleted fact. |
-| 2. Automatic learning | Review relevant completed conversations and verified task outcomes through bounded background work. Learn stable preferences, useful facts and reusable lessons without requiring the user to say “remember this.” Preserve source, scope and dates; keep temporary instructions and authorization separate. Reuse existing Skills when a verified lesson suggests a procedure. | Express a new preference naturally, finish a task, open a fresh conversation and show that the assistant applies the right preference and lesson. Correct or remove each item and retest. Ensure unrelated private information, unsupported speculation and temporary permissions are not learned. Record additional model requests, tokens and retrieval accuracy. |
+| 1. Long-term memory | Import or reference the owner's local knowledge, retrieve relevant records across conversations, and support remembering, correction, forgetting and portable export. | Pass the [memory retrieval checks](evaluation.md#memory-retrieval) and scenarios 1–2 below with synthetic and then owner-approved local material. |
+| 2. Automatic learning | Review relevant conversations and verified work in bounded background tasks; retain supported facts, lasting preferences and lessons without requiring a special command. | Express a preference naturally, finish a task, open another conversation and see the preference and lesson applied. Correct or delete each; ensure neither is restored by stale context. |
 
-The personal records and learning process must be inspectable, editable, removable and portable independently of a model provider. They do not replace the runtime's task or conversation records.
+Keep personal records portable, inspectable and separate from runtime authority and access grants. Select memory libraries and storage according to the actual memory requirements, not to recreate the earlier terminal's implementation.
 
 ## Phase 5 · Access from computers and clients
 
-The owner should be able to use the same Rill while its runtime stays on a server and work executes on the appropriate authorized machine. Keep a single assistant, identity, memory store and task lifecycle. Keep the terminal useful throughout this phase.
+Extend the same Roam deployment rather than starting another assistant for each device. Web access starts with the adoption step; the remaining connections can be added as needed.
 
-| Step | Runnable result | What demonstrates success |
+| Step | Runnable result | Acceptance |
 |---|---|---|
-| 1. Browser automation | Use a standard browser automation tool, such as Chrome DevTools or Playwright, with a dedicated browser profile when needed. Let Rill read pages, navigate, interact with a website and produce file results under the owner's rules. Use existing implementations; do not build a graphical remote browser or a manual takeover system. | Inspect a test website, perform an authorized interaction and validate the resulting page or saved file. Reopen an authorized browser session and check that no other profile or credentials are exposed. Report missing access or expired login rather than trying an unauthorized workaround. |
-| 2. Multiple computers | Register a remote computer with explicit access limits and let Rill choose or use the requested host for a workspace task. Evaluate existing remote execution libraries, particularly Pi Env, before writing new infrastructure. Keep each task associated with its execution host. | Use a synthetic project on a second authorized host, run an independent check there, then simulate disconnection and resume. Verify the intended host and workspace; never silently run on the wrong computer or replay an uncertain operation. |
-| 3. Web, desktop, mobile and Telegram access | Add an authenticated web interface usable from desktop and mobile, with the existing conversation, Activity and result files; add a Telegram messaging adapter to the same runtime. Use the web application from desktop and phone first rather than requiring separate native clients. | Send a message from each supported surface and continue the same primary conversation. Run a background task after disconnecting, receive its result on the chosen channel and open an authorized deliverable. Verify that reconnects, repeated message delivery, cancellation and access checks preserve the same task and conversation identities. |
-
-Browser tooling, remote execution, transport, and UI are adapters around the existing runtime, not reasons to start another harness or give each device its own memory.
+| 1. Browser and computer use | Reuse Roam Browser and supported Computer Use tools; ordinary Playwright or Chrome DevTools tools remain useful. | Inspect a test site, perform an authorized interaction, retrieve a result and reopen the right profile. Test graphical or remote access only on supported hosts. |
+| 2. Multiple computers | Use Roam machines and Pi Env for authorized remote work. | Work on a specified remote test workspace, disconnect, reconnect and verify the result on the correct host without replaying an uncertain effect. |
+| 3. Web, desktop, mobile and Telegram | Use Roam's web and supported desktop clients, mobile web/PWA, and a Telegram adapter to the same primary conversation. | Continue the same conversation from each supported surface; receive a useful result and retrieve an authorized file after reconnecting. Do not assume a native client or messaging bridge exists until verified. |
 
 ## Next capabilities
 
-Phases 4 and 5 are the remaining product stages after task coordination. The owner approves the implementation choices at each step, and the [product capabilities](#product-capabilities) table defines which features belong to the current roadmap.
+The active roadmap is [Roam adoption](#next-implementation--adopt-pi-roam-directly), followed by personal memory and learning and the remaining computer and client connections. The existing terminal acceptance records and research remain references.
 
 ### Personal assistant acceptance scenarios
 
-These tests describe the later personal assistant, not prerequisites for completing Phase 1.
+These are end-to-end checks of the Roam-based personal assistant, not claims of completed features.
 
 Use a disposable workspace and synthetic personal records for repeatable tests. The owner can then try the same workflows with their own local materials.
 

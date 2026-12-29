@@ -1,6 +1,43 @@
 # Architecture
 
-Rill is a TypeScript personal assistant for one owner. The current implementation runs on one Linux host: a local runtime embeds Pi Durable and serves the Rill terminal clients over a Unix socket. The same runtime is the foundation for planned browser automation, remote execution and additional clients. The [roadmap](phase.md) describes the work built on that runtime. The [terminal guide](cli.md) explains how to use it.
+Rill is a personal assistant for one owner, built on the self-hosted Pi Roam application. The [roadmap](phase.md) separates upcoming product work from the existing terminal implementation. The [terminal guide](cli.md) describes the latter.
+
+## Target architecture
+
+Roam is the application host and authority for conversations, generation, tool execution, tasks, persistence, transport and client state. It uses Pi Durable and Chord. Rill uses its supported extension interfaces, rather than running a separate assistant daemon or maintaining separate copies of Roam state.
+
+```mermaid
+flowchart TD
+    Owner[Owner] --> Clients[Roam web and supported clients]
+    Clients --> Roam[Self-hosted Pi Roam server]
+    Telegram[Telegram adapter] --> Roam
+    Roam --> Durable[Pi Durable and Chord]
+    Roam --> Plugins[Roam plugins and tools]
+    Plugins --> Coordination[Coordinator and Automation]
+    Plugins --> Machines[Browser, Computer Use and remote machines]
+    Plugins --> Rill[Rill identity, personal memory and learning]
+    Rill --> Knowledge[(Owner-controlled personal knowledge)]
+    Rill --> Work[External agents and personal workflows]
+    Durable --> Store[(Roam runtime records)]
+```
+
+| Responsibility | Owner |
+|---|---|
+| Conversation, context, model and tools | Roam and its Pi libraries |
+| Background work, coordination and schedules | Roam with Coordinator and Automation |
+| Browser, machines, files and clients | Roam and supported plugins |
+| Assistant identity, preferences, personal knowledge and automatic learning | Rill extensions and owner-controlled records |
+| Task-specific procedures, verification, external agent integration and useful follow-up rules | Rill where existing Roam mechanisms do not supply the behavior |
+
+Use the documented plugin APIs and maintained packages described in the [Roam reference](reference/pi-roam/README.md). Prefer extending the upstream application to copying its source or creating another implementation of the same primitive. A missing capability is a reason to add a narrowly scoped plugin, not to duplicate the entire host.
+
+Deploy on the owner's server with authenticated access and user-controlled data. Optional hosted services are not required for the personal assistant. Keep model credentials, personal source material and backups out of the public code repository. The permissions provided by a plugin or host must be checked against the operation's actual effects, not inferred from a prompt.
+
+Roam is evolving upstream software. Use its published interfaces and check compatibility during implementation. Preserve existing terminal data without automatically replaying tasks or importing historical grants. A supported, explicit migration must preserve source references and distinguish archived work from active work.
+
+## Existing terminal implementation
+
+The following runtime, saved task, tool and implementation sections describe code currently available in this repository. They are useful for learning and as behavioral reference during adoption, not a second set of mechanisms to recreate in the target application.
 
 ## Runtime flow
 
@@ -101,22 +138,17 @@ The [MCP adapter](../packages/agent/src/mcp.ts) uses Pi MCP's stdio connection. 
 
 ## Product integrations
 
-A delegated external agent receives a scoped task and returns evidence for Rill to check. Rill retains control of the parent task and stores the external session identity so it can steer existing work. Rill's own background Workers cover ordinary research, planning and deliverable production. This design does not assume the existence of a public interface to ChatGPT Work or any particular hosted service.
+A delegated external agent receives a scoped assignment through a supported interface. Preserve the external session ID and evidence so that Rill can continue steering the same work and verify its result. Roam remains the owner of the primary session and task. An external process does not automatically enforce Rill's access limits. Check its actual workspace, credentials, network and cancellation behavior; a lost receipt is not proof of failure or success.
 
 ## Planned computer and client access
 
-The [computer and client steps](phase.md#phase-5--access-from-computers-and-clients) extend the current runtime rather than creating additional assistant runtimes.
+The [computer and client steps](phase.md#phase-5--access-from-computers-and-clients) use the same Roam deployment. Reuse Roam Browser and Computer Use where supported, and Roam's machine and Pi Env facilities rather than building remote execution infrastructure. Browser profiles and credentials stay separate from personal knowledge. Record the host and workspace associated with remote results.
 
-- Browser tools act on an authorized browser profile through a standard automation interface. Browser sessions and credentials stay separate from memory and task reports.
-- Remote tool execution records the target host and workspace. Each host has its own access limits; the host running an operation may differ from the server retaining its conversation and task records.
-- The web interface and Telegram adapter submit messages to the existing runtime and query Activity and results. They use authenticated owner access, stable message IDs and explicit delivery destinations. They do not share service credentials with models or expose raw runtime storage to clients.
-- Deliverables are files with authorized references recorded alongside the originating task and evidence. Clients resolve these references under current access rules, including when the file is on a remote host. They must report an unavailable file instead of mistaking a saved path for a delivered artifact.
-
-No web transport, remote execution adapter or browser automation implementation is implied by this design.
+The owner uses the same assistant through Roam's supported web, desktop and mobile surfaces. Telegram requires a supported adapter to the same conversation. Deliverables resolve to authorized files on the correct machine; an inaccessible file is not a delivered artifact.
 
 ## Memory architecture
 
-The following design guides [Phase 4](phase.md#phase-4--personal-memory-and-learning). The storage and retrieval choices remain subject to the owner’s review before implementation.
+The following design guides [Phase 4](phase.md#phase-4--personal-memory-and-learning). The memory extension uses Roam's supported interfaces to read relevant conversation and task evidence and provide current knowledge to the model. Storage and retrieval choices remain subject to the owner’s review before implementation.
 
 Rill distinguishes three kinds of memory according to what they are used for, not according to how many databases the application runs.
 
@@ -130,7 +162,7 @@ Episodic memory is a kind of long-term memory. A dated account of a past project
 
 ## What persists
 
-Pi Durable saves conversations, attempts and receipts in the [shared runtime](#storage-and-ownership). Later memory work can refer to these records by ID and decide which information to retain as personal knowledge.
+Roam owns conversation and task records. Rill refers to supported record identifiers and retains only useful personal knowledge with provenance. The [existing terminal storage](#storage-and-ownership) is implementation evidence, not a second source of active runtime state.
 
 | Record | Purpose |
 |---|---|

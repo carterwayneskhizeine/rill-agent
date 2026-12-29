@@ -389,7 +389,7 @@ Batty's cron scheduler has the hard parts Rill's scheduled follow-up step needs:
 
 ### External agents and delegation
 
-Batty's `subagent` surface gives Rill a concrete comparison point for [MiniMax Code](../minimax-code/README.md) and [Hermes Agent](../hermes-agent/README.md): a primary conversation starts async workers, awaits or steers them, gets intermediate reports, and receives a verified or failed result. Batty's Antigravity adapter is a worked example of adapting an external CLI through ACP while keeping Pi Durable as the owner of generation, tool receipts, cancellation and persistence (`external-engine.ts`, `docs/runtime.md:37-49`). Rill's Phase 3 Step 4 should use the same split: the external agent is a turn runner with a bounded transcript; Rill remains the task owner and verifies file changes.
+Batty's `subagent` surface gives Rill a concrete comparison point for [MiniMax Code](../minimax-code/README.md) and [Hermes Agent](../hermes-agent/README.md): a primary conversation starts async workers, awaits or steers them, gets intermediate reports, and receives a verified or failed result. Batty's Antigravity adapter is a worked example of adapting an external CLI through ACP while keeping Pi Durable as the owner of generation, tool receipts, cancellation and persistence (`external-engine.ts`, `docs/runtime.md:37-49`). The same split is useful for Rill's [external agent integration](../../architecture.md#product-integrations): the external agent executes a bounded assignment, the application host retains task ownership, and Rill verifies file changes.
 
 ### Harness efficiency and context
 

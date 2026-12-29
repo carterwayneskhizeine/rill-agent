@@ -4,6 +4,8 @@ This page compares the Pi projects read for this survey. Each project note recor
 
 The survey covers the [Pi packages](../earendil-works/README.md), [Pi Durable](../pi-durable/README.md), [oh-my-pi](../oh-my-pi/README.md), [MiniMax Code](../minimax-code/README.md) and its [technical report](../minimax-code/technical-report.md), [harness-pi](../harness-pi/README.md), [Batty](../batty/README.md), [Prime Agent](../prime-agent/README.md), [GSD Pi](../gsd-pi/README.md), [Pi-Harness](../pi-harness/README.md), [pi-agent-harness](../pi-agent-harness/README.md), [Letta Code](../letta-code/README.md), [OpenClaw](../openclaw/README.md), [Orca](../orca/current-reading.md), [PI-Desktop](../pi-desktop/README.md), [EasyMint](../easymint/README.md), and [code-offline](../code-offline/README.md). The earlier [Hermes Agent](../hermes-agent/README.md) and [Alma](../alma/README.md) notes were extended with later readings rather than rewritten.
 
+The Rill stages and recommendations in this survey refer to the terminal-based roadmap at the time of the reading. For the current product host and implementation order, see [Pi Roam](../pi-roam/README.md) and the [roadmap](../../phase.md).
+
 ## 1. Classification and dependency graph
 
 The projects fall into six relationship shapes. A package import is not the same as a fork, and an external process is not the same as an in-process library.
