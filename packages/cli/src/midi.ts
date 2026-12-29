@@ -56,7 +56,7 @@ function run([command, ...args]: string[]) {
     throw new Error("Unsafe HOME: use an absolute home directory without links or .pi components");
   }
 
-  const prefix = join(home, ".local/share/rill-roam");
+  const prefix = join(home, ".local/share/rill-midi");
   const bin = join(prefix, "bin/pi-roam");
   const entry = join(prefix, "lib/node_modules/@earendil-works/pi-roam/dist/pi-roam.js");
   if (!lstatSync(bin, { throwIfNoEntry: false })) {

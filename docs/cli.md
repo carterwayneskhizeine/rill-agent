@@ -8,13 +8,13 @@ Install the [official npm application](https://www.npmjs.com/package/@earendil-w
 
 ```sh
 npm view @earendil-works/pi-roam version engines bin
-npm install -g --prefix "$HOME/.local/share/rill-roam" @earendil-works/pi-roam
+npm install -g --prefix "$HOME/.local/share/rill-midi" @earendil-works/pi-roam
 ./rill midi --version
 ./rill midi paths --json
 ./rill midi status
 ```
 
-The launcher selects `$HOME/.local/share/rill-roam/bin/pi-roam` and verifies its npm target. Use `./rill midi paths` for readable output. A stopped instance reports `not running` and exits with status 1.
+The launcher selects `$HOME/.local/share/rill-midi/bin/pi-roam` and verifies its npm target. Use `./rill midi paths` for readable output. A stopped instance reports `not running` and exits with status 1.
 
 `./rill midi start` requests a background server and `./rill midi server` runs it in the foreground. Both accept `--port N`. Use `./rill midi stop` or `./rill midi restart` with optional `--wait SECONDS`. Restart also accepts the port. Rill supplies the loopback address and [private profile](architecture.md#rill-data-directory). The [server acceptance step](phase.md#next-implementation--adopt-pi-roam-directly) covers live operation and discovery controls.
 

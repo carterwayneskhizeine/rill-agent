@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "rill midi "));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const prefix = join(home, ".local/share/rill-roam");
+  const prefix = join(home, ".local/share/rill-midi");
   const bin = join(prefix, "bin/pi-roam");
   const entry = join(prefix, "lib/node_modules/@earendil-works/pi-roam/dist/pi-roam.js");
   const data = join(home, ".rill/roam");
@@ -88,6 +88,6 @@ test("midi refuses profile overrides, linked directories, unknown profiles and c
   rmSync(join(data, "plugins"));
   writeFileSync(entry, '#!/usr/bin/env node\nconsole.log(\'{"data":"/other"}\')');
   assert.match(run("stop").stderr, /Unexpected Pi Roam paths/);
-  rmSync(join(home, ".local/share/rill-roam/bin/pi-roam"));
+  rmSync(join(home, ".local/share/rill-midi/bin/pi-roam"));
   assert.match(run("--version").stderr, /Install @earendil-works/);
 });
