@@ -79,7 +79,7 @@ test("chat starts with branded wide and narrow layouts, shows truthful state, an
   assert.match(details, /Model: deepseek\/deepseek-flash/);
   assert.match(details, /Reasoning: default \(supports low, high, max\)/);
   assert.match(details, /Context window \d+% left · input budget \d+% left/);
-  assert.match(details, /Session: new/);
+  assert.ok(sessionId(details));
   assert.match(details, /Suggestions: off/);
   assert.doesNotMatch(wide, /⎇|Full access/);
 
@@ -420,10 +420,10 @@ console.log('check-ok');
   assert.doesNotMatch(readOnly, /Write enabled|Bash allowed/);
   assert.match(readOnly, /Tool edit · Succeeded[\s\S]*Tool bash · Succeeded \(exit 0\)/);
   resumed.send("WRITE FILE");
-  await resumed.waitFor(/Tool write · Denied[\s\S]*A tool failed or was denied/);
+  await resumed.waitFor(/Tool write · Denied[\s\S]*A tool failed or its result is unknown[\s\S]*Ready/);
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
   resumed.send("DENIED BASH");
-  await resumed.waitFor(/Tool bash · Denied/);
+  await resumed.waitFor(/Tool bash · Denied[\s\S]*Ready/);
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
   const resumedRequests = run.requests().slice(beforeResume);
   assert.ok(resumedRequests.length >= 2);
@@ -440,13 +440,11 @@ test("chat shows failed checks and denied commands, and a provider failure after
   ]);
   await pane.waitFor(/Write enabled|Write\+Bash/);
   pane.send("BAD BASH");
-  const failed = await pane.waitFor(/Tool bash · Failed \(exit 7\)[\s\S]*A tool failed or was denied/);
-  assert.match(failed, /Ready/);
+  await pane.waitFor(/Tool bash · Failed \(exit 7\)[\s\S]*A tool failed or its result is unknown[\s\S]*Ready/);
   pane.send("DENIED BASH");
-  const denied = await pane.waitFor(/Tool bash · Denied[\s\S]*A tool failed or was denied/);
-  assert.match(denied, /Ready/);
+  await pane.waitFor(/Tool bash · Denied[\s\S]*A tool failed or its result is unknown[\s\S]*Ready/);
   pane.send("WRITE FILE");
-  await pane.waitFor(/Tool write · Succeeded/);
+  await pane.waitFor(/Tool write · Succeeded[\s\S]*Tool finished[\s\S]*Ready/);
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "written by chat\n");
   const before = run.requests().length;
   pane.send("PROVIDER ERROR");

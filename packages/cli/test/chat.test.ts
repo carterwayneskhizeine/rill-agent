@@ -186,7 +186,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   const pane = run.start("failures", ["--session", id, "--no-suggestions"]);
   await pane.waitFor(/Tool write · Succeeded/);
   pane.send("STALE WRITE");
-  await pane.waitFor(/Tool write · Denied[\s\S]*A tool failed or was denied[\s\S]*Ready/);
+  await pane.waitFor(/Tool write · Denied[\s\S]*A tool failed or its result is unknown[\s\S]*Ready/);
   await pane.status(/Turn tokens: 12/);
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "seeded");
   pane.send("FAIL READ");
@@ -215,7 +215,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   await competing.waitFor(/conversation already has a running turn[\s\S]*Ready/);
   assert.equal(run.requests().length, beforeBusy + 1);
   pane.keys("C-c");
-  await pane.waitFor(/Waiting in CANCEL CTRL[\s\S]*Turn cancelled\.[\s\S]*Ready/);
+  await pane.waitFor(/CANCEL CTRL[\s\S]*Turn cancelled\.[\s\S]*Ready/);
 
   pane.send("EXTERNAL ADVANCE");
   await pane.waitFor(/ACK EXTERNAL[\s\S]*Ready/);
@@ -262,6 +262,8 @@ test("chat restores terminal modes after an active termination signal or uncaugh
   const crashed = run.start("exception", ["--model", deepseek, "--no-suggestions"]);
   await crashed.waitFor(/Ready/);
   crashed.send("FATAL EXIT");
+  await crashed.waitFor(/Waiting in FATAL EXIT/);
+  crashed.signal("SIGUSR2");
   const fatal = await crashed.waitFor(/Terminal restored, exit 1/);
   assert.match(fatal, /Interactive terminal stopped unexpectedly/);
   assert.doesNotMatch(fatal, /synthetic terminal fault/);

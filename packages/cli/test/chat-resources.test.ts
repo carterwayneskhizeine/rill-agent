@@ -108,10 +108,10 @@ test("chat shows instructions and Skill sources, selects manually, refreshes edi
   const start = await pane.status(/Project instructions: AGENTS\.md loaded \(11 B\)[\s\S]*?Skills: 3/);
   assert.match(start, /Skills: 3/);
 
-  await pane.status(/Session: new/);
+  const initialId = sessionId(start);
   pane.keys("C-c");
   await pane.waitFor(/Ctrl\+C cancels a running turn\. Use \/exit to leave chat\./);
-  assert.match(pane.screen(), /Session: new/);
+  assert.equal(sessionId(pane.screen()), initialId);
   assert.match(pane.screen(), /Ready/);
 
   pane.send("/skills");
@@ -135,7 +135,7 @@ test("chat shows instructions and Skill sources, selects manually, refreshes edi
   assert.doesNotMatch(logged[0].system, /BODY_ALPHA|BODY_BETA|BODY_USER/);
   assert.doesNotMatch(pane.screen(), /Tool skill/);
   const firstId = sessionId(await pane.status(/Session: [1-9][0-9]*/));
-  assert.ok(firstId);
+  assert.equal(firstId, initialId);
 
   writeFileSync(join(run.workspace, "AGENTS.md"), "RULE_BETA_UPDATED\n");
   addSkill(join(run.workspace, ".agents", "skills", "gamma"), {
@@ -170,7 +170,7 @@ test("chat shows instructions and Skill sources, selects manually, refreshes edi
 
   rmSync(join(run.workspace, ".agents", "skills", "beta"), { recursive: true, force: true });
   pane.send("AFTER DELETE");
-  await pane.waitFor(/Skill "beta" is not available/);
+  await pane.waitFor(/The selected Skill is unavailable/);
   await pane.waitFor(/Ready/);
   pane.keys("C-u");
   await waitUntil(() => /› Ask Rill anything/.test(pane.screen()) ? true : undefined, "Draft restored after rejection cleared");
@@ -357,10 +357,10 @@ test("chat shows the context budget when a long selected Skill does not fit", { 
   await pane.status(/Selected Skill: long-skill/);
   await pane.waitFor(/Context 0% left/);
   pane.send("hi");
-  await pane.waitFor(/Context exceeds the input budget/);
-  await pane.waitFor(/Ready/);
+  await pane.waitFor(/Context exceeds the input budget[\s\S]*Ready[\s\S]*› hi/);
   const count = run.requests().length;
   assert.equal(count, 0);
+  pane.keys("C-u");
   pane.send("/new");
   await pane.status(/Session: new/);
   await pane.waitFor(/Context [1-9]\d*% left/);

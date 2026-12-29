@@ -186,8 +186,8 @@ test("plain terminals show user text without a colored band", { skip: !hasTmux }
   for (const [name, flag] of [["plain", "NO_COLOR=1"], ["dumb", "TERM=dumb"]]) {
     const pane = run.start(name, ["--no-suggestions"], run.otherCwd, ["env", flag]);
     await pane.waitFor(/Ready/);
-    pane.send("plain 中文");
-    await pane.waitFor(/│ plain 中文[\s\S]*ACK plain/);
+    pane.send(name + " 中文");
+    await pane.waitFor(new RegExp(`│ ${name} 中文[\\s\\S]*ACK ${name}[\\s\\S]*Ready`));
     assert.doesNotMatch(pane.styled(), /107m/);
     pane.send("/exit");
     await pane.waitFor(/Terminal restored, exit 0/);

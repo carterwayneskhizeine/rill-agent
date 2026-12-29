@@ -31,9 +31,14 @@ export interface TurnMetrics {
   toolCalls?: number;
 }
 
-// Keep original tool output for local history and the TUI. Only the current
-// turn may send loaded Skill text to the model; preserve historical call pairs.
 export function historicalMessage(message: ConversationMessage): ConversationMessage {
+  // An output limit can leave valid-looking arguments for a call that never ran.
+  // Keep these fragments out of projections that pair calls with tool results.
+  if (message.role === "assistant" && message.stopReason === "length" &&
+      message.content.some(part => part.type === "toolCall")) {
+    return { ...message, content: message.content.filter(part => part.type !== "toolCall") };
+  }
+  // Keep local tool output and call pairs, but send Skill bodies only during the current turn.
   if (message.role !== "toolResult") return message;
   const text = message.toolName === "history" ? "Earlier history lookup omitted." :
     message.toolName === "skill" && !message.isError

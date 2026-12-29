@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import {
-  contentText, createInitialSystemMessage, getCurrentTools, getSupportedThinkingLevels, toToolDeclaration, type Message, type AssistantMessage, type UserMessage,
+  contentText, createInitialSystemMessage, getCurrentTools, getSupportedThinkingLevels, toToolDeclaration, type Message, type AssistantMessage, type Tool, type UserMessage,
 } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import {
@@ -12,7 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 import { estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { compile } from "@earendil-works/pi-schema";
 import { randomUUID } from "node:crypto";
-import type { JsonValue } from "@earendil-works/chord/json";
+import type { JsonRepresentation, JsonValue } from "@earendil-works/chord/json";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { credential } from "../../ai/src/auth.ts";
 import { toTokenUsage, type TokenUsage } from "../../ai/src/model.ts";
@@ -35,6 +35,13 @@ export const Location = defineDoc<{ cwd: string; workspace: string | null; role:
   kind: "rill.location", version: 1, scope: "conversation", history: "latest", fork: "initial", checkpointWhen: () => true, initial: () => ({ cwd: "", workspace: null, role: "chat", created: 0 }),
 });
 
+// Durable's usage ledger includes summary calls, which have no assistant entry.
+// Retain their attribution to the latest turn so /status can restore its totals.
+const SummaryUsage = defineDoc<{ entry: number; calls: number; usage: JsonRepresentation<TokenUsage> | null }>({
+  kind: "rill.summary-usage", version: 1, scope: "conversation", history: "latest", fork: "initial",
+  checkpointWhen: () => true, initial: () => ({ entry: 0, calls: 0, usage: null }),
+});
+
 // Each conversation has one current permission scope, even with several clients.
 // The keys and tool instances exist only for the lifetime of the requesting client.
 export type TurnOptions = SessionLocation & {
@@ -53,6 +60,7 @@ type Active = {
   key: string; systemPrompt: string; maxCalls?: number; halt?: string; limit?: number; emit: (event: TurnEvent) => void; signal: AbortSignal;
   report: Pick<TurnReport, "modelCalls" | "toolCalls" | "toolResults" | "usage" | "context" | "compaction">;
   lastReason?: AssistantMessage["stopReason"];
+  beforeCompaction?: number;
 };
 type Emit = Active["emit"];
 
@@ -76,6 +84,11 @@ function sameLocation(saved: { cwd: string; workspace: string | null }, location
 function safeHistory(messages: readonly Message[], includeCurrent: boolean) {
   const boundary = includeCurrent ? Math.max(0, messages.findLastIndex(m => m.role === "user")) : messages.length;
   return messages.map((message, index) => index >= boundary || message.role === "system" ? message : historicalMessage(message));
+}
+
+function modelContext(prompt: string, tools: readonly Tool[], history: readonly Message[]) {
+  return [createInitialSystemMessage(prompt, [...tools])!,
+    ...safeHistory(history, true).filter(message => message.role !== "system")];
 }
 
 const providerFailure = "Model request failed. Check credentials, connectivity and provider availability.";
@@ -112,8 +125,7 @@ export async function openConversations(storage: Storage, registry = createRegis
       current.halt ??= "Call limit reached.";
       throw new Error(current.halt);
     }
-    const system = createInitialSystemMessage(current.systemPrompt, getCurrentTools(request.messages));
-    const messages = [system!, ...safeHistory(request.messages, true).filter(m => m.role !== "system")];
+    const messages = modelContext(current.systemPrompt, getCurrentTools(request.messages), request.messages);
     const budget = contextSnapshot(messages, model.contextWindow, model.maxTokens, current.limit);
     current.report.context ??= { ...budget.limits, estimates: [] };
     current.report.context.estimates.push(budget.tokens);
@@ -145,7 +157,7 @@ export async function openConversations(storage: Storage, registry = createRegis
           const message = event.type === "done" ? event.message : event.error;
           current.lastReason = message.stopReason;
           addUsage(current, toTokenUsage(message.usage));
-          current.emit({ type: "reply_end", message });
+          current.emit({ type: "reply_end", message: { ...message, thinkingLevel: options?.reasoning ?? message.thinkingLevel } });
         }
         yield event;
       }
@@ -154,7 +166,9 @@ export async function openConversations(storage: Storage, registry = createRegis
   };
   models.completeSimple = async (model, request, options) => {
     const current = active.get(options?.sessionId ?? "");
-    if (!current || current.signal.aborted) throw new Error("Compaction needs current launch permissions.");
+    if (!current || current.signal.aborted || current.beforeCompaction === undefined) {
+      throw new Error("Compaction needs current launch permissions.");
+    }
     if (current.maxCalls !== undefined && current.report.modelCalls >= current.maxCalls) {
       current.halt = "Call limit reached.";
       throw new Error(current.halt);
@@ -162,8 +176,9 @@ export async function openConversations(storage: Storage, registry = createRegis
     const messages = safeHistory(request.messages, false);
     const budget = contextSnapshot(messages, model.contextWindow, model.maxTokens, current.limit);
     if (budget.tokens > budget.limits.inputLimit) throw new Error("The summary exceeds the configured context window.");
-    const report = { tokensBefore: budget.tokens, modelCalls: (current.report.compaction?.modelCalls ?? 0) + 1,
-      outputLimit: budget.limits.outputLimit };
+    const report = { tokensBefore: current.beforeCompaction,
+      modelCalls: (current.report.compaction?.modelCalls ?? 0) + 1,
+      inputTokens: budget.tokens, outputLimit: budget.limits.outputLimit, usage: current.report.compaction?.usage };
     current.report.compaction = report;
     current.emit({ type: "compaction", status: "running", report });
     current.report.modelCalls++;
@@ -173,7 +188,9 @@ export async function openConversations(storage: Storage, registry = createRegis
       const message = await stream(model, { ...request, messages }, {
         ...options, apiKey: current.key, maxTokens: budget.limits.outputLimit, maxRetries: 0,
       }).result();
-      addUsage(current, toTokenUsage(message.usage));
+      const usage = toTokenUsage(message.usage);
+      report.usage = sumUsage(report.usage, usage);
+      addUsage(current, usage);
       if (message.stopReason !== "stop") current.emit({ type: "compaction", status: "error", report });
       return message.stopReason === "error" ? safeError(message) : message;
     } catch (error) {
@@ -194,21 +211,25 @@ export async function openConversations(storage: Storage, registry = createRegis
     const summary = history.head?.kind === CompactionEntry.kind
       ? history.head.model?.flatMap(m => m.role === "user" ? [contentText(m.content)] : []).join("\n")
       : undefined;
-    const messages = history.entries.filter(entry => entry.id !== history.head?.id || entry.kind !== CompactionEntry.kind)
+    const entries = history.entries.filter(entry => entry.id !== history.head?.id || entry.kind !== CompactionEntry.kind);
+    const messages = entries
       .flatMap(entry => entry.model ?? []).filter(m => m.role !== "system");
     const start = messages.findLastIndex(message => message.role === "user");
     const turn = start < 0 ? [] : messages.slice(start);
     const replies = turn.filter(message => message.role === "assistant");
     const results = turn.filter(message => message.role === "toolResult");
+    const input = entries.findLast(entry => entry.model?.some(message => message.role === "user"));
+    const savedSummary = input && await harness.snapshot(SummaryUsage, conversation.id, ctx);
+    const summaryUsage = savedSummary && savedSummary.entry === input?.id ? savedSummary : undefined;
     const usage = replies.reduce<TokenUsage | undefined>((total, reply) =>
-      sumUsage(total, toTokenUsage(reply.usage)), undefined);
+      sumUsage(total, toTokenUsage(reply.usage)), summaryUsage?.usage ?? undefined);
     const live = await harness.snapshot(LiveDoc, conversation.id, ctx);
     const reason = live?.run ? undefined : live?.runFailure?.reason === "aborted" ? "aborted" :
       live?.runFailure || results.some(result => result.isError) ? "error" : replies.at(-1)?.stopReason;
     return {
       id: String(conversation.id), revision: String(history.entries.at(-1)?.id ?? 0),
       savedModel: agent.model && `${agent.model.provider}/${agent.model.modelId}`, messages, summary,
-      usage, reason, modelCalls: replies.length || undefined,
+      usage, reason, modelCalls: (replies.length + (summaryUsage?.calls ?? 0)) || undefined,
       toolCalls: turn.length ? results.filter(result => !result.isError).length : undefined,
       elapsedMs: turn.length > 1 ? turn.at(-1)!.timestamp - turn[0].timestamp : undefined,
     };
@@ -378,13 +399,22 @@ export async function openConversations(storage: Storage, registry = createRegis
       const current = run;
       const context = await conversation.context(ctx);
       const user: UserMessage = { role: "user", content: request.prompt, timestamp: Date.now() };
-      const system = createInitialSystemMessage(current.systemPrompt, tools.map(toToolDeclaration))!;
+      const declarations = tools.map(toToolDeclaration);
+      const system = createInitialSystemMessage(current.systemPrompt, declarations)!;
       const input = contextSnapshot([system, user], selected.contextWindow, selected.maxTokens, request.windowLimit);
       const limits = input.limits;
       const earlier = safeHistory(context.messages, false).filter(message => message.role !== "system");
       const projected = contextSnapshot([system, ...earlier, user], selected.contextWindow, selected.maxTokens, request.windowLimit);
       if (limits.outputLimit < 1 || input.tokens > limits.inputLimit) {
-        throw new Error("The current prompt and tools exceed the configured context window.");
+        await mcp?.close();
+        mcp = undefined;
+        const report: TurnReport = { ...current.report, reason: "error", model, turn,
+          error: "Context exceeds the input budget for the current prompt and tools.",
+          elapsedMs: Math.round(performance.now() - started),
+          context: { ...limits, estimates: [input.tokens] },
+          resources: resourceSummary(resources, skill?.name), ...(status ? { mcp: status } : {}) };
+        emit({ type: "finish", report });
+        return report;
       }
       // Durable's normal threshold uses provider-reported usage when available.
       // A local estimate over the configured limit also requests a native cut.
@@ -413,12 +443,15 @@ export async function openConversations(storage: Storage, registry = createRegis
             }
           },
           afterResponse(message) {
+            const calls = message.content.filter(part => part.type === "toolCall");
+            if (message.stopReason === "length" && calls.length) current.halt = "Incomplete tool request.";
             if (message.stopReason !== "toolUse") return;
             batchFailed = false;
             block = undefined;
-            const calls = message.content.filter(part => part.type === "toolCall");
-            if (!calls.length || calls.some(call => call.argumentsError || !call.id)) {
+            if (!calls.length || calls.some(call => !call.id)) {
               block = current.halt = "Incomplete tool request.";
+            } else if (calls.some(call => call.argumentsError)) {
+              block = current.halt = "Invalid tool arguments. Check the tool schema.";
             }
             for (const call of calls) {
               const validator = validators.get(call.name);
@@ -445,6 +478,9 @@ export async function openConversations(storage: Storage, registry = createRegis
           async beforeCompact(compaction, api, context) {
             const live = await api.snapshot(LiveDoc, api.conversationId, context);
             if (live?.run?.first !== undefined && compaction.firstKept > live.run.first) return { kind: "decline" };
+            const history = await conversation.context(context);
+            current.beforeCompaction = contextSnapshot(modelContext(current.systemPrompt, declarations, history.messages),
+              selected.contextWindow, selected.maxTokens, current.limit).tokens;
           },
         }), hook(ToolTask, {
           beforeTool() {
@@ -539,6 +575,13 @@ export async function openConversations(storage: Storage, registry = createRegis
         await conversation.submit({ type: "write", entry: {
           kind: "rill.context", edits: [{ target: result.entry, action: "omit" }],
         } }, ctx);
+      }
+      if (result.type === "input" && result.entry !== undefined && current.report.compaction) {
+        const { entry } = result;
+        const { modelCalls: calls, usage } = current.report.compaction;
+        await conversation.commit(async tx => {
+          Object.assign(await tx.doc(SummaryUsage, conversation.id), { entry, calls, usage: usage ?? null });
+        }, ctx);
       }
       await mcp?.close();
       mcp = undefined;

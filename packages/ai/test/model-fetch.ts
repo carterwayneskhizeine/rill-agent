@@ -36,7 +36,7 @@ const scripts: Record<string, { name: string; args: object; result: RegExp }[][]
   ]],
   unauthorized: [[
     { name: "bash", args: { command: "echo ok; echo more" }, result: /Denied/ },
-    { ...write, result: /Skipped/ },
+    { ...write, result: /An earlier tool in this batch failed/ },
   ]],
   partialWrite: [[write]],
   denied: [[{ ...write, result: /Denied/ }]],
@@ -47,7 +47,7 @@ const scripts: Record<string, { name: string; args: object; result: RegExp }[][]
   ]],
   failed: [[
     { name: "bash", args: { command: "exit 7" }, result: /exited with code 7/ },
-    { ...write, result: /Skipped/ },
+    { ...write, result: /An earlier tool in this batch failed/ },
   ]],
 };
 globalThis.fetch = async (url, init) => {

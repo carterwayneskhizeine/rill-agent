@@ -59,9 +59,9 @@ globalThis.fetch = async (url, init) => {
         if (closed) return;
         try { controller.error(reason); } catch { closed = true; }
       }
-      function tool(name: string, args: object) {
+      function tool(name: string, args: object, stop = "tool_calls") {
         chunk({ role: "assistant", tool_calls: [{ index: 0, type: "function", id,
-          function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+          function: { name, arguments: JSON.stringify(args) } }] }, stop);
         finish();
       }
       function hang(text: string) {
@@ -81,6 +81,10 @@ globalThis.fetch = async (url, init) => {
         return;
       }
       const calls = toolCallsIn(body.messages);
+      if (prompt === "TRUNCATED WRITE") {
+        tool("write", { path: "out.txt", content: "must not write\n" }, "length");
+        return;
+      }
       if (prompt.startsWith("MCP")) {
         if (last?.role !== "user") finish("MCP_DONE");
         else if (prompt === "MCP WAIT") tool("mcp__demo__wait", {});

@@ -21,3 +21,7 @@ The [live request test](../packages/cli/test/thinking.live.ts) checks both the o
 ## Lesson
 
 Compare the actual provider request, the events that reach the view and the saved message. A footer setting alone cannot verify any of the three.
+
+## Shared Durable runtime recurrence
+
+On 2026-12-29, the scripted provider received `reasoning_effort=high` on `f4d3fa2` and returned an answer without thinking text. Chat omitted the notice because Pi Durable adds the recorded thinking level after Rill sends the final provider event to the terminal. Rill now includes the request's thinking setting in that event. The [provider test](../packages/cli/test/providers.test.ts) checks both the request field and the notice. The [chat stream test](../packages/cli/test/chat.test.ts) separately checks visible thinking, tool details and replay.

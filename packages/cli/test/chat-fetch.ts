@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+if (process.argv[1]?.endsWith("/chat.ts")) {
+  process.once("SIGUSR2", () => { throw new Error("synthetic terminal fault"); });
+}
+
 let requests = 0;
 const usage = { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 };
 const suggestionUsage = { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 };
@@ -127,7 +131,6 @@ globalThis.fetch = async (url, init) => {
         request.signal.addEventListener("abort", () => {
           setTimeout(() => fail(request.signal.reason), 225);
         }, { once: true });
-        if (prompt === "FATAL EXIT") setTimeout(() => { throw new Error("synthetic terminal fault"); }, 150);
       } else if (last?.role === "tool") {
         const pair = messages.at(-2).tool_calls[0];
         assert.equal(last.tool_call_id, pair.id);

@@ -431,6 +431,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
           break;
         case "finish": {
           view.settle();
+          if (!started && event.report.reason === "error") view.restoreDraft(prompt);
           if (event.session) {
             session = event.session;
             override = undefined;

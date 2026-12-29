@@ -127,9 +127,9 @@ Older tasks remain in `~/.rill/tasks`. The task list identifies their original p
 
 Before each reply, including after a tool batch, Rill estimates the tokens for the current instructions, tool declarations, active history and entire current turn. The estimate includes the complete [main conversation prompt](#main-conversation-prompt). The selected model supplies the window and maximum output size. Set `RILL_CONTEXT_WINDOW` to a positive integer to lower the window for one invocation. A higher value cannot enlarge the model's window.
 
-Rill reserves up to a quarter of the window for the reply, capped by the model's output limit, and another 10% for estimation error. Provider token counts can differ from estimates. The terminal report includes input estimates and any compaction request.
+Rill reserves up to a quarter of the window for the reply, capped by the model's output limit, and another 10% for estimation error. Provider token counts can differ from estimates. The terminal report records the estimated reply context before and after compaction and the estimated input for the separate summary request.
 
-Pi Durable selects an earlier range, generates a summary and keeps the original entries. Rill protects the current turn from that cut and checks the request budget before sending a summary or reply. Compaction counts toward model call and token usage. The summary can omit details or contain errors. Check the original evidence before relying on a claim.
+Pi Durable selects an earlier range, generates a summary and keeps the original entries. Rill protects the current turn from that cut and checks the request budget before sending a summary or reply. The turn's usage includes summary calls and remains visible after reopening the conversation. The summary can omit details or contain errors. Check the original evidence before relying on a claim.
 
 For an experimental lookup, start a process with `RILL_HISTORY=1` and resume a session that already has a summary. The model can use `history` to search past user text by case-sensitive keyword or read a page by entry ID. The setting applies throughout that process. Leave it unset for ordinary work. The tool cannot open a path, choose another session, read Skill results or grant permissions.
 

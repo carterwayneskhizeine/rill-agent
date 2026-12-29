@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { connectMcp, readMcpConfig } from "../../agent/src/mcp.ts";
 import { deepseek, hasTmux, launcher, terminal } from "./chat-pty.ts";
 import { fixture, records } from "./mcp-fixture.ts";
+import { storedEntries } from "./runtime-records.ts";
 
 const env = {
   NODE_OPTIONS: "--import=" + new URL("./resources-fetch.ts", import.meta.url).href,
@@ -133,23 +134,32 @@ test("MCP bounds output and returns errors and links as tool data", t => {
 test("MCP tools and results both count against the input budget", t => {
   const { home, run, requests } = setup(t);
   fixture(home, "large");
-  run("MCP", 1, [], true, "730");
+  const narrow = run("MCP", 1, ["--new-session"], true, "1120");
+  assert.equal(narrow.modelCalls, 0);
+  assert.ok(narrow.context.estimates[0] > narrow.context.inputLimit);
   assert.equal(requests().length, 0);
-  run("PLAIN", 0, [], false, "730");
-  run("MCP", 1, [], true, "2400");
-  assert.equal(requests().length, 2);
+  const plain = run("PLAIN", 0, ["--new-session"], false, "1120");
+  assert.ok(plain.context.estimates[0] <= plain.context.inputLimit);
+  const large = run("MCP", 1, ["--new-session"], true, "2600");
+  assert.deepEqual(requests().map(request => request.kind), ["turn", "turn"]);
+  assert.equal(large.modelCalls, 1);
+  assert.equal(large.toolCalls, 1);
+  const [initial, withResult] = large.context.estimates;
+  assert.ok(initial <= large.context.inputLimit && withResult > large.context.inputLimit);
   assert.equal(records(home).filter(e => e.call).length, 1);
 });
 
 test("MCP never retries after timeout, protocol failure or losing a completed effect", t => {
   const { home, run, requests } = setup(t);
-  for (const mode of ["rpc", "malformed", "hang", "lost"]) {
+  for (const [index, mode] of ["rpc", "malformed", "hang", "lost"].entries()) {
     fixture(home, mode);
     const report = run("MCP", 1, ["--new-session"]);
-    assert.match(report.error, /Outcome unknown/);
+    assert.equal(report.error, "An MCP call may have run without returning a result.");
+    assert.equal(records(home).filter(e => e.call).length, index + 1);
+    assert.match(JSON.stringify(storedEntries(home, report.sessionId)),
+      mode === "hang" ? /timed out\. Outcome unknown/ : /connection or protocol failure\. Outcome unknown/);
     assert.equal(report.modelCalls, 1);
     assert.equal(report.toolResults[0].status, "error");
-    if (mode === "hang") assert.match(report.error, /timed out/);
     if (mode === "lost") {
       run("PLAIN", 0, ["--session", report.sessionId], false);
       assert.match(JSON.stringify(requests().at(-1).messages), /Outcome unknown/);
@@ -172,9 +182,10 @@ test("chat shows MCP scope, cancellation, recovery and session switches", { skip
   for (let i = 0; i < 100 && !records(ui.home).some(e => e.call === "wait"); i++) await delay(25);
   assert.ok(records(ui.home).some(e => e.call === "wait"));
   pane.keys("C-c");
-  await pane.waitFor(/Turn cancelled.[\s\S]*Outcome unknown/);
+  await pane.waitFor(/Tool mcp__demo__wait · Outcome unknown[\s\S]*Turn cancelled\.[\s\S]*Ready/);
   await pane.status(/closed · 2 tool/);
   stopped(ui.home);
+  assert.equal(records(ui.home).filter(e => e.call === "wait").length, 1);
   pane.send("MCP");
   const output = await pane.waitFor(/mcp__demo__lookup · Succeeded[\s\S]*MCP_DONE[\s\S]*Ready/);
   assert.match(output, /demo\/lookup.*"parcel":"P7"[\s\S]*LIME-831/);

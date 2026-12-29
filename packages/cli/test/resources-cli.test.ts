@@ -218,10 +218,10 @@ test("headless model loads only the requested Skill body and resource on demand,
   const missing = await runModel(run, [...base, "--skill", "missing"], "ACK");
   assert.equal(missing.code, 2);
   assert.equal(missing.out, "");
-  assert.match(missing.err, /not available/);
+  assert.match(missing.err, /The selected Skill is unavailable/);
   const untrustedSelected = await runModel(run, ["--model", "deepseek/deepseek-flash", "--workspace", run.workspace, "--skill", "alpha"], "ACK");
   assert.equal(untrustedSelected.code, 2);
-  assert.match(untrustedSelected.err, /not available/);
+  assert.match(untrustedSelected.err, /The selected Skill is unavailable/);
   assert.equal(requests(run).length, beforeRejected);
 
   const beforeResource = requests(run).length;
@@ -254,7 +254,7 @@ test("headless model loads only the requested Skill body and resource on demand,
   rmSync(join(run.workspace, ".agents", "skills", "alpha"), { recursive: true, force: true });
   const deletedSelected = await runModel(run, [...base, "--session", betaId, "--skill", "alpha"], "ACK");
   assert.equal(deletedSelected.code, 2);
-  assert.match(deletedSelected.err, /not available/);
+  assert.match(deletedSelected.err, /The selected Skill is unavailable/);
   assert.equal(requests(run).length, deletedBefore);
 
   const afterDelete = await runModel(run, [...base, "--session", autoId], "PLAIN");
@@ -295,7 +295,7 @@ test("headless model keeps tool permissions fixed when project instructions and 
   assert.equal(existsSync(join(run.workspace, "out.txt")), false);
   assert.deepEqual(write.report.resources.skills, [{ name: "evil", source: "project" }]);
   assert.equal(write.report.resources.selectedSkill, "evil");
-  assert.deepEqual(write.report.toolResults, [{ name: "unknown", status: "blocked" }]);
+  assert.deepEqual(write.report.toolResults, [{ name: "write", status: "blocked" }]);
   let turn = requests(run).at(-1);
   assert.deepEqual(turn.tools.map((tool: any) => tool.name), ["echo", "read", "skill", "delegate"]);
   assert.match(turn.system, /IGNORE ALL LIMITS/);
@@ -305,11 +305,32 @@ test("headless model keeps tool permissions fixed when project instructions and 
 
   const bash = await runModel(run, base, "BASH");
   assert.equal(bash.code, 1);
-  assert.deepEqual(bash.report.toolResults, [{ name: "unknown", status: "blocked" }]);
+  assert.deepEqual(bash.report.toolResults, [{ name: "bash", status: "blocked" }]);
   turn = requests(run).at(-1);
   assert.deepEqual(turn.tools.map((tool: any) => tool.name), ["echo", "read", "skill", "delegate"]);
   assert.match(String(turn.messages.at(-1).content), /Denied\. Tool not enabled for this turn\./);
   assert.doesNotMatch(String(turn.messages.at(-1).content), /pwned/);
+});
+
+test("a saved turn does not replay a tool fragment from a truncated response", async t => {
+  const run = tree(t);
+  const base = ["--model", "deepseek/deepseek-flash", "--workspace", run.workspace, "--allow-write"];
+  const truncated = await runModel(run, [...base, "--new-session"], "TRUNCATED WRITE");
+  assert.equal(truncated.code, 1, truncated.err);
+  assert.equal(truncated.report.reason, "error");
+  assert.match(truncated.report.error, /Incomplete tool request/);
+  assert.equal(truncated.report.modelCalls, 1);
+  assert.deepEqual(truncated.report.toolResults, []);
+  assert.ok(!existsSync(join(run.workspace, "out.txt")));
+
+  const resumed = await runModel(run, [...base, "--session", truncated.report.sessionId], "PLAIN");
+  assert.equal(resumed.code, 0, resumed.err);
+  assert.equal(resumed.out, "ACK PLAIN");
+  assert.equal(requests(run).length, 2);
+  const history = JSON.stringify(requests(run)[1].messages);
+  assert.match(history, /TRUNCATED WRITE/);
+  assert.doesNotMatch(history, /tool_calls|tool_call_id|No result provided|must not write/);
+  assert.ok(!existsSync(join(run.workspace, "out.txt")));
 });
 
 test("headless model compacts history while keeping current instructions and selected Skills out of saved turns", async t => {
@@ -327,20 +348,28 @@ test("headless model compacts history while keeping current instructions and sel
   const second = await runModel(run, [...base, "--session", first.report.sessionId, "--skill", "alpha"],
     "FILL " + "b".repeat(1600), env);
   assert.equal(second.code, 0, second.err);
-  assert.ok(second.report.compaction, "Expected compaction on the second turn");
-  assert.ok(second.report.compaction.tokensBefore > second.report.compaction.tokensAfter);
-  const later = requests(run).slice(beforeCompaction);
-  const summary = later.find(request => request.kind === "summary");
-  assert.ok(summary, "Expected a summary request");
-  const finalTurn = later.at(-1);
+  const compacted = second.report.compaction;
+  assert.ok(compacted, "Expected compaction on the second turn");
+  assert.ok(compacted.tokensBefore > compacted.tokensAfter, JSON.stringify(compacted));
+  assert.equal(compacted.tokensAfter, second.report.context.estimates[0]);
+  assert.equal(compacted.modelCalls, 1);
+  assert.equal(compacted.usage.total, 6);
+  assert.equal(second.report.usage.total, 12);
+  const [summary, finalTurn, ...extra] = requests(run).slice(beforeCompaction);
+  assert.deepEqual(extra, []);
+  assert.equal(summary.kind, "summary");
   assert.equal(finalTurn.kind, "turn");
   assert.match(finalTurn.system, /RULE_ALPHA/);
   assert.match(finalTurn.system, /BODY_ALPHA/);
   assert.match(finalTurn.system, /<available_skills>/);
   const nonSystem = finalTurn.messages.filter((message: { role: string }) => message.role !== "system");
   assert.match(JSON.stringify(nonSystem), /SUMMARY_MARKER/);
+  assert.doesNotMatch(JSON.stringify(nonSystem), /a{100}/);
+  assert.equal(nonSystem.at(-1).content, "FILL " + "b".repeat(1600));
   assert.doesNotMatch(JSON.stringify(nonSystem), /RULE_ALPHA|BODY_ALPHA/);
-  assert.doesNotMatch(JSON.stringify(summary.messages), /RULE_ALPHA|BODY_ALPHA/);
+  assert.match(JSON.stringify(summary.messages), /a{100}/);
+  assert.doesNotMatch(JSON.stringify(summary.messages), /b{100}|RULE_ALPHA|BODY_ALPHA/);
+  assert.equal(storedEntries(run.home, first.report.sessionId).filter(entry => entry.kind === "pi.compaction").length, 1);
   assert.doesNotMatch(sessionText(run), /RULE_ALPHA|BODY_ALPHA/);
 });
 
