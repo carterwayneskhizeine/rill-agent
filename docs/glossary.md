@@ -11,6 +11,7 @@
 | Session | A conversation with the assistant. |
 | Task | A requested outcome and the work needed to reach it. |
 | Workline | A named group of background tasks in the existing Rill terminal. |
+| Midi Rill | Rill's always-on personal assistant application built on Pi Roam, distinct from the maintained Rill CLI. |
 | Attempt | One execution of a saved task. Recovery can verify an earlier attempt without starting another. |
 | Activity | The view for checking [current and past tasks](behavior.md#activity). |
 | Memory | Information available for use during a task or retained for future tasks. See [memory architecture](architecture.md#memory-architecture) for working, long-term, and episodic memory. |

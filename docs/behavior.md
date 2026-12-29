@@ -1,6 +1,6 @@
 # Assistant behavior
 
-The behavior below describes the intended Roam-based personal assistant. The existing terminal implements the [independent harness](phase.md#harness-steps), [saved and background tasks](cli.md#saved-tasks), and [worklines](cli.md#worklines). Planned capabilities and their status are listed in the [roadmap](phase.md#product-capabilities).
+The behavior below describes Rill across its terminal and Roam interfaces. The terminal implements the [independent harness](phase.md#harness-steps), [saved and background tasks](cli.md#saved-tasks), and [worklines](cli.md#worklines). Planned capabilities and their status are listed in the [roadmap](phase.md#product-capabilities).
 
 ## Memory and preferences
 

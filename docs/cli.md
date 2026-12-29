@@ -1,6 +1,6 @@
 # Rill terminal
 
-This guide documents the existing terminal application and its saved records. The [product roadmap](phase.md) adopts Pi Roam as the next application host; this guide does not describe the Roam interface.
+This guide documents Rill CLI and its saved records. The [global terminal command](phase.md#global-terminal-command-planned) is planned; the commands below describe the current implementation. Midi Rill is the complementary Pi Roam-based application, with its own management command and interface.
 
 ## Independent terminal
 

@@ -1,15 +1,19 @@
 # Architecture
 
-Rill is a personal assistant for one owner, built on the self-hosted Pi Roam application. The [roadmap](phase.md) separates upcoming product work from the existing terminal implementation. The [terminal guide](cli.md) describes the latter.
+Rill is a personal assistant for one owner with two maintained products: Rill CLI, a customized Pi-based terminal, and Midi Rill, a self-hosted application based on Pi Roam. The [roadmap](phase.md) describes their development; the [terminal guide](cli.md) describes the current CLI.
 
 ## Target architecture
 
-Roam is the application host and authority for conversations, generation, tool execution, tasks, persistence, transport and client state. It uses Pi Durable and Chord. Rill uses its supported extension interfaces, rather than running a separate assistant daemon or maintaining separate copies of Roam state.
+The terminal uses Pi libraries and its existing local runtime for project work. Roam is the host and authority for conversations, generation, tools, tasks, persistence, transport and client state created within Roam. It uses Pi Durable and Chord. Rill extends both interfaces without copying upstream mechanisms or creating a second copy of Roam state. The terminal does not require a running Roam server. Each host owns its own runtime records; common Rill identity, preferences and personal knowledge are shared through supported interfaces, not by having two processes modify the same runtime database.
 
 ```mermaid
 flowchart TD
-    Owner[Owner] --> Clients[Roam web and supported clients]
-    Clients --> Roam[Self-hosted Pi Roam server]
+    Owner[Owner] --> CLI[Rill CLI]
+    CLI --> Local[Pi-based terminal runtime]
+    Local --> LocalStore[(Terminal runtime records)]
+    Local --> Rill
+    Owner --> Clients[Roam web and supported clients]
+    Clients --> Roam[Midi Rill - self-hosted Pi Roam]
     Telegram[Telegram adapter] --> Roam
     Roam --> Durable[Pi Durable and Chord]
     Roam --> Plugins[Roam plugins and tools]
@@ -18,13 +22,15 @@ flowchart TD
     Plugins --> Rill[Rill identity, personal memory and learning]
     Rill --> Knowledge[(Owner-controlled personal knowledge)]
     Rill --> Work[External agents and personal workflows]
+    Local <-->|Supported interfaces| Bridge[Cross-interface handoff]
+    Bridge <--> Plugins
     Durable --> Store[(Roam runtime records)]
 ```
 
 | Responsibility | Owner |
 |---|---|
-| Conversation, context, model and tools | Roam and its Pi libraries |
-| Background work, coordination and schedules | Roam with Coordinator and Automation |
+| Conversation, context, model and tools | Each host: existing Pi-based terminal runtime or Roam and its Pi libraries |
+| Background work, coordination and schedules | Terminal runtime for its existing tasks; Roam with Coordinator and Automation for Roam work |
 | Browser, machines, files and clients | Roam and supported plugins |
 | Assistant identity, preferences, personal knowledge and automatic learning | Rill extensions and owner-controlled records |
 | Task-specific procedures, verification, external agent integration and useful follow-up rules | Rill where existing Roam mechanisms do not supply the behavior |
@@ -33,17 +39,17 @@ Use the documented plugin APIs and maintained packages described in the [Roam re
 
 Deploy on the owner's server with authenticated access and user-controlled data. Optional hosted services are not required for the personal assistant. Keep model credentials, personal source material and backups out of the public code repository. The permissions provided by a plugin or host must be checked against the operation's actual effects, not inferred from a prompt.
 
-Roam is evolving upstream software. Use its published interfaces and check compatibility during implementation. Preserve existing terminal data without automatically replaying tasks or importing historical grants. A supported, explicit migration must preserve source references and distinguish archived work from active work.
+Roam is evolving upstream software. Use its published interfaces and check compatibility during implementation. Keep the terminal usable and preserve its data without replaying tasks or importing historical grants. Cross-host continuity is a product goal, implemented in [Phase 4](phase.md#phase-4--personal-memory-and-learning), not a feature already supplied by Roam. A narrow authenticated adapter exchanges selected conversation references, project context, task assignments, progress and results between Rill CLI and Midi Rill using supported interfaces. Preserve source IDs, destination access, task ownership and one delivery per request. Each host retains its native conversation and task identifiers; a handoff must not imply that both hosts have identical transcripts or permissions. Do not directly modify the other host's database or repeat a task merely because the destination reconnects.
 
 ### Rill data directory
 
-Rill keeps its own application profile at `~/.rill`. This is a product requirement, including when Roam and its plugins provide the underlying runtime. All Rill-managed persistent configuration, provider credentials, conversations, runtime databases, tasks, schedules, installed plugins and personal memory belong to Rill's own profile or to an explicitly configured user-controlled path. Preserve the existing Rill profile and support an explicit migration when a stored format changes.
+Rill keeps its own application profile at `~/.rill`. This is a product requirement, including when Roam and its plugins provide the underlying runtime. All Rill-managed persistent configuration, provider credentials, conversations, runtime databases, tasks, schedules, installed plugins and personal memory belong to Rill's own profile or to an explicitly configured user-controlled path. Midi Rill uses `~/.rill/roam/` for Roam-owned state; the CLI retains its existing profile and runtime records. Preserve the existing Rill profile and support an explicit migration when a stored format changes.
 
 Configure Roam and its extensions to use the Rill profile through supported configuration or a narrow integration change. Do not read, create, modify, import from or fall back to `~/.pi` or a project's `.pi` directory during normal Rill operation. Reusing Pi packages must not silently share settings, credentials or state with a separately installed Pi application. An external coding agent may retain its own independently managed profile; that does not make its profile Rill's data directory.
 
 ## Existing terminal implementation
 
-The following runtime, saved task, tool and implementation sections describe code currently available in this repository. They are useful for learning and as behavioral reference during adoption, not a second set of mechanisms to recreate in the target application.
+The following runtime, saved task, tool and implementation sections describe the maintained terminal code currently available in this repository. Reuse the existing behavior in the terminal and use native Roam mechanisms for Roam rather than porting terminal internals into it.
 
 ## Runtime flow
 
@@ -154,7 +160,7 @@ The owner uses the same assistant through Roam's supported web, desktop and mobi
 
 ## Memory architecture
 
-The following design guides [Phase 4](phase.md#phase-4--personal-memory-and-learning). The memory extension uses Roam's supported interfaces to read relevant conversation and task evidence and provide current knowledge to the model. Storage and retrieval choices remain subject to the owner’s review before implementation.
+The following design guides [Phase 4](phase.md#phase-4--personal-memory-and-learning). Rill's personal knowledge is accessible from both interfaces. Host-specific adapters obtain relevant conversation and task evidence and supply current knowledge to each model. Storage, retrieval and cross-host interfaces remain subject to the owner’s review before implementation.
 
 Rill distinguishes three kinds of memory according to what they are used for, not according to how many databases the application runs.
 
@@ -168,7 +174,7 @@ Episodic memory is a kind of long-term memory. A dated account of a past project
 
 ## What persists
 
-Roam owns conversation and task records. Rill refers to supported record identifiers and retains only useful personal knowledge with provenance. The [existing terminal storage](#storage-and-ownership) is implementation evidence, not a second source of active runtime state.
+Roam owns its conversation and task records, and the [terminal runtime](#storage-and-ownership) owns its own. Personal knowledge refers to supported source identifiers and retains only useful facts and evidence with provenance. Neither host writes directly to the other's runtime store.
 
 | Record | Purpose |
 |---|---|
