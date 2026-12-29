@@ -2,27 +2,31 @@ import { call, launchSettings } from "./runtime-client.ts";
 import { contextWindowLimit } from "../../agent/src/execute.ts";
 import { type TaskGrants, type TaskRunOutcome } from "../../agent/src/task.ts";
 import { TaskStoreError } from "../../agent/src/task-evidence.ts";
+import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
 import { realpathSync, statSync } from "node:fs";
 
 const help = `Usage: rill task create [--request-id ID] [--workspace DIR] [--expect PATH=CONTENT]... [--check COMMAND] GOAL
+       rill task dispatch [--request-id ID] [--workspace DIR] [--expect PATH=CONTENT]... [run flags] GOAL
        rill task list
        rill task show ID
        rill task run ID [--workspace DIR] [--allow-write] [--allow-bash COMMAND]... [--model provider/id] [--thinking LEVEL] [--mcp-config FILE] [--trust-project]
        rill task resume ID [same flags as run] [--accept-unknown]
        rill task cancel ID
 
-A saved task keeps the goal, the workspace and the check; each run is one
-attempt recorded in ~/.rill/runtime.sqlite and linked to the conversation that
-holds its transcript.
-run starts attempt 1 of a pending task. resume continues an interrupted,
+A saved task keeps the goal, workspace and check. Each run records its attempt
+in ~/.rill/runtime.sqlite and links to its conversation.
+dispatch starts a background task and returns its ID. A background resume also
+returns immediately. Use show or list to check the outcome.
+run starts attempt 1 of a pending foreground task. resume continues an interrupted,
 failed, unverified or unknown task after checking what the earlier attempt
 actually changed. cancel stops a task at any point.
---expect PATH=CONTENT checks a file's exact content after the run;
---check COMMAND runs that command in the sandbox when granted with --allow-bash.
-run and resume exit 0 complete, 1 failed/unverified/unknown, 2 not started,
-130 cancelled or interrupted by Ctrl+C.`;
+--expect PATH=CONTENT checks a file's exact content after the run.
+For foreground tasks, --check COMMAND runs in the sandbox if granted with --allow-bash.
+Foreground run and resume exit 0 complete, 1 failed/unverified/unknown,
+2 not started, or 130 cancelled or interrupted by Ctrl+C. Background dispatch
+and resume exit 0 when the launch request succeeds.`;
 
 interface ExpectInput { path: string; content: string }
 
@@ -39,6 +43,19 @@ function parseExpect(value: string): ExpectInput {
   const eq = value.indexOf("=");
   if (eq <= 0) throw new TaskStoreError("Use --expect PATH=CONTENT with a relative path.", "usage");
   return { path: value.slice(0, eq), content: value.slice(eq + 1) };
+}
+
+function grantsFor(values: {
+  workspace?: string; "allow-write"?: boolean; "allow-bash"?: string[]; "trust-project"?: boolean;
+  model?: string; thinking?: string; "mcp-config"?: string;
+}, command: TaskGrants["command"]): TaskGrants {
+  const { "allow-write": write = false, "allow-bash": commands = [], "trust-project": trustProject = false } = values;
+  if ((!values.workspace && (write || commands.length || trustProject)) || values.workspace === "" ||
+      commands.some(c => !c.trim())) {
+    throw new TaskStoreError("Supply --workspace DIR with --allow-write, --allow-bash or --trust-project, and nonempty commands.", "usage");
+  }
+  return { command, workspace: values.workspace === undefined ? null : resolveWorkspace(values.workspace),
+    write, commands, model: values.model, thinking: values.thinking, mcpConfig: values["mcp-config"], trustProject };
 }
 
 async function main() {
@@ -64,13 +81,14 @@ async function main() {
   const values = args.values;
   try {
     switch (command) {
-      case "create": {
+      case "create":
+      case "dispatch": {
         if (positionals.length > 1) throw new TaskStoreError("Pass the goal as one argument or on stdin.", "usage");
         const goal = positionals[0] ?? (process.stdin.isTTY ? "" : await text(process.stdin));
         if (!goal.trim()) throw new TaskStoreError("Pass the goal as one argument or on stdin.", "usage");
-        const createStray = strayFlag(values, [...runFlags, "accept-unknown"]);
+        const createStray = strayFlag(values, command === "create" ? [...runFlags, "accept-unknown"] : ["accept-unknown", "check"]);
         if (createStray !== undefined) {
-          throw new TaskStoreError(`--${createStray} applies to run or resume. A task is run with the flags of that command.`, "usage");
+          throw new TaskStoreError(`--${createStray} is unavailable for ${command}. See rill task --help.`, "usage");
         }
         const expects = (values.expect ?? []).map(parseExpect);
         const needsWorkspace = expects.length > 0 || values.check !== undefined;
@@ -78,13 +96,21 @@ async function main() {
         if (needsWorkspace && workspace === null) {
           throw new TaskStoreError("Use --workspace DIR with --expect or --check.", "usage");
         }
-        const { view, created } = await call("createTask", [{
+        const submission = {
           requestId: values["request-id"], goal, workspace,
-          cwd: process.cwd(),
+          cwd: command === "dispatch" && workspace ? workspace : process.cwd(),
           check: expects.length || values.check !== undefined
             ? { expect: expects, command: values.check ?? null }
             : null,
-        }]);
+        };
+        if (command === "dispatch") {
+          if (values["request-id"] === undefined) submission.requestId = randomUUID();
+          const grants = grantsFor(values, "run");
+          console.log(JSON.stringify(await call("dispatchTask", [submission,
+            { grants, settings: launchSettings(), windowLimit: contextWindowLimit() }])));
+          return 0;
+        }
+        const { view, created } = await call("createTask", [submission]);
         console.log(JSON.stringify({
           id: view.id, state: view.state, requestId: view.requestId, workspace: view.workspace,
           cwd: view.cwd, check: view.check, created: view.created, ...(created ? {} : { existing: true }),
@@ -120,20 +146,14 @@ async function main() {
         if (runStray !== undefined) {
           throw new TaskStoreError(`--${runStray} applies to create. The check is fixed when the task is created.`, "usage");
         }
-        const { "allow-write": write = false, "allow-bash": commands = [], "trust-project": trustProject = false } = values;
-        if ((!values.workspace && (write || commands.length || trustProject)) || values.workspace === "" ||
-            commands.some(c => !c.trim())) {
-          throw new TaskStoreError("Supply --workspace DIR with --allow-write, --allow-bash or --trust-project, and nonempty commands.", "usage");
-        }
-        const grants: TaskGrants = {
-          command,
-          workspace: values.workspace === undefined ? null : resolveWorkspace(values.workspace),
-          write, commands, model: values.model, thinking: values.thinking,
-          mcpConfig: values["mcp-config"], trustProject,
-          ...(command === "resume" ? { acceptUnknown: values["accept-unknown"] === true } : {}),
-        };
+        const grants = { ...grantsFor(values, command), acceptUnknown: values["accept-unknown"] === true };
         if (command === "run" && values["accept-unknown"]) {
           throw new TaskStoreError("--accept-unknown applies to resume only.", "usage");
+        }
+        if (command === "resume" && (await call("readTask", [id])).worker) {
+          console.log(JSON.stringify(await call("resumeWorker", [id,
+            { grants, settings: launchSettings(), windowLimit: contextWindowLimit() }])));
+          return 0;
         }
         let final: TaskRunOutcome;
         const controller = new AbortController();

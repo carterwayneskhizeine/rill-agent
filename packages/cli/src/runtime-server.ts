@@ -61,10 +61,31 @@ export function operations(runtime: Runtime, signal: Signal, emit: Emit) {
       const conversation = request.id
         ? await conversations.find(request.id, request)
         : await conversations.open(request, request.fresh ?? false);
-      await conversations.run(conversation, request, emit, signal);
+      await conversations.run(conversation, request, emit, signal, undefined,
+        (submission, launch, admissionSignal) => tasks.dispatchTask(submission, launch, conversation, admissionSignal));
     },
-    createTask: tasks.createTask,
-    listTasks: tasks.listTasks,
+    createTask: (submission: Parameters<typeof tasks.createTask>[0]) => tasks.createTask(submission),
+    dispatchTask: async (submission: Parameters<typeof tasks.dispatchTask>[0],
+        launch: Parameters<typeof tasks.dispatchTask>[1]) => {
+      const origin = await conversations.open({ cwd: submission.cwd, workspace: submission.workspace ?? undefined }, false);
+      return tasks.dispatchTask(submission, launch, origin, signal);
+    },
+    activity: async (id: string, location: Parameters<typeof conversations.find>[1], after?: number) =>
+      tasks.activity(await conversations.find(id, location), after),
+    resumeWorker: (id: string, launch: Parameters<typeof tasks.resumeWorker>[1]) => tasks.resumeWorker(id, launch),
+    resumeChatTask: async (id: string, location: Parameters<typeof conversations.find>[1], conversation: string,
+        launch: Parameters<typeof tasks.resumeWorker>[1]) =>
+      tasks.resumeWorker(id, launch, await conversations.find(conversation, location)),
+    chatTask: async (id: string, location: Parameters<typeof conversations.find>[1], conversation: string,
+        cancel = false) => {
+      const origin = await conversations.find(conversation, location);
+      const view = await tasks.readTask(id);
+      if (!view.worker || view.origin !== String(origin.id)) throw new TaskStoreError("Unknown background task in this conversation.", "refused");
+      return cancel ? tasks.cancelTask(id) : view;
+    },
+    listTasks: () => tasks.listTasks(),
+    listChatTasks: async (id: string, location: Parameters<typeof conversations.find>[1]) =>
+      tasks.listTasks(await conversations.find(id, location)),
     readTask: tasks.readTask,
     cancelTask: tasks.cancelTask,
     runTask: (id: string, grants: Parameters<typeof tasks.runTask>[1],

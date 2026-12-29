@@ -15,15 +15,34 @@ Rill is a TypeScript personal assistant for one person on one machine. A local r
 
 ### Interruption and recovery
 
-The runtime links each foreground request to its socket. Ctrl+C, Esc and a lost connection interrupt that client's turn. For interactive turns, the runtime uses `Conversation.abort()` and waits for the native submission. For saved tasks, Ctrl+C interrupts the current attempt and leaves evidence for `resume`. The task's permanent stop uses `Harness.abortTask()`.
+The runtime links each foreground request to its socket. A background launch belongs to the resident runtime after admission. Ctrl+C, Esc and a lost connection interrupt that client's turn. For interactive turns, the runtime uses `Conversation.abort()` and waits for the native submission. For saved tasks, Ctrl+C interrupts the current attempt and leaves evidence for `resume`. The task's permanent stop uses `Harness.abortTask()`.
 
 A new runtime process uses `Harness.inspect()` to find unfinished native runs and aborts them before accepting clients. A provider or tool needs an active launch in memory to do work. Durable retains the committed transcript and settles the interrupted work. The user must supply new grants to start another turn or resume a task. A database commit cannot undo an external action.
 
 ## Saved tasks
 
-The root conversation owns each `rill.task` record. Each record owns an independent worker conversation with its own workspace, prompt and model history. The worker's model requests are native submissions. A foreground command wakes its saved task with a Durable signal and observes its next sleep or terminal receipt. Durable owns all task scheduling.
+The root conversation owns foreground saved tasks. The originating conversation owns each background task. Each record owns an independent worker conversation with its own workspace, prompt and model history. The worker's model requests are native submissions. A foreground command wakes its saved task with a Durable signal and observes its next sleep or terminal receipt. Durable owns all task scheduling.
 
-Rill creates the task, worker, evidence document and passive admission receipt in one commit. `Tx.submissionByRequest()` looks up the request ID in the root conversation. Rill compares the saved goal, workspace and checks before reusing the task. Rill writes one passive completion submission in the same commit as the verified task outcome. The root receipt links to the task and worker and does not enter the model context. The CLI displays the verification through `rill task show`.
+Rill creates the task, worker, evidence document and passive admission receipt in one commit. `Tx.submissionByRequest()` looks up the request ID in the originating conversation. Rill compares the saved goal, workspace and checks before reusing the task. The CLI displays task evidence through `rill task show`.
+
+### Background workers
+
+```mermaid
+flowchart TD
+    Chat[Saved conversation] -->|delegate| Runtime[Resident Rill runtime]
+    Terminal[rill task dispatch] --> Runtime
+    Runtime -->|admit and signal| Task[Pi Durable background task]
+    Task -->|owns| Worker[Independent worker conversation]
+    Worker --> Model[Current model and authorized tools]
+    Worker --> Verify[Rill checks the outcome]
+    Verify -->|save evidence and report together| DB[(Shared runtime.sqlite)]
+    DB -->|read report without a model call| Chat
+```
+
+1. The [delegate tool](../packages/agent/src/conversation.ts) sends the goal and relevant constraints into the [task admission transaction](../packages/agent/src/task.ts). The transaction creates a task with native `background: true` ownership, creates its worker conversation and records a submission receipt. The originating turn supplies a stable request ID. The worker starts with an empty transcript and receives only its assignment, current workspace guidance and available Skills. The delegate tool is available only in saved interactive or headless turns.
+2. The runtime holds the current workspace and tool grants and model credentials in memory. It wakes the task with a Durable signal and returns the task ID. Durable's background boundary excludes the worker from the originating turn's cancellation and idle wait. The worker has its own model call budget, and the detached runtime keeps working when the client disconnects.
+3. The [task phase](../packages/agent/src/task-phase.ts) records file and tool evidence, runs exact-file checks when specified and saves a bounded final answer. The transaction that commits an attempt's outcome also uses `Conversation.admit()` to write a [display-only result](../packages/agent/src/task-results.ts) with a stable request ID for that task, attempt and outcome. The write leaves an active turn alone. Chat reads the saved report directly. A later user-initiated turn can also see excerpts from recent reports.
+4. On a runtime restart, unfinished work waits for explicit resume with fresh access. A file check can finish the task without a new model request. The [recovery rules](#recovery-after-a-process-exits) govern uncertain effects.
 
 ### Storage and ownership
 
@@ -40,14 +59,14 @@ The first workspace that starts default chat binds the root conversation. Other 
 
 ### Recording a file change
 
-Before a temporary file is created, the [workspace tool](../packages/tools/src/workspace.ts) supplies a call ID, target, temporary name, previous digest or missing/unreadable observation, and intended bytes. Rill commits the intent and intended digest, checks cancellation before replacement, and records success after reading the target back. Rill records a fingerprint and intent before an MCP call and records the returned status afterwards. Exact Bash checks run in the read-only workspace sandbox. External operations and SQLite commits have separate failure boundaries.
+Before a temporary file is created, the [workspace tool](../packages/tools/src/workspace.ts) supplies a call ID, target, temporary name, previous digest or missing/unreadable observation, and intended bytes. Rill commits the intent and intended digest, checks cancellation before replacement, and records success after reading the target back. Rill records a fingerprint and intent before an MCP or Bash tool call and records the returned status afterwards. Exact Bash checks run in the read-only workspace sandbox. External operations and SQLite commits have separate failure boundaries.
 
 ### Recovery after a process exits
 
 1. Before any model request, Rill commits the attempt and recovery checkpoint. A reopened task parks until a client explicitly supplies fresh grants.
 2. Rill checks the authorized workspace and command, checks temporary file contents before removing a known temporary file when write access is granted, and independently reruns the approved check. The check must be safe to repeat.
 3. Rill observes the actual target after any check command. Intended bytes can establish success. Unchanged earlier bytes or continued absence can establish that an intent was not applied. A changed target, disappeared verified write or unreadable file leaves the outcome unknown. An unrelated program can still change files after the observation.
-4. A lost MCP reply is unknown unless there is independent proof. Rill parks the task and requires an explicit `--accept-unknown` to make another attempt. The journal refuses a repeated successful MCP request or an already applied write. Different requests can still cause equivalent external effects.
+4. A lost MCP reply or an interrupted shell command leaves an unknown outcome unless there is independent proof. Rill parks the task and requires an explicit `--accept-unknown` to make another attempt. The journal refuses a repeated successful MCP or Bash request recorded in another attempt and refuses to repeat an already applied write. Different requests can still cause equivalent external effects.
 5. A verified interrupted task can complete without another model request. If the task needs another attempt, its existing worker conversation receives a new submission. Durable settles the old native run, and Rill supplies the observed state as guidance for the new attempt.
 
 ## Implementation boundaries
@@ -61,7 +80,7 @@ Before a temporary file is created, the [workspace tool](../packages/tools/src/w
 
 Pi AI supplies provider protocols and the model catalog. Rill retains its [identity](../packages/agent/src/system-prompt.ts), [credential reader](../packages/ai/src/auth.ts), [resource loader](../packages/agent/src/resources.ts), [workspace restrictions](../packages/tools/README.md), MCP allowlist and terminal UI. The small tool adapter translates those tools' existing input, cancellation and output types to Durable registrations. Rill uses Pi coding-agent's public tool factories, frontmatter and terminal components without starting the Pi CLI or reading its user profile.
 
-Earlier releases opened a separate task database and held a separate JSONL model transcript. The current runtime uses one transcript and one scheduler for each saved turn. The [archive guide](cli.md#historical-records) explains how to inspect earlier records. The [verification notes](evaluation.md#saved-task-checks) cover checked paths and remaining limits.
+Earlier releases opened a separate task database and held a separate JSONL model transcript. The current runtime uses one transcript and one scheduler for each saved turn. The [archive guide](cli.md#historical-records) explains how to inspect earlier records. The [evaluation](evaluation.md#background-worker-checks) covers the background path and its limits.
 
 ## Local MCP calls
 

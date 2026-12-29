@@ -1,8 +1,8 @@
-import { call, runTurn } from "./runtime-client.ts";
-import { buildTurnSystemPrompt } from "../../agent/src/system-prompt.ts";
+import { call, launchSettings, runTurn } from "./runtime-client.ts";
+import { buildTurnSystemPrompt, delegationInstructions, delegationTool } from "../../agent/src/system-prompt.ts";
 import { readMcpConfig, type McpConfig, type McpStatus } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
-import { createInitialSystemMessage } from "@earendil-works/pi-ai";
+import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai";
 import { ProcessTerminal, TuiAltScreen, isKeyRelease, matchesKey } from "@earendil-works/pi-tui";
 import { contextSnapshot } from "../../agent/src/context.ts";
 import {
@@ -22,6 +22,7 @@ import { toolNames, turnToolDeclarations } from "../../agent/src/turn.ts";
 import { sources, updateKey } from "../../ai/src/auth.ts";
 import type { TokenUsage } from "../../ai/src/model.ts";
 import { piAdapter } from "../../ai/src/pi-model.ts";
+import { resultText } from "../../agent/src/task-results.ts";
 import { ChatView, commands } from "./chat-view.ts";
 import {
   displayPath, formatProjectInstructions, readGitBranch, statusReport, type ChatStatus, type TurnStatus,
@@ -79,6 +80,10 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   const location = () => ({ cwd: path, workspace: workspacePath(access.root) });
   let session: SessionView | undefined = initial;
   let fresh = false;
+  let deliveryCursor: number | undefined;
+  let deliveryLoading = false;
+  let deliveryScope = 0;
+  let runningTasks = 0;
   let override = model;
   let turn: TurnStatus | undefined = initial
     ? suggestionTurn({ elapsedMs: initial.elapsedMs, modelCalls: initial.modelCalls, toolCalls: initial.toolCalls },
@@ -126,8 +131,8 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     const selected = pendingSkill ? { skill: pendingSkill.info, body: pendingSkill.body } : undefined;
     const harness = [...skillTools(pendingSkill?.info.name), ...historyTools(session?.summary)];
     const system = createInitialSystemMessage(
-      buildTurnSystemPrompt(current, resources, selected, workspace),
-      [...turnToolDeclarations(access.tools, harness), ...mcpDeclarations],
+      buildTurnSystemPrompt(current, resources, selected, workspace) + "\n\n" + delegationInstructions,
+      [...turnToolDeclarations(access.tools, harness), ...mcpDeclarations, toToolDeclaration(delegationTool)],
     );
     const history = sessionHistory({
       messages: session?.messages ?? [], ...(session?.summary === undefined ? {} : { summary: session.summary }),
@@ -136,9 +141,9 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       system ? [system, ...history] : history, capabilities.contextWindow, capabilities.maxTokens, windowLimit,
     ) : undefined;
     const status: ChatStatus = {
-      thinking: adapter.thinking(), workspace: path, ...(branch === undefined ? {} : { branch }),
+      thinking: adapter.thinking(), workspace: path, runningTasks, ...(branch === undefined ? {} : { branch }),
       write: access.write, commands: access.commands,
-      tools: toolNames(access.tools, harness), model: current, ...(capabilities ? { capabilities } : {}),
+      tools: [...toolNames(access.tools, harness), delegationTool.name], model: current, ...(capabilities ? { capabilities } : {}),
       ...(context ? { context } : {}), ...(session ? { session: session.id } : {}),
       ...(turn ? { turn } : {}), suggestions: suggestionsEnabled,
       mcp: mcpStatus, projectInstructions: resources.instructions, skills: resources.skills.skills.length,
@@ -146,6 +151,58 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     };
     view.setStatus(status);
     return status;
+  }
+
+  async function refreshTasks() {
+    if (closing || pending || deliveryLoading || !session) return;
+    const scope = deliveryScope;
+    deliveryLoading = true;
+    try {
+      const activity = await call("activity", [session.id, location(), deliveryCursor], { signal: shutdown.signal, start: false });
+      if (scope !== deliveryScope || closing || pending) return;
+      deliveryCursor = activity.latest;
+      for (const { result } of activity.results) view.notice(resultText(result));
+      if (runningTasks !== activity.running) {
+        runningTasks = activity.running;
+        updateStatus();
+      }
+    } catch {
+      // A later refresh can read persisted results after the connection returns.
+    } finally { deliveryLoading = false; }
+  }
+
+  function taskCommand(args: string[]) {
+    if (!session) return view.notice("There are no background tasks for this conversation.");
+    const id = session.id;
+    perform("Looking up tasks…", async () => {
+      try {
+        if (!args.length) {
+          const tasks = await call("listChatTasks", [id, location()], { signal: shutdown.signal });
+          view.notice(tasks.length ? tasks.map(task => "goal" in task && task.goal
+            ? `#${task.id} · ${task.state} · ${task.goal.replace(/\s+/g, " ").slice(0, 100)}`
+            : `#${task.id} · ${task.state}`).join("\n") : "There are no background tasks for this conversation.");
+        } else if (args.length === 1 && /^[1-9][0-9]*$/.test(args[0])) {
+          const task = await call("chatTask", [args[0], location(), id], { signal: shutdown.signal });
+          const last = task.attempts.at(-1);
+          view.notice([
+            `Task ${task.id} · ${task.state} · worker conversation ${task.conversation}`,
+            task.goal, `${task.worker?.model} · attempt ${last?.attempt ?? 0}`,
+            last?.answer, last?.reason, ...task.remaining,
+            ...last?.effects.map(effect => `${effect.path} · ${effect.outcome ?? effect.phase}`) ?? [],
+          ].filter(Boolean).join("\n"));
+        } else if (args.length === 2 && args[0] === "cancel") {
+          await call("chatTask", [args[1], location(), id, true], { signal: shutdown.signal });
+        } else if (args.length === 2 && args[0] === "resume") {
+          const task = await call("resumeChatTask", [args[1], location(), id, {
+            grants: { command: "resume", workspace: workspace.path, write: access.write, commands: access.commands, trustProject },
+            settings: launchSettings(), mcp, windowLimit,
+          }], { signal: shutdown.signal });
+          view.notice(`Task ${task.id} · ${task.state}`);
+        } else view.notice("Use /tasks, /tasks ID, /tasks cancel ID or /tasks resume ID.");
+      } catch (error) {
+        if (!closing) view.notice((error as Error).message);
+      }
+    });
   }
 
   function invalidateSuggestion() {
@@ -184,6 +241,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
         view.setSubmitting(true);
         view.ready();
         updateStatus();
+        void refreshTasks();
         const seed = suggestionSeed;
         suggestionSeed = undefined;
         if (seed) startSuggestion(seed);
@@ -203,6 +261,9 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       : undefined;
     branch = readGitBranch(path);
     view.showSession(next);
+    deliveryScope++;
+    deliveryCursor = undefined;
+    runningTasks = 0;
     updateStatus();
     screen.requestRender(true);
   }
@@ -471,6 +532,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
         else manageKey(command === "/login", configured);
       } catch (error) { view.notice((error as Error).message); }
     }
+    else if (command === "/tasks") taskCommand(args);
     else if (command === "/resume") chooseSession(args.join(" "));
     else if (command === "/new" && !args.length) {
       override = selectedModel();
@@ -557,11 +619,14 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   process.on("SIGQUIT", onQuit);
   process.on("uncaughtException", onFatal);
   const wasRaw = process.stdin.isRaw;
+  const taskPoll = setInterval(refreshTasks, 1000);
   let code: number;
   try {
     screen.start();
+    void refreshTasks();
     code = await exit.promise;
   } finally {
+    clearInterval(taskPoll);
     view.stopProgress();
     invalidateSuggestion();
     try {

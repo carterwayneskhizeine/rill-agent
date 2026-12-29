@@ -50,6 +50,10 @@ The [Pi ecosystem comparison](pi-ecosystem/README.md) reads the projects below s
 | [EasyMint](easymint/README.md) | [Source](https://github.com/tianemon/EasyMint) | 2026-12-28 | A Pi SDK workbench with permission modes, an OS sandbox, and the MiBo personal-agent host process. |
 | [code-offline](code-offline/README.md) | [Source](https://github.com/opensecurity/code-offline) | 2026-12-28 | A Docker Compose example pairing llama.cpp with an old Pi CLI; unpinned and without a license file. |
 
+### Background worker source reading
+
+On 2026-12-29 the local Batty source reading covered worker ownership in `src/server/orchestration-workers.ts` and result routing and deduplication in `src/server/orchestration-delivery.ts`. The [Pi Durable background example](https://github.com/earendil-works/pi/blob/main/packages/durable/test/examples/22-subagent-background.ts) and [child task example](https://github.com/earendil-works/pi/blob/main/packages/durable/test/examples/23-child-tasks.ts) show native ownership and work across turns. Rill checks the APIs it calls against its installed declarations. [Batty source](https://github.com/jeffton/batty/tree/main/src/server).
+
 ## Additional design references
 
 The detailed source readings of Pi, Hermes Agent, and Orca are included in their respective folders. The dates below identify the original readings. The earlier notes describe observed source and, for Orca, past runtime measurements; they do not establish test results for Rill or change its architecture. Those readings were written for an earlier research project and record its design and questions, not Rill's.

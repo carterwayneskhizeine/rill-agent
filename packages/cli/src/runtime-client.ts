@@ -69,7 +69,7 @@ async function request<T>(op: string, args: unknown[], options: {
 }
 
 export function call<K extends keyof Operations>(op: K, args: Parameters<Operations[K]>,
-    options?: { signal?: AbortSignal; emit?: (event: TurnEvent) => void }) {
+    options?: { signal?: AbortSignal; emit?: (event: TurnEvent) => void; start?: boolean }) {
   return request<Awaited<ReturnType<Operations[K]>>>(op, args, options);
 }
 

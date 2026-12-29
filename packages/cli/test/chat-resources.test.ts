@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { delegationInstructions } from "../../agent/src/system-prompt.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -83,9 +84,9 @@ test("both clients send the current Rill identity and ordered instructions to th
   pane.send("PLAIN");
   await pane.waitFor(/ACK PLAIN[\s\S]*Ready/);
   const [model, chat] = run.requests();
-  assert.equal(chat.system, model.system);
+  assert.equal(chat.system, model.system + "\n\n" + delegationInstructions);
   assert.match(chat.system, /^You are Rill[\s\S]*Use concise answers\.[\s\S]*authorized workspace[^]*read-only this turn[^]*RULE_SYNTHETIC[\s\S]*<available_skills>[\s\S]*<selected_skill[^>]*>[\s\S]*BODY_ORCA/);
-  assert.deepEqual(chat.tools.map((tool: any) => tool.name), ["echo", "read", "skill"]);
+  assert.deepEqual(chat.tools.map((tool: any) => tool.name), ["echo", "read", "skill", "delegate"]);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 });
@@ -128,7 +129,7 @@ test("chat shows instructions and Skill sources, selects manually, refreshes edi
   let logged = await waitForRequests(run, list => list.length >= 1);
   assert.equal(logged.length, 1);
   assert.equal(logged[0].kind, "turn");
-  assert.deepEqual(logged[0].tools.map((tool: any) => tool.name), ["echo", "read", "skill"]);
+  assert.deepEqual(logged[0].tools.map((tool: any) => tool.name), ["echo", "read", "skill", "delegate"]);
   assert.match(logged[0].system, /RULE_ALPHA/);
   assert.match(logged[0].system, /<name>alpha<\/name>[\s\S]*<name>beta<\/name>[\s\S]*<name>user-skill<\/name>/);
   assert.doesNotMatch(logged[0].system, /BODY_ALPHA|BODY_BETA|BODY_USER/);
@@ -271,7 +272,7 @@ test("chat notices when project instructions are untrusted and does not offer pr
   await pane.waitFor(/ACK PLAIN/);
   await pane.waitFor(/Ready/);
   const logged = await waitForRequests(run, list => list.length >= 1);
-  assert.deepEqual(logged[0].tools.map((tool: any) => tool.name), ["echo", "read"]);
+  assert.deepEqual(logged[0].tools.map((tool: any) => tool.name), ["echo", "read", "delegate"]);
   assert.doesNotMatch(logged[0].system, /RULE_ALPHA|alpha|BODY_ALPHA/);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
@@ -309,7 +310,7 @@ test("chat cancels a manually selected Skill turn without keeping the Skill or p
 });
 
 test("chat compaction keeps current instructions and selected Skill body in the prompt source only", { skip: !hasTmux }, async t => {
-  const run = scripted(t, { RILL_CONTEXT_WINDOW: "3100" });
+  const run = scripted(t, { RILL_CONTEXT_WINDOW: "3450" });
   writeFileSync(join(run.workspace, "AGENTS.md"), "RULE_ALPHA\n");
   addSkill(join(run.workspace, ".agents", "skills", "alpha"), {
     name: "alpha", description: "Alpha procedure", body: "BODY_ALPHA",

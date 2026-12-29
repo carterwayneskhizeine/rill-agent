@@ -68,7 +68,8 @@ test("MCP discovers pages, filters names and keeps current permissions on resume
   const [start, reply] = requests();
   const names = start.tools.map((tool: any) => tool.name);
   assert.deepEqual(names.slice(0, 3), ["echo", "mcp__demo__lookup", "mcp__demo__a_b"]);
-  assert.equal(new Set(names).size, 5);
+  assert.equal(new Set(names).size, 6);
+  assert.equal(names.at(-1), "delegate");
   assert.ok(names.every((n: string) => /^[a-zA-Z0-9_]{1,64}$/.test(n)));
   assert.doesNotMatch(JSON.stringify(start), /private|NEVER_INJECT_THIS|hidden-config-value|LIME-831/);
   assert.deepEqual(start.tools[1].parameters.required, ["parcel"]);
@@ -84,7 +85,7 @@ test("MCP discovers pages, filters names and keeps current permissions on resume
   assert.deepEqual(events.filter(e => e.rejected).map(e => e.code), Array(8).fill(-32601));
   assert.equal(first.mcp.state, "closed");
   run("MCP", 1, ["--session", first.sessionId], false);
-  assert.deepEqual(requests()[2].tools.map((t: any) => t.name), ["echo"]);
+  assert.deepEqual(requests()[2].tools.map((t: any) => t.name), ["echo", "delegate"]);
   assert.match(requests().at(-1).messages.at(-1).content, /Denied/);
   assert.equal(records(home).filter(e => e.call).length, 1);
 });

@@ -16,7 +16,7 @@ export interface ToolJournal {
   beforeCall?(call: ToolJournalCall): Promise<{ block: true; reason: string } | undefined>;
   // `unknown` is true for an MCP call that did not return a result: the
   // server may or may not have performed the effect.
-  afterCall?(call: ToolJournalCall, result: { status: ToolOutcome; exitCode?: number; unknown?: boolean }): Promise<void>;
+  afterCall?(call: ToolJournalCall, result: { status: ToolOutcome; exitCode?: number; denied?: boolean; unknown?: boolean }): Promise<void>;
 }
 
 const parameters = obj({ value: str() });

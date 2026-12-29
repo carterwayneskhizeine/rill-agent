@@ -28,6 +28,7 @@ export interface ChatStatus {
   context?: ContextSnapshot;
   session?: string;
   turn?: TurnStatus;
+  runningTasks?: number;
   suggestions: boolean;
   projectInstructions?: ProjectInstructions;
   skills?: number;
@@ -152,23 +153,25 @@ export function statusLines(status: ChatStatus, width: number) {
   const percent = status.context?.inputPercentLeft;
   const context = percent === undefined ? "Context unknown" : `Context ${percent}% left`;
   const model = `✦ ${name} · Effort ${effort}`;
+  const tasks = status.runningTasks ? `${status.runningTasks} task${status.runningTasks === 1 ? "" : "s"} running` : "";
+  const shortTasks = status.runningTasks ? `${status.runningTasks} running` : "";
   const fit = (line: string, limit = inner) => truncateToWidth(line, limit, "…");
   const fits = (line: string) => visibleWidth(line) <= inner;
 
-  const full = [path, branch, permissions, model, context].filter(Boolean).join(divider);
+  const full = [path, branch, permissions, model, context, tasks].filter(Boolean).join(divider);
   if (fits(full)) return [" " + full];
-  const withoutBranch = [path, permissions, model, context].join(divider);
+  const withoutBranch = [path, permissions, model, context, tasks].filter(Boolean).join(divider);
   if (fits(withoutBranch)) return [" " + withoutBranch];
 
   const compactPath = path.includes("/") ? "…/" + basename(path) : path;
   const shortModel = `${name} · ${effort}`;
   const shortContext = `Ctx ${percent === undefined ? "?" : percent + "%"}`;
-  const tail = [shortPermissions, shortModel, shortContext].join(divider);
+  const tail = [shortPermissions, shortModel, shortContext, shortTasks].filter(Boolean).join(divider);
   const pathRoom = inner - visibleWidth(divider + tail);
   if (pathRoom >= 5) return [" " + fit(compactPath, pathRoom) + divider + tail];
 
   const first = divider + shortPermissions;
-  const second = ` · ${effort}` + divider + shortContext;
+  const second = shortTasks ? divider + shortTasks + divider + shortContext : ` · ${effort}` + divider + shortContext;
   return [
     " " + fit(fit(compactPath, Math.max(0, inner - visibleWidth(first))) + first),
     " " + fit(fit(name, Math.max(0, inner - visibleWidth(second))) + second),

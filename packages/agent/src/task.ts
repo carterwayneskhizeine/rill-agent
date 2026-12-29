@@ -1,11 +1,14 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import type { Cursor, TaskId, TaskRecord } from "@earendil-works/pi-durable";
+import type { Conversation, Cursor, TaskId, TaskRecord } from "@earendil-works/pi-durable";
 import type { TurnEvent } from "./execute.ts";
 import { Continue, definition, EvidenceDoc, type Checkpoint, type Launch, type TaskGrants } from "./task-phase.ts";
-import { doubts, hash, TaskStoreError, validateInput, validEvidence, validInput, type TaskInput } from "./task-evidence.ts";
+import { doubts, hash, TaskStoreError, validateInput, validEvidence, validInput, type TaskInput, type WorkerModel } from "./task-evidence.ts";
 import { nativeId, setLocation, type openConversations } from "./conversation.ts";
 import { archivedTasks, rejectArchivedRequest } from "./archive.ts";
 import { realpathSync } from "node:fs";
+import { taskResults } from "./task-results.ts";
+import { selectModel } from "./execute.ts";
+import { readMcpConfig } from "./mcp.ts";
 import { checkWorkspace } from "../../ai/src/auth.ts";
 
 export type { TaskGrants };
@@ -56,8 +59,9 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
         ? entry.matches ? [] : [`The file ${JSON.stringify(entry.path)} does not contain the expected content.`]
         : entry.passed ? [] : ["The check command failed."]),
     ] : [];
+    if (evidence.waiting && state.status !== "terminal") remaining.unshift(evidence.waiting);
     return { task, view: {
-      ...input, id, state: status, attempts, remaining, cancelled: status === "cancelled",
+      ...input, id, state: status, attempts, remaining, worker: evidence.worker, origin: String(task.conversationId), cancelled: status === "cancelled",
       conversation: String(evidence.conversation),
       updated: task.endedAt ? new Date(task.endedAt).toISOString() : last?.started ?? input.created,
       durable: { id: task.id, version: task.version, status: state.status, restarts: task.restarts ?? 0,
@@ -67,34 +71,35 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
 
   async function readTask(id: string) { return (await inspect(id)).view; }
 
-  async function listTasks() {
+  async function listTasks(origin?: Conversation) {
     const result = [];
     let cursor: Cursor | undefined;
     do {
-      const page = await harness.commit(tx => tx.scanTasks({ kind: taskDefinition.definition.name }, 100, cursor), ctx);
+      const page = await harness.commit(tx => tx.scanTasks({ kind: taskDefinition.definition.name, conversationId: origin?.id }, 100, cursor), ctx);
       cursor = page.next;
       for (const item of page.items) {
         const id = String(item.id);
         try {
-          const { state, created, updated, goal, attempts } = await readTask(id);
-          result.push({ id, state, created, updated, goal, attempts: attempts.length });
+          const { state, created, updated, goal, attempts, worker, origin: taskOrigin } = await readTask(id);
+          if (!origin || worker) result.push({ id, state, created, updated, goal, attempts: attempts.length, worker, origin: taskOrigin });
         } catch (error) {
           result.push({ id, state: "damaged", reason: (error as Error).message });
         }
       }
     } while (cursor);
-    return [...result, ...archivedTasks()];
+    return origin ? result : [...result, ...archivedTasks()];
   }
 
-  async function createTask(submission: TaskSubmission) {
+  async function createTask(submission: TaskSubmission, origin?: Conversation, model?: WorkerModel, signal?: AbortSignal) {
     const requestId = submission.requestId ?? "auto-" + hash(content(submission)).slice(0, 32);
     const input = { ...submission, requestId, created: new Date().toISOString() };
     validateInput(input);
     if (!validInput(input)) throw refuse("Use a valid goal and check.");
     if (input.workspace) checkWorkspace(input.workspace);
-    const main = await harness.root(ctx);
+    const main = origin ?? await harness.root(ctx);
     const receipt = await main.commit(async tx => {
-      const key = "rill.task:" + requestId;
+      signal?.throwIfAborted();
+      const key = (model ? "rill.worker:" : "rill.task:") + requestId;
       const prior = await tx.submissionByRequest(main.id, key);
       if (prior) {
         const entry = prior.entry && await tx.entry(prior.entry);
@@ -106,11 +111,13 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
         if (content(task.input) !== content(input)) throw refuse(`The request ID already belongs to task ${id}.`);
         return { id, created: false };
       }
-      rejectArchivedRequest(requestId);
+      if (!model) rejectArchivedRequest(requestId);
       const id = await tx.createTask(taskDefinition, input, { ownership: { kind: "conversation" }, background: true });
       const worker = await tx.createConversation({ ownership: { kind: "task", taskId: id } });
       await setLocation(tx, worker.id, { cwd: input.cwd, workspace: input.workspace, role: "worker" });
-      (await tx.doc(EvidenceDoc, String(id), null)).conversation = worker.id;
+      const evidence = await tx.doc(EvidenceDoc, String(id), null);
+      evidence.conversation = worker.id;
+      if (model) evidence.worker = model;
       const entry = await tx.appendEntry(main.id, { kind: "rill.task-admission", data: { task: id } });
       // Passive receipt, with no input to place or model run to start.
       await tx.createSubmission({ conversationId: main.id, type: "write", status: "done", requestId: key, entry: entry.id });
@@ -151,9 +158,9 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
     } finally { watch.detach(); }
   }
 
-  async function runTask(id: string, grants: TaskGrants, emit: (event: TurnEvent) => void,
-      interrupt: AbortSignal, settings: Launch["settings"], windowLimit?: number) {
+  async function startTask(id: string, launch: Launch) {
     const { task, view } = await inspect(id);
+    const { grants, interrupt } = launch;
     if (starting.has(task.id) || launches.has(task.id)) throw refuse("This task already has a running attempt.");
     if (task.state.status === "terminal") throw refuse(`The task is ${view.state}.`);
     if ((view.workspace || view.attempts.at(-1)?.effects.length) && !grants.workspace) throw refuse("Pass --workspace again for this task.");
@@ -163,28 +170,90 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
     if (view.check?.command && !grants.commands.includes(view.check.command)) {
       throw refuse("Grant the saved check command again with --allow-bash.");
     }
-    if ((view.state === "pending") !== (grants.command === "run")) {
+    if ((view.state === "pending") !== (grants.command === "run") &&
+        !(view.worker && view.state === "pending" && grants.command === "resume")) {
       throw refuse(view.state === "pending" ? "Use rill task run first." : "Use rill task resume for this task.");
     }
     starting.add(task.id);
+    const release = () => {
+      launches.delete(task.id);
+      starting.delete(task.id);
+    };
     try {
       harness.resume();
       await waitForBoundary(task.id);
       interrupt.throwIfAborted();
       const ready = await harness.getTask(task.id, ctx) as Saved;
-      if (ready.state.status !== "terminal") {
-        if (ready.state.status !== "sleeping") throw refuse("The task is not ready for a launch.");
-        const key = ready.state.checkpoint.key;
-        launches.set(task.id, { grants, emit, interrupt, settings, windowLimit });
-        await waitForBoundary(task.id, key, async () => {
-          const result = await harness.signal(task.id, Continue, key, true, ctx);
-          if (result !== "delivered" && result !== "duplicate" && result !== "closed") throw refuse("Cannot wake this task.");
-        });
+      if (ready.state.status === "terminal") {
+        release();
+        return { done: Promise.resolve() };
       }
-    } finally {
-      launches.delete(task.id);
-      starting.delete(task.id);
+      if (ready.state.status !== "sleeping") throw refuse("The task is not ready for a launch.");
+      const key = ready.state.checkpoint.key;
+      // Copy model selection, but keep credentials and tool grants in memory.
+      if (view.worker) {
+        const model = grants.model ?? view.worker.model;
+        const thinking = grants.thinking ?? (model === view.worker.model ? view.worker.thinking : undefined);
+        const mcp = launch.mcp ?? readMcpConfig(grants.mcpConfig);
+        if (model !== view.worker.model || thinking !== view.worker.thinking) {
+          await harness.commit(async tx => {
+            (await tx.doc(EvidenceDoc, String(task.id), null)).worker = { model, ...(thinking ? { thinking } : {}) };
+          }, ctx);
+        }
+        launch = { ...launch, mcp, background: true, grants: { ...grants, model, thinking, mcpConfig: undefined }, settings: {
+          ...launch.settings, maxCalls: launch.settings.maxCalls ?? 24,
+        } };
+      }
+      interrupt.throwIfAborted();
+      launches.set(task.id, launch);
+      const wake = Promise.withResolvers<void>();
+      const done = waitForBoundary(task.id, key, async () => {
+        const result = await harness.signal(task.id, Continue, key, true, ctx);
+        if (result !== "delivered" && result !== "duplicate" && result !== "closed") throw refuse("Cannot wake this task.");
+        wake.resolve();
+      }).finally(release);
+      void done.catch(wake.reject);
+      await wake.promise;
+      return { done };
+    } catch (error) {
+      release();
+      throw error;
     }
+  }
+
+  async function dispatchTask(submission: TaskSubmission, launch: Omit<Launch, "emit" | "interrupt">,
+      origin?: Conversation, admissionSignal?: AbortSignal) {
+    if (submission.check?.command) throw refuse("Background checks use --expect for exact file content.");
+    const { grants, settings } = launch;
+    const model = selectModel(grants.model, settings.model);
+    const receipt = await createTask(submission, origin,
+      { model, ...(grants.thinking ? { thinking: grants.thinking } : {}) }, admissionSignal);
+    if (receipt.created) {
+      await startTask(receipt.view.id, { ...launch, grants: { ...grants, model },
+        emit() {}, interrupt: new AbortController().signal });
+    }
+    return { id: receipt.view.id, state: (await readTask(receipt.view.id)).state, created: receipt.created };
+  }
+
+  async function resumeWorker(id: string, launch: Omit<Launch, "emit" | "interrupt">, origin?: Conversation) {
+    const { task, view } = await inspect(id);
+    if (!view.worker || (origin && task.conversationId !== origin.id)) throw refuse("Unknown background task in this conversation.");
+    await startTask(id, { ...launch, emit() {}, interrupt: new AbortController().signal });
+    return { id, state: (await readTask(id)).state };
+  }
+
+  async function activity(origin: Conversation, after?: number) {
+    const active = await Promise.all([...launches].flatMap(([id, launch]) => launch.background ? [harness.getTask(id, ctx)] : []));
+    const running = active.filter(task => task?.conversationId === origin.id && task.state.status !== "terminal").length;
+    return { running, ...await taskResults(origin, after, after === undefined ? 100 : Infinity) };
+  }
+
+  async function runTask(id: string, grants: TaskGrants, emit: (event: TurnEvent) => void,
+      interrupt: AbortSignal, settings: Launch["settings"], windowLimit?: number) {
+    const { view } = await inspect(id);
+    if (view.worker) throw refuse("Use background task resume.");
+    const { done } = await startTask(id, { grants, emit, interrupt, settings, windowLimit });
+    await done;
     const latest = await readTask(id);
     const last = latest.attempts.at(-1);
     return { state: latest.state, attempt: last?.attempt ?? 0, session: latest.conversation, turn: last?.turn ?? null,
@@ -193,7 +262,7 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
       exitCode: latest.state === "complete" ? 0 : latest.cancelled || interrupt.aborted ? 130 : 1 };
   }
 
-  return { createTask, listTasks, readTask, runTask, cancelTask };
+  return { activity, createTask, dispatchTask, listTasks, readTask, resumeWorker, runTask, cancelTask };
 }
 
 export type TaskRunOutcome = Awaited<ReturnType<ReturnType<typeof taskCommands>["runTask"]>>;

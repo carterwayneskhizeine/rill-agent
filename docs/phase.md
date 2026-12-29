@@ -72,7 +72,7 @@ Measure representative file-reading and editing work with the same model, prompt
 
 The goal is to let the owner discuss one matter while Rill carries out another, return to unfinished work after a restart, and receive a useful follow-up when a condition changes. One primary conversation coordinates work; independent tasks do not become personal memories or replace that conversation.
 
-[Saved foreground tasks](architecture.md#saved-tasks) implement Step 1. The [verification notes](evaluation.md#saved-task-checks) cover the shared runtime and remaining limits. The Phase 2 efficiency checks stay open.
+[Saved foreground tasks](architecture.md#saved-tasks) implement Step 1. [Background workers](architecture.md#background-workers) implement Step 2. The Phase 2 efficiency checks stay open.
 
 Pi Durable provides the lifecycle for this phase. [Batty](reference/batty/README.md) illustrates how to keep a worker conversation separate from the task that owns an assignment. [Orca](reference/orca/current-reading.md), [GSD Pi](reference/gsd-pi/README.md) and [MiniMax Code](reference/minimax-code/README.md) inform the later delegation and delivery steps.
 
@@ -81,7 +81,7 @@ Pi Durable provides the lifecycle for this phase. [Batty](reference/batty/README
 | Step | Runnable result | What demonstrates success |
 |---|---|---|
 | 1. Task records and recovery | Create, list, inspect, run, resume and cancel a saved task through a small terminal command. A task owns a stable ID, goal, workspace, linked session, state, attempts, evidence and remaining work. Foreground commands use the shared Durable runtime and the task's own worker conversation. | A new process lists the same tasks and can safely continue an unfinished one. A repeated submission ID does not create a second task. An interrupted write is independently checked or reported as an unknown outcome; neither recovery nor resume blindly repeats it. Concurrent starts cannot own the same attempt. |
-| 2. Background work | One background worker uses the shared runtime while the primary terminal conversation remains available. A worker has a separate session, workspace, current grants, budget and cancellation; the task record remains authoritative. | Start a task, ask an unrelated question, inspect progress and cancel or finish the background task. Restart without losing its state, duplicating effects or injecting unrelated task history into the primary conversation. A task has one active execution owner. |
+| 2. Background work | The shared runtime runs a worker in an independent conversation and delivers a bounded result to its originating conversation. | Pass the [background worker checks](evaluation.md#background-worker-checks), including a continued main conversation, terminal disconnect, cancellation, scoped tools, restart and delivery. |
 | 3. Worklines and delegation | A primary conversation coordinates at least two independent assignments with distinct goals and histories. Related work may be grouped by a workline. Workers return a bounded progress or final report with evidence and resulting file links. | Demonstrate a coding task and a research or planning task. A worker's completion or cancellation does not affect the other. A restarted coordinator can recover both assignments and deliver each final result once, without copying whole worker transcripts or accepting an obsolete report. |
 | 4. External coding agents | Add one optional worker adapter for MiniMax Code using its [public packages](reference/minimax-code/README.md#public-packages). Evaluate its TypeScript SDK first; ACP is an alternative if it fits the same adapter contract. Durable retains the task while Rill enforces scope, budgets and outcome checks. | Delegate a synthetic coding task to a configured MCode instance in an isolated workspace with its own session and data directory. Stream progress, independently inspect file changes and run checks, resume when safe, cancel without affecting another task and preserve unknown outcomes. Ordinary Rill turns work without the adapter. |
 | 5. Scheduled follow-ups | Save one deferred check with a deadline, source, success condition, reporting rule and cancellation state. A local scheduler wakes the task at the deadline; add recurring or event-triggered work only through the tested task interface. | Restart before a due check and demonstrate one result delivery, cancellation, bounded retry and no overlapping or duplicate run. An overdue occurrence follows a documented policy instead of silently disappearing or replaying every missed check. |
@@ -90,9 +90,12 @@ Pi Durable provides the lifecycle for this phase. [Batty](reference/batty/README
 
 The [task commands](cli.md#saved-tasks) run one foreground attempt per task at a time. The [shared runtime](architecture.md#runtime-flow) also hosts the primary conversation and the separate conversations used by tasks. Follow the [recovery rules](architecture.md#recovery-after-a-process-exits) and the [verification notes](evaluation.md#saved-task-checks) before extending it.
 
+### Step 2 · Background work
+
+In [chat](cli.md#background-tasks), ask Rill to carry out a longer assignment in the background and continue talking. The [worker flow](architecture.md#background-workers) uses the same task and evidence as Step 1. The [acceptance checks](evaluation.md#background-worker-checks) exercise the runtime and the terminal clients.
+
 ### Reusing Durable in later steps
 
-- Step 2 can launch an owned worker conversation from the existing runtime. The worker needs a current permission policy for work after the foreground client disconnects.
 - Step 3 can create child tasks, join them with Durable wait policies, and send scoped results to the main conversation by submission ID. Each worker keeps its own transcript.
 - Step 4 can call an external coding adapter from a task phase. Save the external job ID before waiting and check whether effects can be verified independently.
 - Step 5 can use Durable sleeps and wake times. Define how the service handles an overdue occurrence and deduplicates its delivery.

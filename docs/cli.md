@@ -57,13 +57,13 @@ Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#prov
 
 Chat opens the workspace's default saved conversation automatically. The first workspace uses the main conversation. Chat can open a saved `rill model` conversation created from the same directory with the same workspace. The startup screen shows the terminal Rill mark based on [the logo](assets/rill-logo.svg), the package version and common shortcuts. It collapses to a compact line in a narrow terminal and drops color when `NO_COLOR` is set or `TERM=dumb`. A saved conversation opens with the active history, including any compaction summary; the shared database keeps the original entries.
 
-Chat grants `echo` and `read` in the directory you explicitly select. `--allow-write` adds `write` and `edit`. Each repeatable `--allow-bash COMMAND` adds one exact command. These are the same tools and [workspace restrictions](#workspace-tools) as `rill model`. Workspace access starts read-only. A launch grants access for that process only: a resumed conversation never restores earlier grants, so supply the flags again when you want them. Below 60 columns the header uses the compact logo. Chat wraps each user message inside a white band with black text or uses a plain margin when color is disabled. The block has one blank row above and below the text.
+Chat grants `echo` and `read` in the directory you explicitly select. `--allow-write` adds `write` and `edit`. Each repeatable `--allow-bash COMMAND` adds one exact command. These are the same tools and [workspace restrictions](#workspace-tools) as `rill model`. Workspace access starts read-only. A chat launch grants access to its turns and the background work they start. Supply the flags again when resuming a task or conversation from a new client. Below 60 columns the header uses the compact logo. Chat wraps each user message inside a white band with black text or uses a plain margin when color is disabled. The block has one blank row above and below the text.
 
 Chat uses the alternate screen. Page Up and Page Down scroll the transcript. Click a thinking region or a tool result to expand or collapse it. Ctrl+O toggles all regions and sets the initial state for new ones. Each tool call has a separate block. Long results show four wrapped lines and the count of remaining display lines. Expanding shows the output retained by the tool, which can already be truncated. The chat display masks configured keys and common credential fields. Treat arbitrary files, shell output and MCP data as sensitive even with masking. The display filter does not rewrite tool results sent to the provider or stored locally.
 
 Chat shows `Thinking……` when the provider streams visible thinking. The expanded view shows that content separately from the Markdown answer. A level requests a provider setting. Token counts alone cannot supply visible text. If the selected level requests thinking but the reply contains no visible thinking, chat says so. Resuming displays available messages from the active session without contacting the provider or executing saved calls.
 
-The footer shows the workspace with home shortened to `~`, the git branch or detached commit when it fits, current workspace and integration grants, the model's display name, Effort, and the remaining [input budget](#context-and-compaction). On narrow screens chat shortens the path and labels, omits the branch when necessary, and can use two lines. Git status uses fixed read-only queries.
+The footer shows the workspace with home shortened to `~`, the git branch or detached commit when it fits, current workspace and integration grants, the model's display name, Effort, the remaining [input budget](#context-and-compaction), and a count when this conversation has a running background task. On narrow screens chat shortens the path and labels, omits the branch when necessary, and can use two lines. Git status uses fixed read-only queries.
 
 Use `/status` for the full session and provider/model IDs, supported reasoning levels, exact Bash grants, tools, context-window and input-budget percentages, last-turn tokens and elapsed time, suggestion state, project-instruction source, Skill count and selection, and MCP connection state. Turn speed appears after a normal one-request turn with no tool calls. Context estimates update after compaction, model selection and session restore.
 
@@ -72,6 +72,7 @@ Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multi
 | Command | Action |
 |---|---|
 | `/new` | Start with an empty conversation and keep the selected model. The next turn saves a new session. |
+| `/tasks` | List, inspect, cancel or resume [background tasks](#background-tasks). |
 | `/resume` | Open the workspace's session list. Filter by ID, then choose with the arrow keys and Enter. |
 | `/login` | Save or replace a [local provider key](#provider-keys-and-thinking). |
 | `/logout` | Choose a configured provider to remove its local key or inspect its environment source. |
@@ -112,7 +113,7 @@ Rill uses the model you select first, then the saved model, then `RILL_MODEL`, t
 
 ### Local runtime
 
-Saved commands start the runtime on demand and connect through `~/.rill/runtime.sock`. The runtime remains available after the client exits. Use `./rill runtime` to start it in the foreground and see startup errors, or `./rill runtime stop` to request shutdown. The service requires Linux, Node's built-in SQLite and `flock` from util-linux. The runtime lock stays held until SQLite closes. Each client uses the same writer and reads task state through the socket.
+Saved commands start the runtime on demand and connect through `~/.rill/runtime.sock`. The on-demand runtime starts detached and remains available after the client exits. Use `./rill runtime` to start it in the foreground and see startup errors, or `./rill runtime stop` to request shutdown. Keep the foreground process running if you start it yourself. The service requires Linux, Node's built-in SQLite and `flock` from util-linux. The runtime lock stays held until SQLite closes. Each client uses the same writer and reads task state through the socket.
 
 Keep `~/.rill` private with mode 700. The runtime keeps `runtime.sqlite` and any SQLite sidecar files inside that directory. Stop the runtime before copying the database for a backup and keep any remaining sidecars with it. Keep secrets out of prompts, tool results and commands. The database can contain plaintext transcripts and file contents. A local process running as your account has the same access to the socket and files as you.
 
@@ -313,10 +314,34 @@ Repeat `create` with the same request ID and content to get the same task. Witho
 | `resume ID` | Check unfinished work before a new attempt. A verified interrupted write can finish without a model call. |
 | `cancel ID` | Request a permanent stop. The runtime commits the abort and the terminal receipt. Check the receipt with `show`. |
 
-Supply the same `--workspace DIR` again on every run and resume. A task created without one can receive file access only to its creation directory. Supply `--allow-write`, exact `--allow-bash COMMAND` grants, `--trust-project`, `--mcp-config FILE`, `--model provider/id` and `--thinking LEVEL` as needed for this invocation. The model defaults follow [Independent terminal](#independent-terminal). Each task attempt uses the model and grants from the new invocation.
+Supply the same `--workspace DIR` again on every run and resume. A task created without one can receive file access only to its creation directory. Supply `--allow-write`, exact `--allow-bash COMMAND` grants, `--trust-project`, `--mcp-config FILE`, `--model provider/id` and `--thinking LEVEL` as needed for this invocation. The model defaults follow [Independent terminal](#independent-terminal). A foreground attempt uses the new invocation’s model settings. A resumed background task uses its saved model selection unless you override it. Both use fresh grants.
 
 A saved `--check COMMAND` needs the same `--allow-bash COMMAND` each time. It runs in the [workspace sandbox](#workspace-tools) with a 30-second limit. Choose a repeatable test. Every expectation must match and the command must exit zero. Without a check, a finished turn is `unverified`. Inspect `remaining` and the latest attempt if a check fails. For `unknown`, inspect the actual target or contact the external service before using `resume ID --accept-unknown` with fresh grants. This flag authorizes continuing despite uncertainty and can cause a new external action.
 
-Model text goes to stdout. Read the last JSON line on stderr for the verdict and usage. Exit codes are 0 for verified success, 1 for an unsuccessful result or storage error, 2 for refused starts or invalid arguments and 130 for a cancelled or interrupted run. Ctrl+C interrupts the current attempt. A later `resume` can verify it.
+For a foreground task, model text goes to stdout. Read the last JSON line on stderr for the verdict and usage. Exit codes are 0 for verified success, 1 for an unsuccessful result or storage error, 2 for refused starts or invalid arguments and 130 for a cancelled or interrupted run. Ctrl+C interrupts the current attempt. A later `resume` can verify it.
 
 The task's native conversation ID appears in `show` and the final report. Its transcript and check evidence live in the [shared runtime](#local-runtime). See [historical records](#historical-records) for the earlier format and [recovery](architecture.md#recovery-after-a-process-exits) for how Rill treats an interrupted task.
+
+
+## Background tasks
+
+In `rill chat --workspace /path/to/project`, ask Rill to work on a longer assignment in the background. For example, ask “Analyze how this project is organized. Prepare a short report while we talk about something else, and tell me when it is ready.” Use `--allow-write` if you want a report file. A saved `rill model` conversation can also delegate.
+
+Enter `/tasks` to list the conversation's background tasks, `/tasks ID` to read an individual result and its evidence, `/tasks cancel ID` to stop it, or `/tasks resume ID` to continue with the current chat launch's grants. Task IDs are numeric. A result appears in the originating chat when it is idle or when you reopen it. You can leave the terminal while the runtime works.
+
+For scripts, `dispatch` uses the default saved conversation for the workspace. Open that workspace in chat to see the report, or use `task show` from any directory.
+
+```bash
+demo=$(mktemp -d)
+task=$(./rill task dispatch --request-id report-demo --workspace "$demo" --allow-write \
+  --expect $'report.txt=ready\n' 'Write ready followed by one newline to report.txt.')
+id=$(node -p 'JSON.parse(process.argv[1]).id' "$task")
+./rill task list
+./rill task show "$id"
+# If the runtime was interrupted:
+./rill task resume "$id" --workspace "$demo" --allow-write
+```
+
+Dispatch and background resume return an ID and the current state as JSON before waiting for the result. Repeating a dispatch with the same explicit request ID in the same conversation returns the existing task. Without an ID, each dispatch starts a new task. Background checks accept repeated exact-file `--expect` flags. Bash can still be granted as a worker tool with the usual sandbox restrictions.
+
+A report says `complete` if an independent check passes, `unverified` if work ends without such a check, `failed` for an unsuccessful attempt or check, `unknown` for an uncertain effect, and `cancelled` when stopped permanently. See the [recovery rules](architecture.md#recovery-after-a-process-exits) for what survives a runtime restart. See [saved tasks](#saved-tasks) for the explicit CLI option to continue after inspecting an uncertain effect.

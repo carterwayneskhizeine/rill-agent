@@ -67,9 +67,11 @@ const attempt = obj({
   attempt: int({ minimum: 1 }), started: text, session: opt(str({ pattern: "^[1-9][0-9]*$" })),
   effects: arr(effect), calls: arr(call), turn: nullable(turn), check: nullable(arr(checkEntry)),
   outcome: opt(oneOf(["interrupted", "failed", "unverified", "unknown", "passed", "cancelled"])), reason: opt(str()),
+  answer: opt(str({ maxLength: 4000 })),
 });
 export type Attempt = Static<typeof attempt>;
-export type Evidence = { attempts: Attempt[]; conversation: number };
+export type WorkerModel = { model: string; thinking?: string };
+export type Evidence = { attempts: Attempt[]; conversation: number; worker?: WorkerModel; waiting?: string };
 export const validEvidence = compile(obj({ attempts: arr(attempt) })).check;
 
 export function summary(report: TurnReport) {
@@ -161,13 +163,14 @@ export function journal(attempt: Attempt, prior: Attempt[], save: () => Promise<
         if (typeof path === "string") pending.set(id, { tool: name, path });
       }
       if (name.startsWith("mcp__") || name === "bash" || pending.has(id)) {
-        const mcp = name.startsWith("mcp__");
-        const fingerprint = mcp ? hash(JSON.stringify([name, args])) : undefined;
-        if (fingerprint && completed.has(fingerprint)) {
+        const external = name.startsWith("mcp__") || name === "bash";
+        const argumentsForEffect = name === "bash" ? (args as { command?: unknown }).command : canonical(args);
+        const fingerprint = external ? hash(JSON.stringify([name, argumentsForEffect])) : undefined;
+        if (fingerprint && (completed.has(fingerprint) || completed.has(hash(JSON.stringify([name, args]))))) {
           return { block: true, reason: "An earlier attempt already received a successful result for this request." };
         }
         attempt.calls.push({ id, tool: name, ...(fingerprint ? { fingerprint } : {}), phase: "started", status: null, exitCode: null, outcome: null, accepted: false });
-        if (mcp) await save();
+        if (external) await save();
       }
       guard();
       return undefined;
@@ -178,11 +181,27 @@ export function journal(attempt: Attempt, prior: Attempt[], save: () => Promise<
       entry.phase = "ended";
       entry.status = result.status === "ok" ? "ok" : "error";
       entry.exitCode = result.exitCode ?? null;
-      if (result.unknown) entry.outcome = "unknown";
+      const lostShellResult = entry.tool === "bash" && result.status === "error" && result.exitCode === undefined && !result.denied;
+      if (result.unknown || lostShellResult) entry.outcome = "unknown";
       await save();
     },
   };
   return { hooks, tools };
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([key, item]) => [key, canonical(item)]));
+  }
+  return value;
+}
+
+export function markUnfinishedCalls(attempt: Attempt) {
+  for (const call of attempt.calls) {
+    if (call.phase === "started" && (call.tool === "bash" || call.tool.startsWith("mcp__"))) call.outcome = "unknown";
+  }
 }
 
 export function doubts(attempt: Attempt) {
@@ -190,7 +209,7 @@ export function doubts(attempt: Attempt) {
     ...attempt.effects.filter(e => e.outcome === "unknown" && !e.accepted)
       .map(e => `The ${e.tool} on ${JSON.stringify(e.path)} could not be verified. ${e.note}`),
     ...attempt.calls.filter(c => c.outcome === "unknown" && !c.accepted)
-      .map(c => `The MCP call ${JSON.stringify(c.tool)} could not be verified.`),
+      .map(c => `The ${c.tool === "bash" ? "shell command" : "MCP call " + JSON.stringify(c.tool)} could not be verified.`),
   ];
 }
 
@@ -198,9 +217,7 @@ export function doubts(attempt: Attempt) {
 // first, then share a fresh observation between the verdict and session repair.
 export async function verify(task: TaskInput, root: FileHandle | undefined, attempt: Attempt, signal: AbortSignal,
     clean: boolean) {
-  for (const call of attempt.calls) {
-    if (call.phase === "started" && call.tool.startsWith("mcp__")) call.outcome = "unknown";
-  }
+  markUnfinishedCalls(attempt);
   if (!root) {
     if (task.check || attempt.effects.length) throw new Error("File verification requires the workspace.");
     return false;

@@ -14,6 +14,7 @@ import { statusLines, type ChatStatus } from "./status.ts";
 
 export const commands = [
   { name: "new", description: "Start a new conversation" },
+  { name: "tasks", description: "List, inspect, cancel or resume background tasks" },
   { name: "resume", description: "Open a saved conversation" },
   { name: "model", description: "Choose a model from the catalog" },
   { name: "thinking", description: "Choose the reasoning level for this model" },

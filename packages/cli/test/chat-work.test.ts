@@ -408,7 +408,7 @@ console.log('check-ok');
   assert.deepEqual(toolResults.map(message => [message.toolName, message.isError]), [["edit", false], ["bash", false]]);
   assert.match(JSON.stringify(toolResults), /check-ok/);
   const turnRequest = run.requests().find(request => request.kind === "turn");
-  assert.equal(turnRequest.tools.join(), "echo,read,write,edit,bash");
+  assert.equal(turnRequest.tools.join(), "echo,read,write,edit,bash,delegate");
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 
@@ -427,7 +427,7 @@ console.log('check-ok');
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
   const resumedRequests = run.requests().slice(beforeResume);
   assert.ok(resumedRequests.length >= 2);
-  for (const request of resumedRequests) assert.equal(request.tools.join(), "echo,read");
+  for (const request of resumedRequests) assert.equal(request.tools.join(), "echo,read,delegate");
   resumed.send("/exit");
   await resumed.waitFor(/Terminal restored, exit 0/);
 });

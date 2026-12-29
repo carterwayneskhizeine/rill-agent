@@ -1,6 +1,6 @@
 # Assistant behavior
 
-The behavior below describes the intended personal assistant. The current terminal implements the [independent harness](phase.md#harness-steps) and [foreground tasks](cli.md#saved-tasks). Personal memory, learning, scheduled work and concurrent workers belong to later steps.
+The behavior below describes the intended personal assistant. The current terminal implements the [independent harness](phase.md#harness-steps) and [saved and background tasks](cli.md#saved-tasks). Personal memory, learning, scheduled work and worker coordination belong to later steps.
 
 ## Memory and preferences
 

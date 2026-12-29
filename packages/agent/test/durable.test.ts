@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { openRuntime } from "../../cli/src/runtime-server.ts";
-import { hash, journal, type Attempt } from "../src/task-evidence.ts";
+import { doubts, hash, journal, markUnfinishedCalls, type Attempt } from "../src/task-evidence.ts";
 
 function setup(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "rill-durable-db-"));
@@ -76,4 +76,24 @@ test("a fresh call ID cannot repeat the same successful MCP operation", async ()
   assert.ok(!JSON.stringify(attempt).includes("secret text"));
   const next = journal({ ...attempt, calls: [], attempt: 2 }, [attempt], async () => {}, () => {}).tools;
   assert.equal((await next.beforeCall!({ ...request, id: "second" }))?.block, true);
+});
+
+
+test("task evidence keeps interrupted shell calls unknown and blocks a confirmed command even with a new timeout", async () => {
+  const attempt: Attempt = { attempt: 1, started: "now", check: null, effects: [], calls: [], turn: null };
+  let saved: Attempt | undefined;
+  const { tools } = journal(attempt, [], async () => { saved = structuredClone(attempt); }, () => {});
+  const request = { id: "first", name: "bash", args: { command: "cat report.txt", timeout: 3 } };
+  await tools.beforeCall!(request);
+  assert.equal(saved?.calls[0].phase, "started");
+  assert.ok(saved);
+  markUnfinishedCalls(saved);
+  assert.match(doubts(saved)[0], /shell command/);
+  await tools.afterCall!(request, { status: "ok" });
+  const next = journal({ ...attempt, calls: [], attempt: 2 }, [attempt], async () => {}, () => {}).tools;
+  assert.equal((await next.beforeCall!({ ...request, id: "second", args: { ...request.args, timeout: 5 } }))?.block, true);
+  const denied = { id: "denied", name: "bash", args: { command: "cat another-file.txt" } };
+  await tools.beforeCall!(denied);
+  await tools.afterCall!(denied, { status: "error", denied: true });
+  assert.deepEqual(doubts(attempt), []);
 });

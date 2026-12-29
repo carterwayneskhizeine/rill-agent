@@ -178,7 +178,7 @@ git diff --check
 
 The checks cover concurrent same-ID admission, native worker ownership, archived task request IDs, transcript storage, result delivery and cancellation. The launcher kills the runtime just after a file replacement. With exact matching bytes the task can finish without another model request. With changed bytes the task remains unknown and keeps the external change. A resumed command must still pass the workspace again. See [the launcher tests](../packages/cli/test/task.test.ts) and [the earlier recovery failure](../postmortem/008-task-recovery.md).
 
-The shared-runtime change has no new live-model, performance or large-suite acceptance run. The older live and tracing fixtures still need to be checked against the resident process. Targeted terminal checks cover provider switches, trusted project instructions, MCP discovery and permission removal, and native compaction with a synthetic small context window. Long-running service behavior, real MCP side effects, the full TUI suite, package upgrades, power loss and network filesystems remain unverified for this change. Background coordination, automatic follow-up jobs and personal memory still require their own roadmap steps.
+Targeted terminal checks for the shared runtime cover provider switches, trusted project instructions, MCP discovery and permission removal, and native compaction with a synthetic small context window. The [background worker checks](#background-worker-checks) add a live run and exercise the resident process.
 
 ### Historical foreground comparison on 2026-12-28
 
@@ -197,3 +197,23 @@ The test counts differ because the old JSONL parser, event ordering, upgrade hoo
 In three alternating fresh-home trials per version, the scripted `writeOnce` task passed six times. Each execution used two requests, one write and 12 synthetic tokens (8 input, 4 output). Median process wall times for creation and execution were 1,043 and 1,373 ms on the previous version and 393 and 1,340 ms on the candidate.
 
 One [live trial](../packages/cli/test/task.live.ts) with `opencode-go/deepseek-v4.1-flash` wrote the exact three-line checklist. The turn took 7,266 ms and the run command took 10,540 ms. Three model requests and two tool calls used 4,068 tokens (1,599 input, 165 output, 2,304 cache reads and no cache writes). Fault injection used a scripted model. No power failure, network filesystem, real external MCP side effect, background service, other live provider or personal data was tested.
+
+
+## Background worker checks
+
+The [worker launcher tests](../packages/cli/test/worker.test.ts) use a temporary HOME, a disposable workspace, a scripted provider, and a synthetic stdio server for the MCP failure case. Run them alongside the [saved task checks](#saved-task-checks).
+
+```sh
+node --test packages/cli/test/worker.test.ts
+npm run typecheck
+bash scripts/check
+git diff --check
+```
+
+The tests hold the worker's model request while the main conversation answers a separate question. They inspect the provider requests and SQLite entries to check independent context, restricted tools and result routing. They cancel a main turn with an admitted worker and cancel a worker while a main turn is still running. A verified result reaches the originating conversation during an active turn without extra model calls. Terminal tests inspect a running task with `/tasks`, reopen chat to see the stored report once, and resume and cancel a waiting task while keeping chat available.
+
+Two launcher cases kill the runtime immediately after replacing a file. Recovery recognizes matching bytes without contacting the model. A changed file stays unknown and retains the external change, even after another resume. A synthetic MCP server drops its reply after recording an effect. Rill keeps one effect and one uncertainty report after reopening the runtime. A worker without a provider key waits for a fresh grant and can then return an unverified report. The [Bash journal check](../packages/agent/test/durable.test.ts) covers interrupted and confirmed commands.
+
+A live `opencode-go/deepseek-v4.1-flash` run used a synthetic inventory project. The main turn made two model requests and returned the background task ID. The next turn returned `5` for an unrelated arithmetic question. The worker read the source, wrote and reopened the report in a separate conversation, using four model requests and three tool calls. Rill independently matched the exact report bytes and found one settled delivery receipt in the initiating conversation. The final repeat used 6,388 worker tokens and the worker turn took 6,234 ms.
+
+The Step 2 full suite reports 95 passes and 22 failures. The same 22 named model, TUI, MCP and resource tests also fail on the `49520e3` baseline. The baseline source-tracing test followed the detached runtime after its client exited. The tracing fixture stops its own runtime before expecting the trace to finish. Power loss, real external MCP effects, SSH session managers that terminate detached processes and network filesystems are outside this acceptance run.

@@ -28,20 +28,30 @@ export function scriptedProvider(): typeof fetch {
   return async (url, init) => {
     const request = new Request(url, init);
     const body = await request.json();
+    const user = body.messages.findLast((message: { role: string }) => message.role === "user")?.content ?? "";
+    const background = process.env.TASK_SCENARIO === "background";
+    const worker = background && user.includes("You are working in a separate Rill conversation.");
+    const worked = body.messages.at(-1)?.role === "tool";
     const path = process.env.TASK_REQUESTS;
     if (path) {
-      appendFileSync(path, JSON.stringify({ model: body.model, tools: body.tools?.length ?? 0 }) + "\n");
+      appendFileSync(path, JSON.stringify(background ? { user, worker, details: body.messages,
+        tools: body.tools?.map((tool: { function: { name: string } }) => tool.function.name) } :
+        { model: body.model, tools: body.tools?.length ?? 0 }) + "\n");
     }
     if (process.env.TASK_PROMPTS) {
       const last = body.messages.filter((message: { role: string }) => message.role === "user").at(-1);
       appendFileSync(process.env.TASK_PROMPTS, JSON.stringify(last?.content ?? null) + "\n");
     }
-    if (process.env.TASK_HOLD) {
+    const hold = background
+      ? worker && user.startsWith("Make a report") && !worked ? process.env.TASK_HOLD :
+        (user.includes("hold main") && (worked || !user.startsWith("Delegate"))) ? process.env.TASK_HOLD_MAIN : undefined
+      : process.env.TASK_HOLD;
+    if (hold) {
       // The held request must still respect cancellation: resolve when the
       // release file appears or the request is aborted, whichever comes first.
       await new Promise<void>((resolve, reject) => {
         const timer = setInterval(() => {
-          if (existsSync(process.env.TASK_HOLD!)) { cleanup(); resolve(); }
+          if (existsSync(hold)) { cleanup(); resolve(); }
         }, 25);
         const onAbort = () => { cleanup(); reject(request.signal.reason); };
         function cleanup() {
@@ -88,7 +98,14 @@ export function scriptedProvider(): typeof fetch {
           done();
           return;
         }
-        const batch = script?.[requests - 1];
+        const batch = background && !worked && !summary
+          ? user.startsWith("Delegate") ? [{
+            name: "delegate", args: user.includes("escape") ? { goal: "Try to read outside" } :
+              user.includes("write without permission") ? { goal: "Try to write" } :
+              { goal: "Make a report about synthetic files.", expect: [{ path: "out.txt", content: "task content" }] },
+          }] : worker && user.startsWith("Try to read") ? [{ name: "read", args: { path: "../private.txt" } }]
+            : worker ? [{ name: "write", args: { path: "out.txt", content: "task content" } }] : undefined
+          : script?.[requests - 1];
         if (batch) {
           const tool_calls = batch.map(({ name, args }, index) => ({
             index, type: "function", id: "call-" + requests + "-" + index,
@@ -101,7 +118,10 @@ export function scriptedProvider(): typeof fetch {
           controller.close();
           return;
         }
-        send("Done. The file was written.", "stop");
+        send(background ? worker
+          ? user.startsWith("Try") ? "The restricted tool did not provide access." : "Worker report about synthetic files."
+          : user.startsWith("Delegate") ? "Background assignment accepted." : "Main conversation answer."
+          : "Done. The file was written.", "stop");
         done();
       },
     });

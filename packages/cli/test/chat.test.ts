@@ -80,7 +80,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   await pane.waitFor(/Recall matched[\s\S]*Ready/);
   assert.equal(sessionId(await pane.status(new RegExp(`Session: ${id}`))), id);
   assert.deepEqual(users(run.requests().at(-1)), [firstPrompt, "READ next", "RECALL"]);
-  assert.ok(run.requests().every(request => request.tools.join() === "echo,read"));
+  assert.ok(run.requests().every(request => request.tools.join() === "echo,read,delegate"));
 
   pane.keys("Up");
   await pane.waitFor(/Ready[^\n]*\n[^\n]*\n\s*›?\s*RECALL/);
@@ -223,7 +223,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   await competing.waitFor(/ACK BUSY[\s\S]*Ready/);
   const reloaded = run.requests().at(-1);
   assert.deepEqual(users(reloaded), ["SEED WRITE", "STALE WRITE", "FAIL READ", "EXTERNAL ADVANCE", "BUSY TARGET"]);
-  assert.deepEqual(reloaded.tools, ["echo", "read"]);
+  assert.deepEqual(reloaded.tools, ["echo", "read", "delegate"]);
   assert.match(competing.screen(), /ACK EXTERNAL/);
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "seeded");
 

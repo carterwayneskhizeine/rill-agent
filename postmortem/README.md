@@ -36,3 +36,4 @@ Use these headings; omit a field only when it does not apply.
 | [008](008-task-recovery.md) | Stale or unreadable file evidence during recovery | Tasks | Resolved for the scripted cases |
 | [009](009-durable-resume.md) | Signal delivery ended the foreground wait too early | Pi Durable | Resolved for the scripted cases |
 | [010](010-shared-task-evidence.md) | Terminal settlement retired evidence needed by the task reader | Pi Durable documents | Resolved for the launcher case |
+| [011](011-task-shell-intent.md) | Interrupted Bash calls could leave no saved intent | Saved tasks | Covered by a journal regression |
