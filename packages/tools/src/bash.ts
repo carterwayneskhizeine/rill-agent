@@ -1,12 +1,14 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { once } from "node:events";
 import type { FileHandle } from "node:fs/promises";
-import { createBashTool as piBash, DEFAULT_MAX_BYTES, truncateTail,
+import { createBashTool as piBash, createLocalBashOperations, DEFAULT_MAX_BYTES, truncateTail,
   type BashToolInput } from "@earendil-works/pi-coding-agent";
 
-export type BashCommands = readonly string[] | "all";
+export type BashCommands = readonly string[] | "host";
 
-async function runSandbox(root: FileHandle, writable: boolean, command: string, timeout: number, signal?: AbortSignal) {
+async function runSandbox(root: FileHandle, command: string, timeout: number,
+    onData: (text: string) => void, signal?: AbortSignal) {
   signal?.throwIfAborted();
   // Pass the pinned workspace descriptor to Bubblewrap. Never fall back to a host shell.
   const child = spawn("/usr/bin/bwrap", [
@@ -14,21 +16,11 @@ async function runSandbox(root: FileHandle, writable: boolean, command: string, 
     "--ro-bind", "/usr/bin", "/usr/bin", "--ro-bind", "/usr/lib", "/usr/lib",
     "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--ro-bind", "/lib64", "/lib64",
     "--ro-bind", process.execPath, "/runtime/node", "--dev", "/dev", "--tmpfs", "/tmp",
-    writable ? "--bind" : "--ro-bind", "/proc/self/fd/3", "/work", "--chdir", "/work",
+    "--ro-bind", "/proc/self/fd/3", "/work", "--chdir", "/work",
     "--clearenv", "--setenv", "PATH", "/runtime:/usr/bin:/bin",
     "/bin/bash", "--noprofile", "--norc", "-c", command,
   ], { detached: true, env: {}, stdio: ["ignore", "pipe", "pipe", root.fd] });
 
-  // Keep a rolling tail in memory. The full output never goes to a host temp file.
-  let tail = "";
-  let dropped = false;
-  function onData(data: string) {
-    tail += data;
-    if (tail.length > DEFAULT_MAX_BYTES * 2) {
-      dropped = true;
-      tail = tail.slice(-DEFAULT_MAX_BYTES);
-    }
-  }
   child.stdout!.setEncoding("utf8").on("data", onData);
   child.stderr!.setEncoding("utf8").on("data", onData);
   let timedOut = false;
@@ -45,19 +37,48 @@ async function runSandbox(root: FileHandle, writable: boolean, command: string, 
     signal?.throwIfAborted();
     if (timedOut) throw new Error(`Command timed out after ${timeout} seconds.`);
     if (exitCode === null) throw new Error("Command terminated without an exit code.");
-    const output = truncateTail(tail);
-    return { exitCode, output: output.content, truncated: dropped || output.truncated };
+    return exitCode;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
   }
 }
 
+async function runCommand(root: FileHandle, host: boolean, command: string, timeout: number, signal?: AbortSignal) {
+  // Keep a rolling tail in memory. The full output never goes to a host temp file.
+  let tail = "";
+  let dropped = false;
+  function onData(data: string) {
+    tail += data;
+    if (tail.length > DEFAULT_MAX_BYTES * 2) {
+      dropped = true;
+      tail = tail.slice(-DEFAULT_MAX_BYTES);
+    }
+  }
+  let exitCode: number;
+  if (host) {
+    const decoder = new StringDecoder("utf8");
+    const bash = createLocalBashOperations({ shellPath: "/bin/bash" });
+    // The descriptor selects the starting directory without restricting host paths.
+    const result = await bash.exec(command, "/proc/self/fd/" + root.fd, {
+      onData: chunk => onData(decoder.write(chunk)), timeout, signal, env: process.env,
+    });
+    onData(decoder.end());
+    if (result.exitCode === null) throw new Error("Command terminated without an exit code.");
+    exitCode = result.exitCode;
+  } else {
+    exitCode = await runSandbox(root, command, timeout, onData, signal);
+  }
+  const output = truncateTail(tail);
+  return { exitCode, output: output.content, truncated: dropped || output.truncated };
+}
+
 export function createBashTool(root: FileHandle, commands: BashCommands) {
-  const allowed = commands === "all" ? undefined : new Set(commands);
+  if (commands !== "host" && !Array.isArray(commands)) throw new Error("Unknown Bash permission. Restart chat.");
+  const allowed = commands === "host" ? undefined : new Set(commands);
   const permission = allowed
     ? "Read-only workspace. Only these exact commands are authorized: " + JSON.stringify(commands)
-    : "Any command is authorized in the writable workspace sandbox. No host network access.";
+    : "Bash runs directly on the host from the workspace with host filesystem and network access.";
   const tool = piBash("/work", { exposeSessionEnvironment: false });
   const props = tool.parameters.properties;
   return {
@@ -79,7 +100,7 @@ export function createBashTool(root: FileHandle, commands: BashCommands) {
             if (allowed && !allowed.has(command)) throw new Error("Denied. Only the listed commands are authorized.");
             if (!(timeout > 0 && timeout <= 60)) throw new Error("Expected a timeout above 0 and at most 60 seconds.");
             // Pi persists oversized output to a host file. Feed it only the bounded tail.
-            const result = await runSandbox(root, commands === "all", command, timeout, signal);
+            const result = await runCommand(root, commands === "host", command, timeout, signal);
             truncated = result.truncated;
             onData(Buffer.from(result.output));
             return { exitCode: result.exitCode };

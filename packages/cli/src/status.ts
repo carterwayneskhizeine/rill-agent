@@ -60,7 +60,7 @@ export function readGitBranch(workspace: string): string | undefined {
 }
 
 export function permissionSummary(write: boolean, commands: BashCommands) {
-  if (commands === "all") return "Write enabled · All Bash commands (writable sandbox)";
+  if (commands === "host") return "Write enabled · Host Bash (unsandboxed, network enabled)";
   if (!write && !commands.length) return "Read-only";
   const parts: string[] = [];
   if (write) parts.push("Write enabled");
@@ -147,9 +147,9 @@ export function statusLines(status: ChatStatus, width: number) {
   const branch = status.branch ? `⎇ ${cleanStatus(status.branch)}` : undefined;
   const bash = status.commands.length > 0;
   const permissions = [status.write ? "Write enabled" : "Read-only",
-    status.commands === "all" ? "All Bash commands" : bash && "Bash allowed", status.mcp && "MCP"].filter(Boolean).join(" · ");
+    status.commands === "host" ? "Host Bash" : bash && "Bash allowed", status.mcp && "MCP"].filter(Boolean).join(" · ");
   const shortPermissions = [status.write ? "Write" : "Read-only",
-    status.commands === "all" ? "All Bash" : bash && "Bash", status.mcp && "MCP"].filter(Boolean).join("+");
+    status.commands === "host" ? "Host Bash" : bash && "Bash", status.mcp && "MCP"].filter(Boolean).join("+");
   const name = cleanStatus(status.capabilities?.name ?? status.model.split("/").at(-1)!);
   const effort = status.capabilities?.reasoning ? status.thinking ?? "default" : "off";
   const percent = status.context?.inputPercentLeft;

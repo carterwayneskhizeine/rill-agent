@@ -32,7 +32,7 @@ const help = `Usage: rill chat --workspace DIR [--model provider/id | --session 
 
 Chat associates saved conversations with the workspace. Use /login or set <PROVIDER>_API_KEY for the selected model.
 Workspace access starts read-only. --allow-write enables write and edit. Repeat --allow-bash for each exact command.
---allow-all enables write, edit and any Bash command in a writable workspace sandbox.
+--allow-all enables write, edit and unsandboxed host Bash with network access. Bash can change files outside the workspace.
 Grants apply only to this launch and are never restored from a saved conversation.
 --mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
@@ -702,7 +702,7 @@ async function main() {
   let access;
   try {
     const all = values["allow-all"] ?? false;
-    access = await prepareWorkspace(values.workspace, all || !!values["allow-write"], all ? "all" : commands);
+    access = await prepareWorkspace(values.workspace, all || !!values["allow-write"], all ? "host" : commands);
   } catch {
     console.error("Cannot open workspace. Use an existing Linux directory that does not contain ~/.rill.");
     return 2;

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -383,26 +385,38 @@ test("late suggestions are rejected after a new turn, session switch and model s
   await pane.waitFor(/Terminal restored, exit 0/);
 });
 
-test("--allow-all lets Bash write in the chat workspace for one launch", { skip: !hasTmux || !existsSync("/usr/bin/bwrap") }, async t => {
-  const run = scripted(t);
+test("--allow-all grants host Bash and network access for one chat launch", { skip: !hasTmux }, async t => {
+  const server = createServer((_request, response) => response.end("check-ok"));
+  server.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const run = scripted(t, { RILL_TEST_PORT: String(address.port) });
   writeFileSync(join(run.workspace, "sample.txt"), "blue\n");
   writeFileSync(join(run.workspace, "check.mjs"), `import { writeFileSync } from 'node:fs';
-writeFileSync('result.txt', 'check-ok');
-console.log('check-ok');
+import { get } from 'node:http';
+// The scripted model provider intercepts global fetch in inherited NODE_OPTIONS.
+get('http://127.0.0.1:' + process.env.RILL_TEST_PORT, async response => {
+  let result = '';
+  for await (const chunk of response) result += chunk;
+  writeFileSync('../result.txt', result);
+  console.log(result);
+});
 `);
   const pane = run.start("all", ["--model", deepseek, "--allow-all", "--no-suggestions"]);
-  await pane.status(/All Bash commands/);
+  await pane.status(/Host Bash \(unsandboxed/);
   pane.send("EDIT CHECK");
   await pane.waitFor(/Tool bash · Succeeded [\s\S]*check-ok[\s\S]*Ready/);
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
-  assert.equal(readFileSync(join(run.workspace, "result.txt"), "utf8"), "check-ok");
+  assert.equal(readFileSync(join(run.home, "result.txt"), "utf8"), "check-ok");
   const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
   const resumed = run.start("restricted", ["--session", id, "--no-suggestions"]);
   const status = await resumed.status(/Tools: echo, read/);
   assert.match(status, /Read-only/);
-  assert.doesNotMatch(status, /All Bash commands|Tools: echo, read, write/);
+  assert.doesNotMatch(status, /Host Bash|Tools: echo, read, write/);
 });
 
 test("chat edits a file and runs an authorized check, then a launch without grants refuses both", { skip: !hasTmux }, async t => {
