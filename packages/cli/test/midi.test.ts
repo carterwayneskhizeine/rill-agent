@@ -39,7 +39,8 @@ if (args[0] === "paths") {
     return spawnSync(resolve("rill"), ["midi", ...args], {
       cwd: project, encoding: "utf8",
       env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: join(home, ".pi"),
-        XDG_CONFIG_HOME: join(home, ".config"), NODE_OPTIONS: "--require=/missing", OPENAI_API_KEY: "private" },
+        XDG_CONFIG_HOME: join(home, ".config"), NODE_OPTIONS: "--require=/missing", OPENAI_API_KEY: "private",
+        OPENCODE_API_KEY: "private", OPENCODE_GO_API_KEY: "private" },
     });
   }
   return { run, home, data, records, entry };
@@ -122,5 +123,28 @@ test("midi locks discovery off, rejects changed settings and keeps login interac
     assert.match(result.stderr, /Unverified Pi configuration/);
     assert.doesNotMatch(result.stderr, /private invalid/);
     assert.equal(readFileSync(path, "utf8"), contents);
+  }
+});
+
+test("midi restart preserves native server, worker and vault files without forwarding provider keys", t => {
+  const { run, data, home } = fixture(t);
+  assert.equal(run("start").status, 0);
+  const vault = join(home, ".rill/.roam.secrets-key-test/key");
+  const worker = join(data, "workers/session/store.sqlite");
+  const files = [join(data, "server/store.sqlite"), worker, worker + "-wal", vault];
+  for (const path of files) {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, "synthetic private record", { mode: 0o600 });
+  }
+  const result = run("restart");
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout + result.stderr, /synthetic private record|OPENCODE_API_KEY|OPENCODE_GO_API_KEY/);
+  for (const path of files) assert.equal(readFileSync(path, "utf8"), "synthetic private record");
+
+  for (const path of [worker, vault]) {
+    rmSync(path);
+    symlinkSync(join(home, ".pi/settings.json"), path);
+    assert.match(run("restart").stderr, /Unsafe Roam profile entry/);
+    rmSync(path);
   }
 });

@@ -29,7 +29,22 @@ No traced operation, including failed lookups or watches, targeted user or proje
 
 On both profiles, the official `plugin list --json` with the private environment and explicit `--dir` reported every [disabled plugin](architecture.md#rill-data-directory) locked off and required `pi.sign-in` loaded. The shipped manifests and running server showed no dependent requiring Prompt or MCP. Prompt lists no requirements and MCP requires Secrets and Auth. The deployed server listened only on `127.0.0.1:42705`. Chromium confirmed the owner role after reload and signed out. The existing terminal database checksum was unchanged.
 
-The browser ran on Contabo. Windows and Termux forwarding, model calls, project access, worker sessions, Skills and MCP discovery remain untested.
+The Step 1.2 browser ran on Contabo. That check excluded Windows and Termux forwarding, model calls, worker sessions and project discovery.
+
+## Midi Rill model and conversation
+
+On 2026-12-29 the [native Web UI](cli.md#midi-rill) on Contabo used the owner's existing OpenCode Go secret and `deepseek-v4.1-flash` on the [installed release](#midi-rill-installation). A private mount namespace presented a temporary profile at the usual path on a separate loopback port. SQLite's backup API took a consistent snapshot of the Roam server store, including encrypted provider state. The vault directory was mounted read-only. The test used fresh worker stores and synthetic files. The deployed server repeated the conversation in a separate new session.
+
+1. Start Coding without a project. Give the model a Chinese shipment code absent from the file. Watch the reply grow before completion. Ask for the code and three fields from a single authorized file by absolute path.
+2. Close Chromium, start a new browser with the same sign-in and reopen the same session URL. Expand the read step and compare its contents with the fixture. Move the file away, run `./rill midi restart` with the instance port and reopen the URL. Ask for the original facts and the remaining count after unloading eight boxes without using tools.
+3. Check the [worker records](architecture.md#rill-data-directory) read-only. Both sessions retained three user turns, four successful model completions including one tool call, and one native `read` result before restart. The final turn used no tools. Both replies retained the code, batch and port. The temporary session returned 39 from 47 and the deployed session returned 55 from 63.
+
+| Session | Uncached input | Cache read | Output | Total tokens | Worker time by turn (s) |
+|---|---:|---:|---:|---:|---|
+| Temporary | 2,594 | 12,544 | 392 | 15,530 | 2.828, 3.036, 3.027 |
+| Deployed | 4,627 | 10,496 | 473 | 15,596 | 2.232, 4.809, 3.475 |
+
+Counts sum the recorded assistant usage for each three-turn run. Worker time spans the first task start to the final task end in each turn, excluding browser and server startup. The table excludes a separate folder picker trial. The [server trace procedure](#midi-rill-server-and-owner-access) followed the temporary server, workers and descendants through restart and shutdown. The file opened once, read-only. No lookup or watch targeted a user or project Pi profile or the terminal database. Roam checked the absent system policy directories under `/etc/pi` and created session scratch space inside the private child home. The deployed run checked browser behavior and stored results without tracing other live sessions. [Folder browsing](../postmortem/015-roam-folder-picker.md), project instructions, Skills and MCP remain outside this acceptance.
 
 ## Harness checks
 

@@ -26,7 +26,11 @@ ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:42705:127.0.0.1:42705 root@HOST
 
 In a separate private SSH terminal on the server, run `./rill midi login --link` from the repository. Roam can start a stopped server during login. Open the printed link on the device running the tunnel. The link grants owner access once and expires after ten minutes. Keep it out of recordings, logs and messages. The launcher refuses redirected login output. Request a fresh link through Rill whenever needed.
 
-Check the role under your profile. The native home page invites you to pick a model provider. Leave that step and project access for later [adoption steps](phase.md#next-implementation--adopt-pi-roam-directly).
+Check that your profile shows Owner. On Home, look under Models for OpenCode Go. If the provider is absent, choose Add provider, select OpenCode Go and enter the API key in Roam's credential form. Use Session defaults to choose the model for new conversations.
+
+Open Coding and choose New. Keep **Work without a project**. Click the model name beside the message box and select **DeepSeek V4.1 Flash 1214** under **OpenCode Go** (`deepseek-v4.1-flash`). Send a message to create the session. To read a file, give the full server path of an authorized file and ask for a single `read`. Expand **Read a file** and then the filename to inspect the result. Reopen the conversation from the sidebar after reconnecting or restarting.
+
+Avoid browsing project folders in this release. The [folder picker can inspect hidden entries](../postmortem/015-roam-folder-picker.md). The private profile [limits configuration discovery](architecture.md#rill-data-directory). A request to read one file does not restrict the worker's operating system permissions.
 
 ## Independent terminal
 
