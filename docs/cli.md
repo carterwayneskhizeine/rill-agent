@@ -16,7 +16,17 @@ npm install -g --prefix "$HOME/.local/share/rill-midi" @earendil-works/pi-roam
 
 The launcher selects `$HOME/.local/share/rill-midi/bin/pi-roam` and verifies its npm target. Use `./rill midi paths` for readable output. A stopped instance reports `not running` and exits with status 1.
 
-`./rill midi start` requests a background server and `./rill midi server` runs it in the foreground. Both accept `--port N`. Use `./rill midi stop` or `./rill midi restart` with optional `--wait SECONDS`. Restart also accepts the port. Rill supplies the loopback address and [private profile](architecture.md#rill-data-directory). The [server acceptance step](phase.md#next-implementation--adopt-pi-roam-directly) covers live operation and discovery controls.
+Run `./rill midi start --port 42705` for a background server or `./rill midi server --port 42705` in the foreground. The port flag is optional. Roam chooses the port when omitted on first start. Check `./rill midi status` for the actual port. Use `./rill midi stop` or `./rill midi restart` with optional `--wait SECONDS`. Restart also accepts the port. The launcher supplies the loopback address and [private profile](architecture.md#rill-data-directory). It suppresses Roam's automatic owner links, including foreground startup output.
+
+From Windows PowerShell or Termux with OpenSSH, replace HOST with the server address or SSH alias. Use the port from status in both positions. Keep this connection open while using the browser.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:42705:127.0.0.1:42705 root@HOST
+```
+
+In a separate private SSH terminal on the server, run `./rill midi login --link` from the repository. Roam can start a stopped server during login. Open the printed link on the device running the tunnel. The link grants owner access once and expires after ten minutes. Keep it out of recordings, logs and messages. The launcher refuses redirected login output. Request a fresh link through Rill whenever needed.
+
+Check the role under your profile. The native home page invites you to pick a model provider. Leave that step and project access for later [adoption steps](phase.md#next-implementation--adopt-pi-roam-directly).
 
 ## Independent terminal
 

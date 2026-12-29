@@ -1,16 +1,18 @@
-import { execFileSync } from "node:child_process";
-import { accessSync, constants, lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { accessSync, constants, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 const usage = `Midi Rill
 
 Usage: rill midi --version | paths [--json] | status
+       rill midi login --link
        rill midi start|server [--port N]
        rill midi restart [--port N] [--wait SECONDS]
        rill midi stop [--wait SECONDS]`;
 
 function checkArguments(command: string, args: string[]) {
+  if (command === "login" && args.length === 1 && args[0] === "--link") return;
   if (command === "paths" && args.length === 1 && args[0] === "--json") return;
   if (!["--version", "version", "paths", "status", "start", "server", "restart", "stop"].includes(command)) {
     throw new Error(usage);
@@ -48,9 +50,35 @@ function checkTree(path: string) {
   }
 }
 
+// File switches lock these plugins off even if the owner previously enabled them in the UI.
+const profile = {
+  host: "127.0.0.1",
+  plugins: { off: ["pi.prompt", "pi.mcp", "pi.shell-env", "pi.ssh", "pi.radius"] },
+};
+
+function checkConfig(data: string) {
+  const path = join(data, "pi.json");
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info) {
+    writeFileSync(path, JSON.stringify(profile, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    return;
+  }
+  if (info.isFile() && info.uid === process.getuid!() && !(info.mode & 0o077)) {
+    try {
+      if (isDeepStrictEqual(JSON.parse(readFileSync(path, "utf8")), profile)) return;
+    } catch {
+      // A parser diagnostic could contain private configuration values.
+    }
+  }
+  throw new Error(`Unverified Pi configuration: ${path}`);
+}
+
 function run([command, ...args]: string[]) {
   if (!command || command === "--help" || command === "-h") return console.log(usage);
   checkArguments(command, args);
+  if (command === "login" && !process.stdout.isTTY) {
+    throw new Error("Request an owner link in a private terminal without output redirection");
+  }
   const home = process.env.HOME;
   if (!home || home === "/" || home !== resolve(home) || home.split("/").includes(".pi") || realpathSync(home) !== home) {
     throw new Error("Unsafe HOME: use an absolute home directory without links or .pi components");
@@ -102,7 +130,7 @@ function run([command, ...args]: string[]) {
   if (!isDeepStrictEqual(JSON.parse(paths), expected)) throw new Error(`Unexpected Pi Roam paths for ${data}`);
   if (command === "paths" && args.length) return process.stdout.write(paths);
 
-  if (["start", "server", "restart"].includes(command)) {
+  if (["start", "server", "restart", "login"].includes(command)) {
     // The file vault keeps its key beside the data directory.
     for (const name of readdirSync(root)) {
       if (name.startsWith(".roam.secrets-key-")) {
@@ -111,10 +139,20 @@ function run([command, ...args]: string[]) {
         checkTree(vault);
       }
     }
-    for (const path of ["/etc/pi", join(data, "pi.json")]) {
-      if (lstatSync(path, { throwIfNoEntry: false })) throw new Error(`Unverified Pi configuration: ${path}`);
+    if (lstatSync("/etc/pi", { throwIfNoEntry: false })) throw new Error("Unverified device policy: /etc/pi");
+    checkConfig(data);
+    args.push("--host", profile.host);
+
+    // Native starts print a fresh owner link. Only explicit login may display one.
+    if (command === "server") {
+      process.execve!("/bin/sh", ["sh", "-c", 'exec "$@" >/dev/null', "sh", bin, command, ...dir, ...args], env);
     }
-    args.push("--host", "127.0.0.1");
+    if (command === "start" || command === "restart") {
+      const result = spawnSync(bin, [command, ...dir, ...args], { env, stdio: ["ignore", "ignore", "inherit"] });
+      if (result.error) throw result.error;
+      if (result.status !== 0) return process.exit(result.status ?? 1);
+      process.execve!(bin, [bin, "status", ...dir], env);
+    }
   }
   process.execve!(bin, [bin, command, ...dir, ...args], env);
 }

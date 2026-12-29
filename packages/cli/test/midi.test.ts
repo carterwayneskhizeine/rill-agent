@@ -28,7 +28,11 @@ if (args[0] === "paths") {
   console.log(JSON.stringify({config:d, data:d, state:d, cache:d+"/cache", plugins:[d+"/plugins"],
     log:d+"/logs/server.log", sources:d+"/plugin-sources", copies:d+"/plugin-copies"}));
 } else {
-  console.log(JSON.stringify({args, env:process.env, cwd:process.cwd()}));
+  const output = JSON.stringify({args, env:process.env, cwd:process.cwd()});
+  if (["start", "server", "restart"].includes(args[0])) {
+    console.error(output);
+    console.log("sensitive startup output");
+  } else console.log(output);
   if (args[0] === "stop") process.exitCode = 17;
 }`, { mode: 0o700 });
   function run(...args: string[]) {
@@ -49,7 +53,9 @@ test("midi uses the installed CLI with a private environment and preserves termi
     if (command === "restart" || command === "stop") flags.push("--wait", "2");
     const result = run(command, ...flags);
     assert.equal(result.status, command === "stop" ? 17 : 0, result.stderr);
-    const { args, env, cwd } = JSON.parse(result.stdout);
+    assert.doesNotMatch(result.stdout + result.stderr, /sensitive startup output/);
+    const { args, env, cwd } = JSON.parse(starts ? result.stderr : result.stdout);
+    if (command === "start" || command === "restart") assert.equal(JSON.parse(result.stdout).args[0], "status");
     assert.deepEqual(args, [command, "--dir", data, ...flags, ...(starts ? ["--host", "127.0.0.1"] : [])]);
     assert.equal(cwd, join(data, "home"));
     assert.equal(env.HOME, cwd);
@@ -90,4 +96,31 @@ test("midi refuses profile overrides, linked directories, unknown profiles and c
   assert.match(run("stop").stderr, /Unexpected Pi Roam paths/);
   rmSync(join(home, ".local/share/rill-midi/bin/pi-roam"));
   assert.match(run("--version").stderr, /Install @earendil-works/);
+});
+
+test("midi locks discovery off, rejects changed settings and keeps login interactive", t => {
+  const { run, data } = fixture(t);
+  assert.match(run("login").stderr, /Usage/);
+  assert.match(run("login", "--radius").stderr, /Usage/);
+  assert.match(run("login", "--link", "--host", "0.0.0.0").stderr, /Usage/);
+  assert.match(run("login", "--link").stderr, /private terminal/);
+  assert.equal(run("start").status, 0);
+  const path = join(data, "pi.json");
+  const config = JSON.parse(readFileSync(path, "utf8"));
+  assert.deepEqual(config, {
+    host: "127.0.0.1",
+    plugins: { off: ["pi.prompt", "pi.mcp", "pi.shell-env", "pi.ssh", "pi.radius"] },
+  });
+  for (const contents of [
+    JSON.stringify({ ...config, host: "0.0.0.0" }),
+    JSON.stringify({ ...config, plugins: { ...config.plugins, on: ["pi.prompt"] } }),
+    JSON.stringify({ ...config, plugins: { off: ["pi.prompt"] } }),
+    "private invalid JSON",
+  ]) {
+    writeFileSync(path, contents);
+    const result = run("restart");
+    assert.match(result.stderr, /Unverified Pi configuration/);
+    assert.doesNotMatch(result.stderr, /private invalid/);
+    assert.equal(readFileSync(path, "utf8"), contents);
+  }
 });

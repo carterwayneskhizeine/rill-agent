@@ -19,7 +19,17 @@ On 2026-12-29 the [installation commands](cli.md#midi-rill) on Contabo installed
 
 Run `node --test packages/cli/test/midi.test.ts` for [mock executable checks](../packages/cli/test/midi.test.ts). The tests verified lifecycle arguments, exit status, environment filtering, unsafe path and configuration rejection, and preservation of synthetic Pi, project and terminal records. The existing model, chat and task help commands also passed.
 
-Step 1.2 must verify server and subprocess isolation before opening projects. In the upstream Roam application, `plugins/prompt/skills-found.ts:103` constructs a project-relative `.pi/skills` path and `plugins/mcp/file-servers.ts:631` constructs `.pi/mcp.json`. A private home cannot redirect those lookups. Follow the [discovery checks](reference/pi-roam/storage-and-profile.md#minimum-change-and-acceptance) before enabling project access. Step 1.1 exercised startup and shutdown only through the mock executable.
+## Midi Rill server and owner access
+
+On 2026-12-29 the [installed release](#midi-rill-installation) passed Step 1.2 on Contabo. A private Linux mount namespace exposed the existing npm prefix read-only under a temporary HOME. The launcher ran from a synthetic project. The test used `strace -ff -yy -s 4096 -e trace=%file,%process,inotify_add_watch,bind` on each launcher invocation, following the supervisor, server, build helpers and replacement processes through shutdown. Trace only path and process operations and socket binding. Never capture login output or application traffic.
+
+The background server bound IPv4 loopback. Chromium showed Signed out without a link. A fresh link from [the launcher](cli.md#midi-rill) opened the native home page. After reload the profile displayed Role Owner. The browser closed, restart replaced the server and supervisor, and a fresh browser repeated the signed-out and owner checks. Stop returned the instance to not running. A separate foreground run also stopped cleanly.
+
+No traced operation, including failed lookups or watches, targeted user or project Pi profiles or the terminal database. The launcher and Roam checked the absent system policy location `/etc/pi`. Watches included parent directories such as `/etc`. Synthetic Pi settings, machine and project MCP files, terminal grants and runtime samples remained byte-identical. The server log contained no owner link.
+
+On both profiles, the official `plugin list --json` with the private environment and explicit `--dir` reported every [disabled plugin](architecture.md#rill-data-directory) locked off and required `pi.sign-in` loaded. The shipped manifests and running server showed no dependent requiring Prompt or MCP. Prompt lists no requirements and MCP requires Secrets and Auth. The deployed server listened only on `127.0.0.1:42705`. Chromium confirmed the owner role after reload and signed out. The existing terminal database checksum was unchanged.
+
+The browser ran on Contabo. Windows and Termux forwarding, model calls, project access, worker sessions, Skills and MCP discovery remain untested.
 
 ## Harness checks
 
