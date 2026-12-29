@@ -47,7 +47,7 @@ Rill's [authorization rule](../../behavior.md#authorization) judges an action ag
 
 The [next capabilities](../../phase.md#next-capabilities) consider more clients and channels once the single-user release is useful. Instinct's group-chat rules, in which a personal agent consents before connecting, a group agent is isolated from personal accounts, and replies pause for a new member, describe the permissions a shared setting would have to answer for.
 
-Rill's [portable files](../../architecture.md#portable-memory-files) leave credentials out of memory records and exports, while Instinct keeps a credential store as a product feature (the Vault). The [system overview](../../architecture.md#system-overview) lists tools that use connected services and delegate to existing agents; Instinct instead runs the executor on its own phone number and computer.
+Rill's [portable files](../../architecture.md#portable-memory-files) leave credentials out of memory records and exports, while Instinct keeps a credential store as a product feature (the Vault). The [integration design](../../architecture.md#product-integrations) describes delegation to existing agents; Instinct instead runs the executor on its own phone number and computer.
 
 ## Questions to test
 

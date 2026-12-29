@@ -375,7 +375,7 @@ The packages below are public npm packages in the exact versions Batty uses. Pi'
 
 ## 7. Relevance to Rill
 
-Rill's [roadmap](../../phase.md) has [Phase 3](../../phase.md#phase-3--tasks-and-coordination) under way: task records and recovery are done, and background work, delegation and scheduled follow-ups are the steps that remain. Batty is a direct implementation of much of Phase 3's shape, while using a larger runtime than Rill currently has.
+Rill's [roadmap](../../phase.md) has [Phase 3](../../phase.md#phase-3--tasks-and-coordination) under way: task records, recovery, background work and worklines are implemented. External agents, proactive follow-ups, Activity and result delivery remain planned. Batty is a direct implementation of much of Phase 3's shape, while using a larger runtime than Rill currently has.
 
 ### Phase 3: task records, recovery and background work
 

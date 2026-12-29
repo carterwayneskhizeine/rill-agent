@@ -326,7 +326,7 @@ The source that is worth **reading or adapting** rather than installing is not a
 
 ## 6. Relevance to Rill
 
-GSD is a different product, but several mechanisms address problems Rill has already named in its own roadmap. The [Rill roadmap](../../phase.md) has [Phase 3](../../phase.md#phase-3--tasks-and-coordination) under way: task records and recovery are done, and background work, worklines/delegation, external coding agents and scheduled follow-ups are the steps that remain. The following is a source-grounded reference, not a recommendation to adopt GSD's architecture.
+GSD is a different product, but several mechanisms address problems Rill has already named in its own roadmap. The [Rill roadmap](../../phase.md) has [Phase 3](../../phase.md#phase-3--tasks-and-coordination) under way: task records, recovery, background work and worklines are implemented. External agents, proactive follow-ups, Activity and result delivery remain planned. The following is a source-grounded reference, not a recommendation to adopt GSD's architecture.
 
 ### Most relevant mechanics
 

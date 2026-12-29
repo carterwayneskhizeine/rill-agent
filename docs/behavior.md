@@ -1,6 +1,6 @@
 # Assistant behavior
 
-The behavior below describes the intended personal assistant. The current terminal implements the [independent harness](phase.md#harness-steps) and [saved and background tasks](cli.md#saved-tasks). Personal memory, learning, scheduled work and worker coordination belong to later steps.
+The behavior below describes the intended personal assistant. The current terminal implements the [independent harness](phase.md#harness-steps), [saved and background tasks](cli.md#saved-tasks), and [worklines](cli.md#worklines). Planned capabilities and their status are listed in the [roadmap](phase.md#product-capabilities).
 
 ## Memory and preferences
 
@@ -8,7 +8,7 @@ Rill uses remembered information when doing so helps the current request. It loa
 
 When the user asks what Rill remembers, Rill describes the available topics without opening private passages. The user can ask ordinary questions without naming a storage scope or writing a query. For a personal fact, Rill checks current evidence, tries a bounded follow-up search when needed and identifies the source of the answer. If the evidence is missing, Rill says what it could not verify. Rill quotes only words present in the cited passage. Casual conversation needs no routine memory lookup or citation.
 
-Rill can save a durable preference, a decision, or a useful fact from a conversation or completed task under the user's memory rules. It records the source, date, and scope. A one-time request is not automatically a standing preference. Rill may recognize a repeated correction or working habit, record supported observations, and suggest or save a reusable preference within the user's rules. It must not invent facts about the user.
+Rill can save a durable preference, a decision, or a useful fact from a conversation or completed task under the user's memory rules, without waiting for a special memory command. It records the source, date, and scope. A one-time request is not automatically a standing preference. Rill may recognize a repeated correction or working habit, record supported observations, and suggest or save a reusable preference within the user's rules. It must not invent facts about the user.
 
 Rill handles memory through the following operations. These name behaviors, not a requirement to expose five commands.
 
@@ -45,11 +45,11 @@ The user can continue talking while independent work runs. They can find earlier
 | Outcome uncertain | A step may have taken effect, but its result has not been verified. |
 | Complete | The result was verified within the task's scope. |
 
-The user can stop a task, change its scope, continue it, or take over manually. Rill states which effects have already occurred and which steps could still finish. Stopping one task does not stop unrelated tasks.
+The user can stop a task, change its scope, continue it, send follow-up instructions to its existing worker, or handle the remaining work separately. Rill states which effects have already occurred and which steps could still finish. Stopping one task does not stop unrelated tasks.
 
 ## Follow-ups
 
-Rill can watch a user-authorized source or return to a task on a schedule. A follow-up states the source, the condition to check, what to report or do when it changes, and when to stop. The assistant retains the last observed result and reports meaningful changes without repeatedly sending the same information. The user can view, pause, or cancel a follow-up.
+Rill can watch a user-authorized source or return to a task on a schedule. A follow-up states the source, the condition to check, what to report or do when it changes, and when to stop. The assistant retains the last observed result and reports meaningful changes without repeatedly sending the same information. The user can view, pause, or cancel a follow-up. A meaningful change can wake the assistant and be delivered to the chosen channel even when the user has not sent a new message.
 
 A follow-up does not gain extra permissions merely because the user is away. Missing access or an expired credential is a blocker, not a reason to invent a result.
 
@@ -63,7 +63,11 @@ For example, an established rule may permit editing and testing a development ch
 
 Before continuing interrupted work, Rill reads its task record and checks the current state of the files or external system. If an earlier action may have taken effect, inspect that effect before trying it again. Repeated failures without new evidence should end in a clear report rather than an endless loop. Rill keeps enough progress outside the model's context to resume after restarting the program.
 
-Rill can use an existing agent for work it is better suited to, such as running a coding agent through a CLI adapter for Orca or a specified tmux session. The adapter is optional; Rill does not need a separate multi-agent framework or an A2A server to submit a bounded job and inspect its result. The assistant gives the agent a task, its scope, and the relevant context; it records the delegated job and checks the resulting changes or evidence before reporting completion. The user's main conversation remains available. Delegation is optional, not a requirement on every task.
+Rill can use an existing agent for work it is better suited to, such as running a coding agent through a CLI adapter for Orca or a specified tmux session. The adapter is optional; Rill does not need a separate multi-agent framework or an A2A server to submit a bounded job and inspect its result. The assistant gives the agent a task, its scope, and the relevant context; it records the delegated job and session, sends further instructions to that session when necessary, and checks the resulting changes or evidence before reporting completion. The user's main conversation remains available. Delegation is optional, not a requirement on every task.
+
+## Results and communication
+
+Rill delivers useful outputs, not only summaries of work. An Activity entry identifies the result, its verification status and the file the owner can open or retrieve. Report a missing file, access restriction or uncertain effect accurately. Do not pass unrelated personal records into a deliverable or a message on another channel. The owner can continue the same primary conversation from each supported client and choose where important follow-ups arrive.
 
 ## Coding workflow
 

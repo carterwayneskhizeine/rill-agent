@@ -1,6 +1,6 @@
 # Architecture
 
-Rill is a TypeScript personal assistant for one person on one machine. A local runtime embeds Pi Durable and serves the Rill terminal clients over a Unix socket. The [roadmap](phase.md) describes the work built on that runtime. The [terminal guide](cli.md) explains how to use it.
+Rill is a TypeScript personal assistant for one owner. The current implementation runs on one Linux host: a local runtime embeds Pi Durable and serves the Rill terminal clients over a Unix socket. The same runtime is the foundation for planned browser automation, remote execution and additional clients. The [roadmap](phase.md) describes the work built on that runtime. The [terminal guide](cli.md) explains how to use it.
 
 ## Runtime flow
 
@@ -101,11 +101,22 @@ The [MCP adapter](../packages/agent/src/mcp.ts) uses Pi MCP's stdio connection. 
 
 ## Product integrations
 
-A delegated coding agent receives a scoped task and returns evidence for Rill to check. Rill retains control of the parent task. The [long-term integration goal](../README.md#long-term-goal-connect-rill-to-other-products) also allows an MCP server to expose selected Rill operations under the same permission checks.
+A delegated external agent receives a scoped task and returns evidence for Rill to check. Rill retains control of the parent task and stores the external session identity so it can steer existing work. Rill's own background Workers cover ordinary research, planning and deliverable production. This design does not assume the existence of a public interface to ChatGPT Work or any particular hosted service.
+
+## Planned computer and client access
+
+The [computer and client steps](phase.md#phase-5--access-from-computers-and-clients) extend the current runtime rather than creating additional assistant runtimes.
+
+- Browser tools act on an authorized browser profile through a standard automation interface. Browser sessions and credentials stay separate from memory and task reports.
+- Remote tool execution records the target host and workspace. Each host has its own access limits; the host running an operation may differ from the server retaining its conversation and task records.
+- The web interface and Telegram adapter submit messages to the existing runtime and query Activity and results. They use authenticated owner access, stable message IDs and explicit delivery destinations. They do not share service credentials with models or expose raw runtime storage to clients.
+- Deliverables are files with authorized references recorded alongside the originating task and evidence. Clients resolve these references under current access rules, including when the file is on a remote host. They must report an unavailable file instead of mistaking a saved path for a delivered artifact.
+
+No web transport, remote execution adapter or browser automation implementation is implied by this design.
 
 ## Memory architecture
 
-The following memory design is for later personal assistant work, not the independent harness. Revisit storage choices when that work begins.
+The following design guides [Phase 4](phase.md#phase-4--personal-memory-and-learning). The storage and retrieval choices remain subject to the owner’s review before implementation.
 
 Rill distinguishes three kinds of memory according to what they are used for, not according to how many databases the application runs.
 
