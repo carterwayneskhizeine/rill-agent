@@ -1,0 +1,52 @@
+# Proposed first implementation
+
+[Boundary diagram](README.md#the-boundary) · [API inventory](public-interfaces.md) · [Release procedure](upgrade-and-maintenance.md)
+
+## Smallest useful ownership split
+
+Keep one independently installed Roam application. Let the owner choose a designated session. The plugin stores a reference to it and resolves the current main conversation on use. A handoff may change that key. If the session is missing, archived, inaccessible or administratively disabled, explain the problem and request a new selection. Never create a replacement silently.
+
+| Proposed Rill code | Responsibility and dependency direction |
+| --- | --- |
+| Launch command | Resolve the owner's root once, select a trusted executable and isolated child environment, pass `--dir`, verify paths and forward supported lifecycle commands. It has no conversation protocol. [Profile rules](storage-and-profile.md) |
+| One plugin's `plugin.ts`, `contract.ts` and `server.ts` | Declare the Rill settings kind, owner authorization, primary session reference and specific memory operations. Use `v1/server` and `v1/sessions`. Add authenticated channel ingress here only when needed. |
+| Same plugin's `worker.ts` | Use `thingHarness` for the assistant's name, concise behavior rules and scoped retrieval. Use tool and generation hooks for explicit evidence. Keep external actions under the host's permissions. |
+| Optional `web.tsx` | Add a primary-session chooser, evidence links, corrections and the outcomes missing from existing views. Use session and coding UI extension points. No separate frontend framework. |
+| Personal knowledge functions | Implement the [memory design](../../architecture.md#memory-architecture) with its own provenance, correction and retention rules. Accept domain values and opaque references. Keep Roam imports in the facets. |
+
+These are responsibilities, not five packages. Start without a general adapter class, local HTTP proxy or duplicate session model. The plugin depends on exported contracts. The launcher depends on the CLI. Roam has no dependency on Rill application internals.
+
+## End-to-end ownership
+
+| Outcome | Reuse | Rill adds |
+| --- | --- | --- |
+| Conversations, provider selection and tools | [Roam and Pi](architecture.md), including MCP, native subagents and prompt discovery once isolated | Identity, preferences, trust decisions and current goals |
+| Longer assignments | [Coordinator](plugins-and-skills.md#behavior-and-adoption-decisions), separate session controls and reports | Decide when to delegate, associate the assignment with evidence and verify delivery |
+| Follow-up | Automation wakes a session | Consent, relevance, quiet hours, changed conditions and when to stop asking |
+| Personal learning | Host records and authorized hooks | Distinguish a tentative inference from an explicit preference. Record source, scope and confidence. Supersede errors, allow correction or deletion and test later retrieval. |
+| Existing projects and coding agents | Existing MCP services, optional Projects and supported external agent interfaces | Narrow scope, independent credentials, external session ID and verified result. No implicit access to another agent's profile. |
+| Browser, computer and files | [Browser, Computer Use, Pi Env and Files](browser-and-computer-use.md) | Require explicit target and permission, confirm result on that machine and restrict recipient access |
+| Channels and branding | Roam web, session parts, app surfaces, server routes | Rill wording, personal views and a future authenticated Telegram adapter. Native package names and full shell branding require separate decisions. |
+
+Roam owns transcripts, settings, worker state, schedules and reports. Keep references to their IDs with only the evidence essential for durable knowledge. A plugin-owned record can hold a channel's message ID, mapped request ID and receipt. It must not become a second queue of conversation turns. Never expose owner-only memory in a shared workspace, delegated agent prompt or project note by inheritance. Recheck access on retrieval and invalidate derived content after deletion.
+
+For example, a channel plugin verifies the sender and destination, derives a stable request ID from the channel event and invokes `SessionControl.send` as the server. The plugin verifies the matching committed response before delivery. A busy flag or newest answer alone cannot identify a reply when two clients send together. If correlation is ambiguous, hold delivery and show the ambiguity. The bounded `answer` window needs an explicit concurrency test before enabling a channel.
+
+## Order of work
+
+1. **First coding change, subject to owner approval.** Add the narrow launch command and fixture tests for the [profile gate](storage-and-profile.md#minimum-change-and-acceptance). Use a fake executable that records arguments and child environment. Check absolute paths and sibling key custody, reject default Pi selection and unsafe roots, and preserve a synthetic old `runtime.sqlite` byte for byte. Confirm the launcher refuses a candidate lacking the required discovery controls. Keep the current terminal unchanged.
+2. **First actual product acceptance.** Use an isolated Linux installation with file discovery disabled only where the effective plugin set permits it. Trace forbidden paths before accepting the installation. Enable the minimal identity facet, one owner, one selected session, one configured provider and the native web transcript. Reopen after restart and verify the same conversation. A restricted start does not complete full Skills and MCP acceptance.
+3. **Restore approved discovery.** Prefer an upstream root policy. If unavailable, present the narrowly scoped source diff, testing cost and distribution consequences for approval. Verify native instructions, Skills and MCP using allowed and forbidden fixtures. Remove any downstream change as soon as a released equivalent passes.
+4. **Qualify independent work.** Enable Coordinator, cancel one of two assignments, restart with a pending report and verify the surviving artifact. Then enable Automation, miss a slot during downtime and verify a single submission plus an independently confirmed outcome. Use the [upgrade rehearsal](upgrade-and-maintenance.md#3-rehearse-in-isolation) before retaining real work.
+5. **Add learning and access incrementally.** Start with explicit corrections, evidence and retrieval boundaries before automatic learning. Add preference-based follow-up conditions, project integrations, one machine at a time and finally external channels. Recheck permissions and upgrade recovery for each.
+
+## Suggested clarifications for the owner
+
+The existing [architecture](../../architecture.md) and [roadmap](../../phase.md) state targets. No change to their adopted goals is proposed here.
+
+- In the architecture, distinguish a maintained npm application and hosted plugin API from an external chat SDK. Specify the current limits of discovery isolation and desktop branding. See the [interface matrix](public-interfaces.md#call-matrix).
+- In adoption step 1, make the first acceptance cover project probes, vault recovery and subprocesses. Selecting a data directory alone cannot prove independence.
+- In the coordination and Activity steps, separate native subagent conversations, Coordinator sessions and Durable tasks. Treat the Activity view as a product outcome assembled from supported records.
+- In the access steps, distinguish Linux browser control, supported remote native desktops, browser file actions and Roam file delivery. Keep a Telegram bridge and automatic personal learning as Rill work.
+
+The remaining owner choices concern distribution of any temporary source change, use of external Radius services, optional native package branding and the scope of future data import. None is required to implement the launcher fixture tests.

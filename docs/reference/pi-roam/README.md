@@ -1,22 +1,62 @@
-# Pi Roam
+# Pi Roam as Rill's application host
 
-[Pi Roam](https://pi.dev/roam) is the selected host for Rill's product. The [architecture](../../architecture.md#target-architecture) owns the design and the [roadmap](../../phase.md) owns the implementation sequence. This reading records upstream public documentation and repositories checked on 2026-12-29; it does not claim that the extensions have been installed or tested in Rill.
+Read on 2026-12-29. This is source research and a proposed integration. The [architecture](../../architecture.md#target-architecture) and [roadmap](../../phase.md) own product decisions.
 
-Roam combines a resident server, saved sessions, Pi Durable, Chord, a web application and plugin interfaces. It supports self-hosting on the owner's infrastructure. See the [Pi source](https://github.com/earendil-works/pi) and [Roam downloads](https://pi.dev/download) for supported client and host platforms. Roam is alpha software; check the actual published API and plugin compatibility when implementing. Its native client availability varies by platform; the mobile web/PWA is sufficient for initial use.
+**Can we upgrade Roam like a global CLI?** Yes for the application distribution. [npm ships the command and the plugin API](public-interfaces.md). For the complete Rill product, one installation flag falls short. [Machine and project discovery](storage-and-profile.md) can still touch Pi files. The [official site](https://pi.dev/roam) calls Roam an alpha. Keep the application replaceable, extend it from inside its supported plugin hosts and qualify each release before switching. Ask upstream for configurable discovery roots. Carry a small reviewed change only if required and approved.
+
+## The boundary
+
+```mermaid
+flowchart LR
+  subgraph Rill
+    L[Profile and release launcher]
+    P[Identity and memory plugin]
+    M[(Personal knowledge and evidence references)]
+    P --> M
+  end
+  subgraph Upstream
+    C[pi-roam CLI]
+    H[Roam server and session workers]
+    U[Web UI and clients]
+    E[Coordinator and Automation]
+    D[(Roam stores)]
+    C --> H
+    U <-->|Chord| H
+    H <--> E
+    H --> D
+  end
+  L -->|explicit directory and process environment| C
+  P <-->|v1 server and worker contracts| H
+  P -->|v1 web contributions| U
+  H --> G[Machine and project discovery]
+  G -.->|needs policy before filesystem access| R[Approved roots only]
+```
+
+The plugin runs inside Roam. The boxes separate maintenance responsibilities. Rill does not need a client implementation of Chord, a scheduler or a second conversation database.
+
+| Decision | Start here |
+| --- | --- |
+| What may Rill call? | [Published surface and declaration audit](public-interfaces.md) |
+| What changes on an upgrade? | [Release, cutover and recovery procedure](upgrade-and-maintenance.md) |
+| What blocks deployment? | [Profile and data ownership](storage-and-profile.md) |
+| How does a turn run? | [Hosts, processes and message sequence](architecture.md) |
+| What can the ecosystem supply? | [Plugins and Skills](plugins-and-skills.md) and [machines and desktop control](browser-and-computer-use.md) |
+| What should we build first? | [Integration design and proposed clarifications](rill-integration-design.md) |
 
 ## Roam extensions
 
-| Project | What to reuse | Limits to keep in mind |
-|---|---|---|
-| [Coordinator](https://github.com/badlogic/pi-roam-coordinator) | Primary session, independently steered worker sessions, progress, cancellation and result reports | A completed turn is not proof of a completed assignment. The plugin documents limitations on reconstructing work while it is offline; it is not a worktree or PR automation engine. |
-| [Automation](https://github.com/badlogic/pi-roam-automation) | Persistent one-time and recurring schedules; pause and cancellation | A submission receipt does not establish task completion or notification delivery. Condition checks, reporting rules and event triggers may need Rill-specific work. |
-| [Browser](https://github.com/badlogic/pi-roam-browser) | Playwright/Chromium sessions, browser UI and agent/user interaction | Check profile persistence, host support and file transfer restrictions. Human interaction is useful but does not require Rill to build its own browser. |
-| [Computer Use](https://github.com/badlogic/pi-roam-computer-use) | Native desktop operation on supported machines | The documented native drivers target macOS and Windows; do not assume Linux GUI support. Desktop access is broad and requires appropriate host permissions. |
-| [Roam Projects](https://github.com/benvinegar/pi-roam-projects) | Optional worktree, project and PR workflow | Coding workflow reference, not a requirement for personal conversation. |
-| [Roam Approvals](https://github.com/badlogic/pi-roam-approvals) | Existing allow, ask and deny rules at the tool boundary | Tool policy is not an operating-system sandbox. |
-| [Roam Gondolin](https://github.com/badlogic/pi-roam-gondolin) | Optional isolated execution environment | Requires suitable host capabilities; not required for the initial deployment. |
-| [Pi Telegram](https://github.com/badlogic/pi-telegram) | Messaging interaction and delivery patterns | Pi CLI extension, not a drop-in Roam plugin. Use a supported Roam adapter for the same primary conversation. |
+Source ledger for all pages. Paths starting with `src/`, `plugins/` or `docs/` in Roam discussions are under `apps/roam/` in Pi. Other repositories use their own roots. Links identify inspected trees for reproduction. SHAs and versions record observations, never dependency requirements.
 
-Use [Pi Env](https://github.com/earendil-works/pi/tree/main/packages/env) for compatible remote execution and [Pi MCP](https://github.com/earendil-works/pi/tree/main/packages/mcp) for protocol integration through the host's supported surfaces. The public Roam plugin interfaces cover server, worker and web extensions; inspect their actual exports rather than relying on private source imports.
+| Repository | Inspected commit |
+| --- | --- |
+| [Pi main](https://github.com/earendil-works/pi/tree/d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb/apps/roam) | `d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb` |
+| [Pi release tag](https://github.com/earendil-works/pi/tree/v1.12.0/apps/roam) | `145f6b3a1f9239e82e587ad60a17290227ae1b55` |
+| [Coordinator](https://github.com/badlogic/pi-roam-coordinator/tree/88d1c893d393c38d6edfe4a3d3b209a8fb2a1213) | `88d1c893d393c38d6edfe4a3d3b209a8fb2a1213` |
+| [Automation](https://github.com/badlogic/pi-roam-automation/tree/c67028500948c8c5cafb14057df8142e53a0e43c) | `c67028500948c8c5cafb14057df8142e53a0e43c` |
+| [Browser](https://github.com/badlogic/pi-roam-browser/tree/f040fe8bdffbe760af37e66709c480111f3964e2) | `f040fe8bdffbe760af37e66709c480111f3964e2` |
+| [Computer Use](https://github.com/badlogic/pi-roam-computer-use/tree/4590adb244314255810e27fd9b47617aad8cdea6) | `4590adb244314255810e27fd9b47617aad8cdea6` |
+| [Projects](https://github.com/benvinegar/pi-roam-projects/tree/c2d524ef68f2aff81c7c5ea6667378456095a739) | `c2d524ef68f2aff81c7c5ea6667378456095a739` |
+| [Approvals](https://github.com/badlogic/pi-roam-approvals/tree/47f8021a68c45a46e781feae5b3eb418a4457069) | `47f8021a68c45a46e781feae5b3eb418a4457069` |
+| [Gondolin](https://github.com/badlogic/pi-roam-gondolin/tree/3bc1e0f630141f14e9def3556a9c915593d2001e) | `3bc1e0f630141f14e9def3556a9c915593d2001e` |
 
-The upstream mechanisms reduce the code Rill needs to maintain. Rill's own work is personal knowledge, automatic learning, assistant behavior and the gaps required to deliver its product experience. No separate prototype is required before beginning the adopted implementation; verify the actual deployment against the roadmap.
+Evidence consists of source paths, published metadata and static declaration checks. Recommendations are design judgments. Runtime behavior, client interoperability, migration outcomes and plugin coexistence remain untested. [Pi Telegram](https://github.com/badlogic/pi-telegram) remains a separate reference, outside this plugin audit.

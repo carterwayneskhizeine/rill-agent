@@ -8,7 +8,7 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 ## Pi Roam
 
-The [Roam reference](pi-roam/README.md) identifies the product host and reusable extensions. The [target architecture](../architecture.md#target-architecture) and [roadmap](../phase.md) define Rill's current adopted design; the earlier project comparisons below describe the terminal implementation and research at the time of reading.
+The [Roam source study and repository ledger](pi-roam/README.md) (2026-12-29) maps the application boundary, [published interfaces](pi-roam/public-interfaces.md), [profile constraints](pi-roam/storage-and-profile.md) and [upgrade procedure](pi-roam/upgrade-and-maintenance.md). The [architecture](../architecture.md#target-architecture) and [roadmap](../phase.md) own product decisions. Earlier comparisons below describe the terminal implementation and research at the time of reading.
 
 ## Pi and candidate extensions
 
