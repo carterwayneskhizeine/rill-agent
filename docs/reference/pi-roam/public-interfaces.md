@@ -39,6 +39,8 @@ There is no root `"."` export, `createRoam()` application factory or standalone 
 | Web and identity | Host `v1/web/transcript` `SessionParts`, `ComposerParts`, `v1/web/coding` `CodingRailSections`, `v1/web/kit` | `docs/ui-extension-points.md`, `docs/apps.md`, `plugins/host-bridge/README.md`. A plugin can supply views, app text and controls. No complete rebranding API for CLI, sign-in, installer, desktop package identity or updater found. |
 | Machines and files | Host `v1/environments` `Machines`, `v1/server/environments` `MachineHosts`, `v1/worker/environments` `MachineEnvs`, `v1/files` `Files` | `plugins/environments/contract*.ts` and `plugins/files/contract.ts`. File URLs are issued under access checks. See [execution paths](browser-and-computer-use.md). |
 
+`pi.shell-env` reads the login shell on the server only for model-provider key and header values; its values never reach pages or workers. It is not a general tool-environment channel, and Midi Rill keeps it disabled while inheriting its process environment instead.
+
 ### Two useful server boundaries
 
 - `v1/server` exports `ServerRuntime`, `WorkerRunners` and `WorkerRunnerWraps`. The runtime exposes the composed runner. Its `WorkerRunner` type includes `start`, `stop`, `retry`, `state`, `stored` and destructive `remove` (`src/api/v1/server.ts`). A wrapper can observe a runner. Rill should leave process and storage ownership with the built-in runner. Use conversation stop for cancellation.

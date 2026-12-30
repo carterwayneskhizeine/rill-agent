@@ -32,6 +32,34 @@ Open Coding and choose New. Keep **Work without a project**. Click the model nam
 
 The launcher enables native project instructions, Skills and MCP within approved roots. The [project access policy](reference/pi-roam/project-access.md) lists the roots, the ordered Skill directories and the `.pi` exclusion; opening a project or its folder picker does not read project `.pi`. A Settings MCP server connects through Roam's native transport and appears in the Code Mode namespace. A request to read one file does not restrict the worker's operating system permissions.
 
+### Environment and local tools
+
+Midi Rill runs with the launching process's environment. The launcher keeps the user's PATH, exported API keys, proxy variables, locale, version-manager variables and development-tool settings, and changes only what Rill owns: the private profile `HOME`, XDG directories, `TMPDIR`, `NODE_COMPILE_CACHE` and `PI_ROAM_DISCOVERY`. It removes inherited `PI_*` variables so another Pi or Pi Roam configuration cannot change the profile or discovery, and removes `NODE_OPTIONS` because Rill controls the Node runtime. Roam's server, session workers, Bash commands and MCP child programs receive this environment. Launcher errors and startup output never print environment values.
+
+An interactive terminal launch inherits the shell's exports. A systemd service does not read those exports; give it the intended environment with `Environment` and `EnvironmentFile`. For example:
+
+```ini
+[Unit]
+Description=Midi Rill server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/Code/rill-agent
+Environment=HOME=/root
+Environment=PATH=/root/.nvm/versions/node/v26.15.1/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-/root/.config/rill-midi/environment
+ExecStart=/root/.local/bin/rill midi server --port 42705
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Keep the environment file private and write one `NAME=value` pair per line. After changing it, run `systemctl --user daemon-reload` if the unit changed and `systemctl --user restart rill-midi`. Services started from the systemd unit use only the unit's environment; services started from a terminal or a persistent terminal session use that session's environment.
+
+Tavily CLI reads `TAVILY_API_KEY`, or a login stored in `~/.tavily/config.json` under its `HOME`. Rill passes an exported `TAVILY_API_KEY`. If it is not exported, the launcher reads only `api_key` from a private, owner-only `~/.tavily/config.json` in the owner's real home and supplies `TAVILY_API_KEY` to the Roam process tree, so `tvly login --api-key` keeps working without the key entering a conversation. OAuth-only configs and other credential stores are not copied. `tvly auth --json` reports the source without the key. Native `pi.shell-env` remains disabled; it is a server-side follower of login-shell variables for model-provider keys, not a general tool environment channel.
+
 ### Primary conversation
 
 With the server running, use `./rill midi plugin install` to install or update the bundled plugin. The launcher stages the source and [logo](assets/rill-logo.png) under the private profile, replaces its managed folder at `plugins/rill-midi` and runs Roam's Apply. Apply includes other pending plugin changes, so check `./rill midi plugin list` first. Confirm that `rill.midi` reports `on`. Use `./rill midi plugin off` and `./rill midi plugin on` to disable and re-enable it independently.
@@ -82,6 +110,8 @@ Coordinator runs as an ordinary Roam plugin: its workspaces, threads and session
 `upgrade` repeats those checks, stops the Midi Rill service when it is running, writes a verified private backup under `~/.rill/midi-upgrade/backups/<backup-id>` including the managed plugin registry, source links, copies and profile snapshots, switches the official and patched installations together, starts the candidate on the same port, and checks HTTP, service status, database integrity and every enabled managed plugin. A rejected candidate or a failure before switching leaves the running version unchanged. A failure after switching stops the candidate, archives its state under `~/.rill/midi-upgrade/archives/failed-*`, restores the backup and restarts the previous service. Success prints the backup path; the backup remains until the owner removes it.
 
 `rollback` verifies the selected backup before stopping the current service, preserves the post-upgrade profile under `~/.rill/midi-upgrade/archives/preserved-*`, restores the saved program, patch, managed plugin copies and links, Rill plugin, profile, Skills and matching vault key, checks database integrity, and restarts the service when it was running. If an upgrade was interrupted before switching, rollback clears the transaction and keeps the previous installation. Use `--backup ID` to select a backup directory by name. A lock and transaction record in `~/.rill/midi-upgrade` prevent concurrent upgrades and rollbacks; while a transaction is incomplete, ordinary `rill midi` commands refuse to run and name the rollback command. The [release procedure](reference/pi-roam/upgrade-and-maintenance.md#release-procedure) describes backup scope, compatibility rules and restore conditions.
+
+A code or script change is complete only after the relevant tests and checks pass and the change is applied to the formal port 42705 service. Preserve the profile, update through the upgrade path or launcher, restart the service through its actual service manager (`systemctl --user restart rill-midi` for the `rill-midi` user unit or `rill midi restart` for a terminal-started service), and verify the port, status, loaded plugins, loopback HTTP response and public hostname. If deployment fails, restore the last working version with the backup and `rollback` and report the actual state.
 
 ## Global launcher
 

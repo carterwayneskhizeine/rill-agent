@@ -110,25 +110,31 @@ function fixture(t: TestContext) {
   symlinkSync(resolve("docs/assets"), join(root, "docs/assets"));
   const app = stagePatchedApp(staged, writePatchFiles(root));
   installApp(prefix);
+  const syntheticBin = join(home, "synthetic-bin");
+  mkdirSync(syntheticBin, { recursive: true });
   function runWith(extra: NodeJS.ProcessEnv, ...args: string[]) {
     return spawnSync(join(root, "rill"), ["midi", ...args], {
       cwd: project, encoding: "utf8",
-      env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: join(home, ".pi"),
-        XDG_CONFIG_HOME: join(home, ".config"), NODE_OPTIONS: "--require=/missing", OPENAI_API_KEY: "private",
-        OPENCODE_API_KEY: "private", OPENCODE_GO_API_KEY: "private", ...extra },
+      env: { HOME: home, PATH: `${syntheticBin}:${process.env.PATH}`, PI_CODING_AGENT_DIR: join(home, ".pi"),
+        PI_ROAM_PI_DIRS: join(home, "wrong-pi-dirs"), XDG_CONFIG_HOME: join(home, ".config"),
+        NODE_OPTIONS: "--require=/missing", OPENAI_API_KEY: "private",
+        OPENCODE_API_KEY: "private", OPENCODE_GO_API_KEY: "private",
+        MIDI_TEST_MARKER: "synthetic-environment-marker", HTTP_PROXY: "http://127.0.0.1:7890",
+        HTTPS_PROXY: "http://127.0.0.1:7891", LANG: "C.UTF-8", NVM_DIR: join(home, "synthetic-nvm"), ...extra },
     });
   }
   function run(...args: string[]) {
     return runWith({}, ...args);
   }
   return {
-    run, runWith, home, data, records, prefix, staged, entry: app.entry,
+    run, runWith, home, data, records, prefix, staged, entry: app.entry, syntheticBin,
     packageRoot: join(prefix, "lib/node_modules/@earendil-works/pi-roam"),
   };
 }
 
-test("midi uses the installed CLI with a private environment and preserves terminal and Pi files", t => {
-  const { run, home, data, records } = fixture(t);
+test("midi uses the installed CLI with inherited user environment and preserves terminal and Pi files", t => {
+  const { run, home, data, records, syntheticBin } = fixture(t);
+  const customPath = `${syntheticBin}:${process.env.PATH}`;
   for (const command of ["start", "server", "restart", "status", "stop"]) {
     const starts = ["start", "server", "restart"].includes(command);
     const flags = starts ? ["--port", "0"] : [];
@@ -141,7 +147,14 @@ test("midi uses the installed CLI with a private environment and preserves termi
     assert.deepEqual(args, [command, "--dir", data, ...flags, ...(starts ? ["--host", "127.0.0.1"] : [])]);
     assert.equal(cwd, join(data, "home"));
     assert.equal(env.HOME, cwd);
-    for (const key of ["PI_CODING_AGENT_DIR", "OPENAI_API_KEY", "NODE_OPTIONS"]) assert.equal(env[key], undefined);
+    assert.equal(env.PATH, customPath);
+    assert.equal(env.MIDI_TEST_MARKER, "synthetic-environment-marker");
+    assert.equal(env.HTTP_PROXY, "http://127.0.0.1:7890");
+    assert.equal(env.HTTPS_PROXY, "http://127.0.0.1:7891");
+    assert.equal(env.LANG, "C.UTF-8");
+    assert.equal(env.NVM_DIR, join(home, "synthetic-nvm"));
+    for (const key of ["OPENAI_API_KEY", "OPENCODE_API_KEY", "OPENCODE_GO_API_KEY"]) assert.equal(env[key], "private");
+    for (const key of ["PI_CODING_AGENT_DIR", "PI_ROAM_PI_DIRS", "NODE_OPTIONS"]) assert.equal(env[key], undefined);
     for (const key of ["TMPDIR", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "NODE_COMPILE_CACHE"]) {
       assert.ok(env[key].startsWith(data + "/"));
     }
@@ -159,6 +172,28 @@ test("midi uses the installed CLI with a private environment and preserves termi
   assert.equal(JSON.parse(run("paths", "--json").stdout).data, data);
   for (const file of records) assert.equal(readFileSync(join(home, file), "utf8"), file);
   assert.equal(existsSync(join(home, ".rill/skills")), true);
+});
+
+test("midi reuses a private Tavily config through its native variable without logging the key", t => {
+  const { runWith, home } = fixture(t);
+  const configDir = join(home, ".tavily");
+  mkdirSync(configDir, { mode: 0o700 });
+  writeFileSync(join(configDir, "config.json"), JSON.stringify({ api_key: "tvly-synthetic-file-key" }), { mode: 0o600 });
+  const fromFile = runWith({}, "status");
+  assert.equal(fromFile.status, 0, fromFile.stderr);
+  assert.equal(JSON.parse(fromFile.stdout).env.TAVILY_API_KEY, "tvly-synthetic-file-key");
+  assert.doesNotMatch(fromFile.stderr, /tvly-synthetic-file-key/);
+  const fromEnv = runWith({ TAVILY_API_KEY: "tvly-synthetic-env-key" }, "status");
+  assert.equal(JSON.parse(fromEnv.stdout).env.TAVILY_API_KEY, "tvly-synthetic-env-key");
+  chmodSync(join(configDir, "config.json"), 0o644);
+  const readable = runWith({}, "status");
+  assert.equal(JSON.parse(readable.stdout).env.TAVILY_API_KEY, undefined);
+  chmodSync(join(configDir, "config.json"), 0o600);
+  writeFileSync(join(configDir, "config.json"), "private invalid JSON", { mode: 0o600 });
+  const invalid = runWith({}, "status");
+  assert.equal(invalid.status, 0, invalid.stderr);
+  assert.equal(JSON.parse(invalid.stdout).env.TAVILY_API_KEY, undefined);
+  assert.doesNotMatch(invalid.stdout + invalid.stderr, /private invalid/);
 });
 
 test("midi computes ordered Skill roots from project, RILL_SKILLS_DIRS, .rill and .agents", t => {
@@ -272,7 +307,7 @@ test("midi enables prompt and MCP, migrates the old locked profile and rejects c
   }
 });
 
-test("midi restart preserves native server, worker and vault files without forwarding provider keys", t => {
+test("midi restart preserves native server, worker and vault files", t => {
   const { run, data, home } = fixture(t);
   assert.equal(run("start").status, 0);
   const vault = join(home, ".rill/.roam.secrets-key-test/key");
@@ -284,7 +319,7 @@ test("midi restart preserves native server, worker and vault files without forwa
   }
   const result = run("restart");
   assert.equal(result.status, 0, result.stderr);
-  assert.doesNotMatch(result.stdout + result.stderr, /synthetic private record|OPENCODE_API_KEY|OPENCODE_GO_API_KEY/);
+  assert.doesNotMatch(result.stdout + result.stderr, /synthetic private record/);
   for (const path of files) assert.equal(readFileSync(path, "utf8"), "synthetic private record");
 
   for (const path of [worker, vault]) {

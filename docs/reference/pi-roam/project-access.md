@@ -45,6 +45,8 @@ The launcher verifies the official npm installation and a staged patched copy ke
 
 The profile's `pi.json` keeps only the host and the unrelated disabled plugins (`pi.shell-env`, `pi.ssh`, `pi.radius`). `pi.prompt` and `pi.mcp` remain enabled. An existing profile containing exactly the previous locked configuration is migrated on launch; any other configuration is refused without copying its contents into an error. The launcher rejects unsafe profile links, hard links, `.pi` entries, a device policy at `/etc/pi`, unsafe homes and unsafe `~/.rill/skills/` entries. Existing `~/.local/share/rill-midi/`, `~/.rill/roam/`, terminal records and the CLI database remain independent.
 
+The launcher builds the Roam environment from its own process environment: PATH, exported API keys, proxies, locale, version-manager and tool variables reach the server, workers, Bash and MCP children, while Rill overrides HOME, XDG paths, TMPDIR, NODE_COMPILE_CACHE and PI_ROAM_DISCOVERY and removes inherited `PI_*` variables and `NODE_OPTIONS`. The [architecture](../../architecture.md#rill-data-directory) owns the rule, including systemd and Tavily config adaptation; values are not logged or placed in prompts.
+
 ## Isolation checks
 
 The [project-access evaluation](../../evaluation.md#midi-rill-project-access-skills-and-mcp) records the traces and synthetic data. The current acceptance runs a scripted model and a live OpenCode Go model through the native Web UI, with a read-only official prefix, private temporary home, synthetic projects, ordered user Skills, a parent instruction file, a locked project, `.pi` and `.config/pi` bait trees, and a symlink and hard link Skill:

@@ -1,7 +1,11 @@
 import { execFileSync } from "node:child_process";
 import {
+  closeSync,
+  constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -187,11 +191,54 @@ export function checkDevicePolicy() {
   if (lstatSync("/etc/pi", { throwIfNoEntry: false })) throw new Error("Unverified device policy: /etc/pi");
 }
 
-/** Builds the controlled environment for a Roam process. The child never inherits provider keys or PATH beyond Node. */
-export function buildRoamEnvironment(paths: RoamPaths, policyHome: string, rawSkillDirs?: string) {
+// Tavily CLI has no config-directory variable: it reads $HOME/.tavily/config.json and prefers TAVILY_API_KEY.
+// Rill keeps its own child HOME, so this adapter copies only the tool's api_key into its native variable.
+function readTavilyApiKey(home: string) {
+  const path = join(home, ".tavily", "config.json");
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.uid !== process.getuid!() || info.nlink !== 1 || (info.mode & 0o077) !== 0 || info.size > 64 * 1024) {
+      return undefined;
+    }
+    const parsed: unknown = JSON.parse(readFileSync(fd, "utf8"));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+    const value = (parsed as Record<string, unknown>).api_key;
+    const key = typeof value === "string" ? value.trim() : "";
+    return key || undefined;
+  } catch {
+    // A malformed or unreadable config must not disclose its contents or block startup.
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Builds the environment for Roam and its workers from the launching environment. Rill keeps the user's PATH,
+ * exported credentials, proxies, locale, version-manager and tool variables, and replaces only the values it owns:
+ * the private profile home and XDG directories, temporary storage, Node compile cache, discovery policy, and any
+ * inherited Pi/Pi Roam control variables (so user environment cannot point Roam at a Pi profile). NODE_OPTIONS is
+ * dropped because Rill must control the Node runtime it starts. When TAVILY_API_KEY is absent, a private
+ * ~/.tavily/config.json in the owner's home supplies it so an existing Tavily CLI login keeps working.
+ */
+export function buildRoamEnvironment(paths: RoamPaths, policyHome: string, rawSkillDirs?: string, baseEnv: NodeJS.ProcessEnv = process.env) {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(baseEnv)) {
+    if (value === undefined) continue;
+    if (name.startsWith("PI_") || name === "NODE_OPTIONS") continue;
+    env[name] = value;
+  }
+  const tavily = env.TAVILY_API_KEY ? undefined : readTavilyApiKey(policyHome);
   return {
+    ...env,
     HOME: paths.childHome,
-    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: env.PATH?.trim() ? env.PATH : `${dirname(process.execPath)}:/usr/bin:/bin`,
     TMPDIR: paths.tmp,
     XDG_RUNTIME_DIR: paths.tmp,
     NODE_COMPILE_CACHE: join(paths.data, "cache/node"),
@@ -199,6 +246,7 @@ export function buildRoamEnvironment(paths: RoamPaths, policyHome: string, rawSk
     XDG_CACHE_HOME: join(paths.childHome, "cache"),
     XDG_DATA_HOME: join(paths.childHome, "data"),
     XDG_STATE_HOME: join(paths.childHome, "state"),
+    ...(tavily ? { TAVILY_API_KEY: tavily } : {}),
     PI_ROAM_DISCOVERY: JSON.stringify(midiPolicy(policyHome, rawSkillDirs)),
   };
 }
