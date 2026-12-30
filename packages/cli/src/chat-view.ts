@@ -17,6 +17,7 @@ export const commands = [
   { name: "copy", description: "Copy the last reply as Markdown" },
   { name: "tasks", description: "List tasks, filter with group NAME, inspect, cancel or resume" },
   { name: "resume", description: "Open a saved conversation" },
+  { name: "permissions", description: "Choose Ask for approval, Approve for me, Full Access or Read Only" },
   { name: "model", description: "Choose a model from the catalog" },
   { name: "thinking", description: "Choose the reasoning level for this model" },
   { name: "login", description: "Save or replace a provider API key" },
@@ -173,7 +174,8 @@ export class ChatView {
   private bar = new StatusBar();
   private reply?: AssistantMessageComponent;
   private tools = new Map<string, ReturnType<typeof toolBlock>>();
-  private expanded = false;
+  private thinkingExpanded = true;
+  private toolExpanded = false;
   private details: ((expanded: boolean) => void)[] = [];
   private safe = displayFilter();
   private loader?: Loader;
@@ -317,11 +319,24 @@ export class ChatView {
     this.screen.requestRender();
   }
 
-  choose(title: string, items: SelectItem[], select: (item: SelectItem) => void, filter?: string) {
+  safeText(text: string) {
+    return this.safe(text);
+  }
+
+  cancelChoice() {
+    if (this.choosing) this.focusEditor();
+  }
+
+  choose(title: string, items: SelectItem[], select: (item: SelectItem) => void, filter?: string,
+      cancel?: () => void, selected?: string) {
     this.choosing = true;
     this.refreshComposer();
     const panel = new Container();
     const list = new SelectList(items, 6, listTheme);
+    if (selected !== undefined) {
+      const index = items.findIndex(item => item.value === selected);
+      if (index >= 0) list.setSelectedIndex(index);
+    }
     const keys = ["up", "down", "pageUp", "pageDown", "enter", "escape"] as const;
     panel.addChild(new Text(title, 1, 0));
     let focus: SelectList | Input = list;
@@ -352,7 +367,7 @@ export class ChatView {
         return wrapTextWithAnsi(text, Math.max(1, width - 2)).map(line => " " + dim(line));
       },
     });
-    list.onCancel = () => this.focusEditor();
+    list.onCancel = () => { this.focusEditor(); cancel?.(); };
     list.onSelect = item => { this.focusEditor(); select(item); };
     this.input.clear();
     this.input.addChild(panel);
@@ -404,8 +419,10 @@ export class ChatView {
   }
 
   toggleDetails() {
-    this.expanded = !this.expanded;
-    for (const toggle of this.details) toggle(this.expanded);
+    const expand = !(this.thinkingExpanded && this.toolExpanded);
+    this.thinkingExpanded = expand;
+    this.toolExpanded = expand;
+    for (const toggle of this.details) toggle(expand);
     this.screen.requestRender();
   }
 
@@ -426,7 +443,7 @@ export class ChatView {
       return;
     }
     if (!this.reply) {
-      const block = new Reply(undefined, !this.expanded, markdownTheme, "Thinking……");
+      const block = new Reply(undefined, !this.thinkingExpanded, markdownTheme, "Thinking……");
       this.reply = block;
       this.transcript.addChild(block);
       this.details.push(expand => block.setHideThinkingBlock(!expand));
@@ -444,7 +461,7 @@ export class ChatView {
       const item = toolBlock(this.screen, this.workspace, event, this.safe);
       this.transcript.addChild(item.block);
       this.details.push(expand => item.block.setExpanded(expand));
-      if (this.expanded) item.block.setExpanded(true);
+      if (this.toolExpanded) item.block.setExpanded(true);
       this.tools.set(event.id, item);
     }
     if (event.status !== "running" && event.status !== "checking") this.tools.delete(event.id);

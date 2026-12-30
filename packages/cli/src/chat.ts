@@ -23,27 +23,55 @@ import { sources, updateKey } from "../../ai/src/auth.ts";
 import type { TokenUsage } from "../../ai/src/model.ts";
 import { piAdapter } from "../../ai/src/pi-model.ts";
 import { resultText } from "../../agent/src/task-results.ts";
+import { workspaceTools } from "../../tools/src/index.ts";
+import {
+  modeDescriptions, modeGrant, modeLabels, parsePermissionMode, permissionChoices,
+  type ApprovalDecision, type PermissionMode, type PermissionRequest, type SelectablePermissionMode,
+} from "../../tools/src/permissions.ts";
+import type { BashCommands } from "../../tools/src/bash.ts";
 import { ChatView, commands } from "./chat-view.ts";
 import {
-  displayPath, formatProjectInstructions, readGitBranch, statusReport, type ChatStatus, type TurnStatus,
+  displayPath, formatProjectInstructions, permissionSummary, readGitBranch, statusReport,
+  type ChatStatus, type TurnStatus,
 } from "./status.ts";
 
-const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--mcp-config FILE] [--allow-all] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
+const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--mcp-config FILE] [--permissions MODE] [--allow-all] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
 
 Chat associates saved conversations with the workspace. Use /login or set <PROVIDER>_API_KEY for the selected model.
-Workspace access starts read-only. --allow-write enables write and edit. Repeat --allow-bash for each exact command.
---allow-all enables write, edit and unsandboxed host Bash with network access. Bash can change files outside the workspace.
-Grants apply only to this launch and are never restored from a saved conversation.
+Workspace access starts read-only unless you choose a mode or launch grants.
+--permissions MODE selects ask (Ask for approval), approve (Approve for me), full (Full Access) or read-only (Read Only).
+--allow-all selects Full Access: workspace read, write, edit and workspace Bash in a sandbox. It does not expose the host home or ~/.rill.
+--allow-write enables write and edit. Repeat --allow-bash for each exact read-only command.
+--permissions cannot be combined with --allow-all, --allow-write or --allow-bash; --allow-all takes precedence over the older flags.
+A mode or approval lasts only for this process; resuming a saved conversation does not restore it.
 --mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
 Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS, ~/.rill/skills and ~/.agents/skills. Use /skills to list them.
+Use /permissions to choose a mode, and confirm or deny operations that need approval.
 Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message.
-Ctrl+O toggles thinking and tool output. Page Up and Page Down scroll.
+Thinking opens expanded. Ctrl+O toggles all thinking and tool regions. Page Up and Page Down scroll.
 Esc or Ctrl+C cancels a turn. Ctrl+C at idle leaves chat open; use /exit to leave.
 Suggested next messages are on by default. --no-suggestions or /suggestions off turns them off.
 They use the selected model once after a successful turn and are never saved unless entered.
 
 ${commands.map(command => `/${command.name}  ${command.description}`).join("\n")}`;
+
+type PermissionState =
+  | { kind: "legacy"; write: boolean; commands: BashCommands }
+  | { kind: "mode"; mode: SelectablePermissionMode };
+
+function stateGrants(state: PermissionState) {
+  return state.kind === "legacy" ? { write: state.write, commands: state.commands } :
+    modeGrant(state.mode, { write: false, commands: [] });
+}
+
+function stateMode(state: PermissionState) {
+  return state.kind === "mode" ? state.mode : "legacy";
+}
+
+function stateLabel(state: PermissionState) {
+  return state.kind === "mode" ? modeLabels[state.mode] : permissionSummary(state.write, state.commands);
+}
 
 interface SuggestionSeed {
   sessionId: string;
@@ -74,7 +102,8 @@ function suggestionTurn(turn?: TurnMetrics, usage?: TokenUsage, reason?: string)
 
 async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<ReturnType<typeof prepareWorkspace>>, path: string,
     model: string | undefined, initial: SessionView | undefined, windowLimit: number | undefined,
-    suggestionsEnabledInitially: boolean, trustProject: boolean, mcp?: McpConfig) {
+    suggestionsEnabledInitially: boolean, trustProject: boolean, mcp?: McpConfig,
+    initialPermission: PermissionState = { kind: "legacy", write: access.write, commands: access.commands }) {
   const terminal = new ProcessTerminal();
   const screen = new TuiAltScreen(terminal, true, undefined, { mouse: true, copyOnSelect: false });
   const view = new ChatView(screen, path, submit);
@@ -104,15 +133,20 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   const exit = Promise.withResolvers<number>();
   const shutdown = new AbortController();
 
+  let permission: PermissionState = initialPermission;
+  let activeSend: ((frame: unknown) => void) | undefined;
   const selectedModel = () => selectModel(override, session?.savedModel);
-  const workspace = { root: access.root, path, write: access.write };
+  const currentGrants = () => stateGrants(permission);
+  const workspaceView = () => ({ root: access.root, path, write: currentGrants().write });
+  const currentTools = () => permission.kind === "legacy" ? access.tools :
+    workspaceTools(access.root, currentGrants().write, currentGrants().commands);
   let mcpStatus: McpStatus | undefined = mcp && { server: mcp.name, state: "idle", tools: [] };
   let mcpDeclarations: ReturnType<typeof turnToolDeclarations> = [];
-  let resources: TurnResources = loadTurnResources({ workspace, trustProject });
+  let resources: TurnResources = loadTurnResources({ workspace: workspaceView(), trustProject });
   let pendingSkill: PendingSkill | undefined;
 
   function refreshResources() {
-    resources = loadTurnResources({ workspace, trustProject });
+    resources = loadTurnResources({ workspace: workspaceView(), trustProject });
   }
 
   function skillTools(preloaded?: string) {
@@ -132,9 +166,10 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     const selected = pendingSkill ? { skill: pendingSkill.info, body: pendingSkill.body } : undefined;
     const harness = [...skillTools(pendingSkill?.info.name), ...historyTools(session?.summary)];
     const background = session?.hasTasks ? [delegationTool, statusTool] : [delegationTool];
+    const tools = currentTools();
     const system = createInitialSystemMessage(
-      buildTurnSystemPrompt(current, resources, selected, workspace) + "\n\n" + delegationInstructions,
-      [...turnToolDeclarations(access.tools, harness), ...mcpDeclarations, ...background.map(tool => toToolDeclaration(tool))],
+      buildTurnSystemPrompt(current, resources, selected, workspaceView()) + "\n\n" + delegationInstructions,
+      [...turnToolDeclarations(tools, harness), ...mcpDeclarations, ...background.map(tool => toToolDeclaration(tool))],
     );
     const history = sessionHistory({
       messages: session?.messages ?? [], ...(session?.summary === undefined ? {} : { summary: session.summary }),
@@ -142,10 +177,11 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     const context = capabilities ? contextSnapshot(
       system ? [system, ...history] : history, capabilities.contextWindow, capabilities.maxTokens, windowLimit,
     ) : undefined;
+    const grants = currentGrants();
     const status: ChatStatus = {
       thinking: adapter.thinking(), workspace: path, runningTasks, ...(branch === undefined ? {} : { branch }),
-      write: access.write, commands: access.commands,
-      tools: [...toolNames(access.tools, harness), ...background.map(tool => tool.name)], model: current, ...(capabilities ? { capabilities } : {}),
+      write: grants.write, commands: grants.commands, permissionMode: stateMode(permission),
+      tools: [...toolNames(tools, harness), ...background.map(tool => tool.name)], model: current, ...(capabilities ? { capabilities } : {}),
       ...(context ? { context } : {}), ...(session ? { session: session.id } : {}),
       ...(turn ? { turn } : {}), suggestions: suggestionsEnabled,
       mcp: mcpStatus, projectInstructions: resources.instructions, skills: resources.skills.skills.length,
@@ -201,7 +237,8 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
           await call("chatTask", [args[1], location(), id, true], { signal: shutdown.signal });
         } else if (args.length === 2 && args[0] === "resume") {
           const task = await call("resumeChatTask", [args[1], location(), id, {
-            grants: { command: "resume", workspace: workspace.path, write: access.write, commands: access.commands, trustProject },
+            grants: { command: "resume", workspace: path, write: currentGrants().write, commands: currentGrants().commands,
+              ...(permission.kind === "mode" ? { permissionMode: permission.mode } : {}), trustProject },
             settings: launchSettings(), mcp, windowLimit,
           }], { signal: shutdown.signal });
           view.notice(`Task ${task.id} · ${task.state}`);
@@ -225,6 +262,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     if (closing) return;
     closing = true;
     invalidateSuggestion();
+    view.cancelChoice();
     shutdown.abort();
     controller?.abort();
     exit.resolve(code);
@@ -289,6 +327,59 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       adapter.setThinking(level === "default" ? undefined : level);
       updateStatus();
     } else view.notice("Choose a thinking level from " + levels.join(", ") + ".");
+  }
+
+  function applyPermission(mode: SelectablePermissionMode) {
+    permission = { kind: "mode", mode };
+    activeSend?.({ permission: { mode } });
+    updateStatus();
+    view.notice(`Permission mode: ${modeLabels[mode]}. ${modeDescriptions[mode]} ` +
+      "Applies to subsequent tool calls in this chat; resuming a conversation does not restore it.");
+  }
+
+  function choosePermissions(level?: string) {
+    if (level !== undefined) {
+      const mode = parsePermissionMode(level);
+      if (!mode) view.notice("Use /permissions ask, approve, full or read-only.");
+      else applyPermission(mode);
+      return;
+    }
+    view.choose(`Permission mode · current: ${stateLabel(permission)}`,
+      permissionChoices.map(({ value, label, description }) => ({ value, label, description })),
+      item => applyPermission(item.value as SelectablePermissionMode), undefined, undefined,
+      permission.kind === "mode" ? permission.mode : permission.write || permission.commands.length ? undefined : "read-only");
+  }
+
+  function requestApproval(request: PermissionRequest, signal: AbortSignal): Promise<ApprovalDecision> {
+    if (closing || signal.aborted) return Promise.resolve("cancel");
+    return new Promise(resolve => {
+      let done = false;
+      const finish = (decision: ApprovalDecision, abortTurn = false) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener("abort", onAbort);
+        if (abortTurn && controller && !controller.signal.aborted) controller.abort();
+        resolve(decision);
+      };
+      const onAbort = () => {
+        view.cancelChoice();
+        finish("cancel");
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      const kind = request.kind === "bash" ? "Run Bash command" : request.kind === "write" ? "Write file" :
+        request.kind === "edit" ? "Edit file" : "Run MCP tool";
+      const detail = request.kind === "bash" ? request.command ?? "(missing command)" :
+        request.kind === "write" || request.kind === "edit" ? request.target ?? "(missing path)" :
+        [request.target ?? request.tool, request.preview].filter(Boolean).join(" ");
+      const preview = request.kind === "write" && request.preview ? `\nContent preview: ${request.preview}` : "";
+      const title = view.safeText(`${kind}?\n${detail}${preview}\n${request.reason}`);
+      view.choose(title, [
+        { value: "approve", label: "Approve once", description: `Run this ${request.tool} operation once.` },
+        { value: "deny", label: "Deny", description: "Skip the operation and return the denial to the model." },
+        { value: "cancel", label: "Cancel turn", description: "Stop this turn without running the operation." },
+      ], item => finish(item.value as ApprovalDecision, item.value === "cancel"), undefined,
+        () => finish("cancel", true));
+    });
   }
 
   function manageKey(login: boolean, configured: Map<string, string>) {
@@ -405,10 +496,13 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
 
   async function send(prompt: string, signal: AbortSignal, selectedSkill?: string) {
     let started = false;
+    const grants = currentGrants();
+    const mode = permission.kind === "mode" ? permission.mode : undefined;
     try {
     await runTurn({
       prompt, model: override, thinking: adapter.thinking(), windowLimit, ...location(),
-      write: access.write, commands: access.commands, trustProject, mcp,
+      write: grants.write, commands: grants.commands, ...(mode === undefined ? {} : { permissionMode: mode }),
+      trustProject, mcp,
       ...(selectedSkill === undefined ? {} : { selectedSkill }),
       id: session?.id, fresh, expectedProvider: modelProvider(session?.savedModel),
     }, signal, event => {
@@ -468,8 +562,15 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
         default:
           view.progress(event, signal.aborted);
       }
+    }, true, {
+      approve: request => requestApproval(request, signal),
+      onOpen: send => {
+        activeSend = send;
+        if (permission.kind === "mode") send({ permission: { mode: permission.mode } });
+      },
     });
     } finally {
+      activeSend = undefined;
       if (selectedSkill !== undefined && pendingSkill?.info.name === selectedSkill) {
         pendingSkill = undefined;
         if (!closing) updateStatus();
@@ -532,6 +633,10 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     }
     const [command, ...args] = text.split(/\s+/);
     if (command === "/thinking") chooseThinking(args.join(" "));
+    else if (command === "/permissions") {
+      if (args.length > 1) view.notice("Use /permissions [ask|approve|full|read-only].");
+      else choosePermissions(args[0]);
+    }
     else if (command === "/model" || command === "/login" || command === "/logout") {
       try {
         const configured = sources(adapter.providers);
@@ -665,6 +770,7 @@ async function main() {
   try {
     ({ values } = parseArgs({ options: {
       model: { type: "string" }, session: { type: "string" }, workspace: { type: "string" },
+      permissions: { type: "string" },
       "allow-all": { type: "boolean" }, "allow-write": { type: "boolean" }, "allow-bash": { type: "string", multiple: true },
       "mcp-config": { type: "string" }, "trust-project": { type: "boolean" }, "no-suggestions": { type: "boolean" },
       help: { type: "boolean", short: "h" },
@@ -683,6 +789,23 @@ async function main() {
     console.error("Supply a nonempty command for each --allow-bash.");
     return 2;
   }
+  const permissionFlag = values.permissions;
+  let selectedMode: SelectablePermissionMode | undefined;
+  if (permissionFlag !== undefined) {
+    selectedMode = parsePermissionMode(permissionFlag);
+    if (!selectedMode) {
+      console.error("Use --permissions ask, approve, full or read-only.");
+      return 2;
+    }
+    if ((values["allow-all"] ?? false) || (values["allow-write"] ?? false) || commands.length) {
+      console.error("Cannot combine --permissions with --allow-all, --allow-write or --allow-bash.");
+      return 2;
+    }
+  }
+  const all = values["allow-all"] ?? false;
+  const initialPermission: PermissionState = selectedMode !== undefined ? { kind: "mode", mode: selectedMode } :
+    all ? { kind: "mode", mode: "full" } :
+    { kind: "legacy", write: values["allow-write"] ?? false, commands };
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     console.error("rill chat needs an interactive terminal. Use rill model for piped input or output.");
     return 2;
@@ -702,8 +825,9 @@ async function main() {
   }
   let access;
   try {
-    const all = values["allow-all"] ?? false;
-    access = await prepareWorkspace(values.workspace, all || !!values["allow-write"], all ? "host" : commands);
+    access = await prepareWorkspace(values.workspace, initialPermission.kind === "legacy" && initialPermission.write,
+      initialPermission.kind === "legacy" ? initialPermission.commands : [],
+      undefined, initialPermission.kind === "mode" ? { permissionMode: initialPermission.mode } : {});
   } catch {
     console.error("Cannot open workspace. Use an existing Linux directory that does not contain ~/.rill.");
     return 2;
@@ -720,7 +844,7 @@ async function main() {
       return 2;
     }
     return await chat(adapter, access, path, values.model, initial, limit, !values["no-suggestions"],
-      values["trust-project"] ?? false, mcp);
+      values["trust-project"] ?? false, mcp, initialPermission);
   } catch {
     console.error("Interactive terminal stopped unexpectedly.");
     return 1;

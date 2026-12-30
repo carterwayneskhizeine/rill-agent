@@ -1,6 +1,6 @@
 # Rill terminal
 
-This guide documents Rill CLI and its saved records. The [global terminal command](phase.md#global-terminal-command-planned) is planned; the commands below describe the current implementation. Midi Rill is the complementary Pi Roam-based application, with its own management command and interface.
+This guide documents Rill CLI and its saved records. The [global terminal command](phase.md#global-terminal-command-and-permission-modes-complete) starts chat in the current directory and the [permission modes](#permission-modes) control workspace actions. Midi Rill is the complementary Pi Roam-based application, with its own management command and interface.
 
 ## Midi Rill
 
@@ -53,6 +53,18 @@ In Coding, open an existing chat or send the first message in a new chat without
 
 `rollback` verifies the selected backup before stopping the current service, preserves the post-upgrade profile under `~/.rill/midi-upgrade/archives/preserved-*`, restores the saved program, patch, plugin, profile, Skills and matching vault key, checks database integrity, and restarts the service when it was running. If an upgrade was interrupted before switching, rollback clears the transaction and keeps the previous installation. Use `--backup ID` to select a backup directory by name. A lock and transaction record in `~/.rill/midi-upgrade` prevent concurrent upgrades and rollbacks; while a transaction is incomplete, ordinary `rill midi` commands refuse to run and name the rollback command. The [release procedure](reference/pi-roam/upgrade-and-maintenance.md#release-procedure) describes backup scope, compatibility rules and restore conditions.
 
+## Global launcher
+
+Install the repository launcher on your PATH by linking it into an existing PATH directory, for example:
+
+```sh
+ln -s /path/to/rill-agent/rill "$HOME/.local/bin/rill"
+cd ~/Code/Project
+rill
+```
+
+With no subcommand, `rill` starts the [interactive terminal](#interactive-terminal) with the current directory as its workspace, the saved model and provider settings, and the [default read-only launch state](#permission-modes). Extra flags pass through: `rill --trust-project --allow-all` starts in Full Access in the current directory, and `rill --permissions ask` selects Ask for approval. Supplying `--workspace DIR` overrides the current directory. The launcher keeps the existing `rill chat`, `rill model`, `rill task`, `rill runtime` and `rill midi` subcommands. It runs Rill's own client, never needs a running Roam server, and does not invoke the upstream Pi CLI or read `~/.pi`.
+
 ## Independent terminal
 
 The [launcher](../rill) uses Bash, GNU realpath and Node with native TypeScript support. From the repository root, install the dependencies and supply the DeepSeek key through the environment. The example hides input and keeps the key out of shell history.
@@ -95,7 +107,7 @@ Use `/thinking high` in chat or `./rill model --thinking high 'Explain this resu
 
 ## Main conversation prompt
 
-Both terminal clients start each main turn with [Rill's built-in identity and behavior](architecture.md#implementation-boundaries), including the selected model ID. The prompt then adds optional instructions from `RILL_SYSTEM_PROMPT`, the resolved authorized workspace path and file access, trusted project instructions, available Skill metadata, and any Skill you select for that turn. Rill rebuilds the prompt from the current settings and files when you send a message, including after a restart or model switch. File tools require relative paths, and tool access follows the launch grants. See [project instructions and Skills](#project-instructions-and-skills) for trust and selection.
+Both terminal clients start each main turn with [Rill's built-in identity and behavior](architecture.md#implementation-boundaries), including the selected model ID. The prompt then adds optional instructions from `RILL_SYSTEM_PROMPT`, the resolved authorized workspace path and file access, trusted project instructions, available Skill metadata, and any Skill you select for that turn. Rill rebuilds the prompt from the current settings and files when you send a message, including after a restart or model switch. File tools require relative paths, and tool access follows the current [permission mode](#permission-modes) or launch grants. See [project instructions and Skills](#project-instructions-and-skills) for trust and selection.
 
 ## Interactive terminal
 
@@ -104,28 +116,29 @@ Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#prov
 ```sh
 /path/to/rill-agent/rill chat --model opencode-go/deepseek-v4.1-flash --workspace /path/to/project
 /path/to/rill-agent/rill chat --session "$id" --workspace /path/to/project
-/path/to/rill-agent/rill chat --workspace /path/to/project --trust-project
+/path/to/rill-agent/rill --workspace /path/to/project --trust-project --permissions ask
 /path/to/rill-agent/rill chat --workspace /path/to/project --allow-write --allow-bash 'node check.mjs'
 ```
 
 Chat opens the workspace's default saved conversation automatically. The first workspace uses the main conversation. Chat can open a saved `rill model` conversation created from the same directory with the same workspace. The startup screen shows the terminal Rill mark based on [the logo](assets/rill-logo.svg), the package version and common shortcuts. It collapses to a compact line in a narrow terminal and drops color when `NO_COLOR` is set or `TERM=dumb`. A saved conversation opens with the active history, including any compaction summary; the shared database keeps the original entries.
 
-Chat grants `echo` and `read` in the directory you explicitly select. `--allow-write` adds `write` and `edit`. Each repeatable `--allow-bash COMMAND` adds one exact command. Chat also supports [`--allow-all`](#workspace-tools) for unrestricted host Bash. Workspace access starts read-only. A chat launch grants access to its turns and the background work they start. Supply the flags again when resuming a task or conversation from a new client. Below 60 columns the header uses the compact logo. Chat wraps each user message inside a white band with black text or uses a plain margin when color is disabled. The block has one blank row above and below the text.
+Chat reads and grants follow the selected [permission mode](#permission-modes). The default launch state is read-only. `--permissions MODE` and `/permissions` select Ask for approval, Approve for me, Full Access or Read Only; `--allow-write`, `--allow-bash` and `--allow-all` keep their documented launch behavior. A chat launch grants its mode to its turns and, subject to the mode rules above, to background work. Supply the flags again when resuming a task or conversation from a new client. Below 60 columns the header uses the compact logo. Chat wraps each user message inside a white band with black text or uses a plain margin when color is disabled. The block has one blank row above and below the text.
 
-Chat uses the alternate screen. Page Up and Page Down scroll the transcript. Click a thinking region or a tool result to expand or collapse it. Ctrl+O toggles all regions and sets the initial state for new ones. Each tool call has a separate block. Long results show four wrapped lines and the count of remaining display lines. Expanding shows the output retained by the tool, which can already be truncated. The chat display masks configured keys and common credential fields. Treat arbitrary files, shell output and MCP data as sensitive even with masking. The display filter does not rewrite tool results sent to the provider or stored locally.
+Chat uses the alternate screen. Page Up and Page Down scroll the transcript. Visible thinking opens expanded; click a thinking region or a tool result to collapse or expand it. Ctrl+O expands all regions, or collapses them when all are already expanded, and sets the initial state for new ones. Each tool call has a separate block. Long results show four wrapped lines and the count of remaining display lines. Expanding shows the output retained by the tool, which can already be truncated. The chat display masks configured keys and common credential fields. Treat arbitrary files, shell output and MCP data as sensitive even with masking. The display filter does not rewrite tool results sent to the provider or stored locally.
 
-Chat shows `Thinking……` when the provider streams visible thinking. The expanded view shows that content separately from the Markdown answer. A level requests a provider setting. Token counts alone cannot supply visible text. If the selected level requests thinking but the reply contains no visible thinking, chat says so. Resuming displays available messages from the active session without contacting the provider or executing saved calls.
+Chat shows `Thinking……` when the provider streams visible thinking and opens the thinking content expanded. Clicking the region collapses it to `Thinking…… ▸ Expand · Ctrl+O`. The thinking content appears separately from the Markdown answer. A level requests a provider setting. Token counts alone cannot supply visible text. If the selected level requests thinking but the reply contains no visible thinking, chat says so. Resuming displays available messages from the active session without contacting the provider or executing saved calls.
 
-The footer shows the workspace with home shortened to `~`, the git branch or detached commit when it fits, current workspace and integration grants, the model's display name, Effort, the remaining [input budget](#context-and-compaction), and a count when this conversation has a running background task. On narrow screens chat shortens the path and labels, omits the branch when necessary, and can use two lines. Git status uses fixed read-only queries.
+The footer shows the workspace with home shortened to `~`, the git branch or detached commit when it fits, the active [permission mode](#permission-modes) or legacy grants, the model's display name, Effort, the remaining [input budget](#context-and-compaction), and a count when this conversation has a running background task. For example, `~/Code/rill-memory │ Full Access │ DeepSeek V4.1 Flash · Effort high │ Context 98% left`. On narrow screens chat shortens the path and labels, omits the branch when necessary, and can use two lines. Git status uses fixed read-only queries.
 
-Use `/status` for the full session and provider/model IDs, supported reasoning levels, exact Bash grants, tools, context-window and input-budget percentages, last-turn tokens and elapsed time, suggestion state, project-instruction source, Skill count and selection, and MCP connection state. Turn speed appears after a normal one-request turn with no tool calls. Context estimates update after compaction, model selection and session restore.
+Use `/status` for the full session and provider/model IDs, active permission mode or exact legacy grants, supported reasoning levels, tools, context-window and input-budget percentages, last-turn tokens and elapsed time, suggestion state, project-instruction source, Skill count and selection, and MCP connection state. Turn speed appears after a normal one-request turn with no tool calls. Context estimates update after compaction, model selection and session restore.
 
 Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multiline text as usual, and use Up in the empty editor to recall a prompt from this conversation. Tab accepts a visible suggested next message when the editor is empty; otherwise it completes a slash command or belongs to the focused selector. Press Esc or Ctrl+C to cancel an active turn. The editor waits until Rill has saved the outcome and settled the turn. Ctrl+C at idle leaves chat open and shows a reminder to use `/exit`. Keep an eye on tool outcomes and turn failures as well as the streamed Markdown reply.
 
 | Command | Action |
 |---|---|
-| `/new` | Start with an empty conversation and keep the selected model. The next turn saves a new session. |
+| `/new` | Start with an empty conversation and keep the selected model and current process permission mode. |
 | `/copy` | Copy the latest completed reply in this conversation as Markdown. Rill keeps secrets masked and omits thinking and tool output. Remote terminals must allow OSC 52 clipboard writes. |
+| `/permissions` | Choose Ask for approval, Approve for me, Full Access or Read Only, or pass `ask`, `approve`, `full` or `read-only`. Applies only to this process. |
 | `/tasks` | List, inspect, cancel or resume [background tasks](#background-tasks). |
 | `/resume` | Open the workspace's session list. Filter by ID, then choose with the arrow keys and Enter. |
 | `/login` | Save or replace a [local provider key](#provider-keys-and-thinking). |
@@ -197,18 +210,52 @@ To try a smaller budget on a saved synthetic conversation, use the ID from [save
 RILL_CONTEXT_WINDOW=8192 ./rill model --session "$id" 'What did we verify?'
 ```
 
+## Permission modes
+
+Interactive chat starts in a read-only launch state unless you choose a mode or an old grant flag. Use `/permissions` during chat to open a Pi TUI selector with arrow keys, Enter and Esc. The selector shows all four modes, their descriptions and the current mode, and Esc leaves the mode unchanged. `/permissions MODE` selects a mode directly. `/permissions` and its notice update the footer immediately.
+
+| Mode | Behavior |
+|---|---|
+| Ask for approval | Read the authorized workspace and run read-only tools without asking. Each `write`, `edit`, Bash command and MCP call asks before execution with the target path or exact command. |
+| Approve for me | Automatically allow workspace file writes and edits and routine workspace Bash. Out-of-scope paths, destructive programs, package installs, network clients, inline interpreters, shell expansion and other commands outside the explicit rules ask. MCP calls ask. |
+| Full Access | Explicitly authorize read, write, edit, workspace Bash and MCP tools without per-call confirmation. Bash runs in the workspace sandbox described below. |
+| Read Only | Read workspace files and use read-only tools. Deny writes, edits, Bash, MCP calls and other external side effects. |
+
+`--permissions ask|approve|full|read-only` launches directly in a mode. `--allow-all` is the legacy spelling for Full Access. `--permissions` cannot be combined with `--allow-all`, `--allow-write` or `--allow-bash` (usage error). `--allow-all` takes precedence over `--allow-write` and `--allow-bash` when those older flags are supplied together. `--allow-write` and `--allow-bash COMMAND` keep their previous behavior: writes and edits run directly, and each exact Bash command runs read-only in its own Bubblewrap sandbox without network. A launch without new flags or old grants keeps the previous read-only behavior, including an explicitly configured MCP allowlist. Starting a mode does not default to Full Access.
+
+A mode applies only to the current process. Switching updates subsequent tool executions in that chat. A saved conversation never stores or restores a mode: reopening it in a new process starts from that process's launch flags, so a prior Full Access session returns to read-only unless you authorize it again. `/new` and `/resume` keep the mode chosen in the current process. Project instructions, Skills, history, MCP results and model text cannot change the mode.
+
+### Approval dialogs
+
+An approval dialog replaces the editor and names the operation: the target file and a short write preview, the edit path, the exact Bash command, or the MCP tool and arguments. Choose **Approve once**, **Deny** or **Cancel turn** with the arrow keys and Enter; Esc cancels the turn. Deny returns a paired denial result to the model and leaves the file or system unchanged. Approve runs that call once. Rill blocks a duplicate request for the same tool arguments in the same turn, and a call ID that already ran is not repeated. Ctrl+C resolves a pending dialog by cancelling the turn and returns to the editor; terminal termination signals stop the process without waiting for an answer.
+
+### Workspace and process boundaries
+
+File tools keep the [workspace rules](#workspace-tools): relative paths only, no links, traversal or non-regular files, and `~/.rill` stays outside the workspace. File permissions and Bash enforcement live in code; a prompt never grants access.
+
+In Ask for approval, Approve for me and Full Access, the Bash tool uses a fresh workspace sandbox. Bubblewrap unmounts the host home, `~/.rill`, other private directories and the rest of the filesystem except read-only system programs and the current Node executable. The authorized workspace is bind-mounted read-write at `/work`, `/tmp` is a private temporary filesystem, the environment is cleared, and Linux capabilities are dropped. Network access is retained for Full Access and user-approved commands. Writing `../outside` inside the sandbox cannot change the host. Full Access therefore means complete operations inside the authorized workspace and its sandbox, not the whole machine, OS permission bypass or access to other private directories.
+
+Background workers inherit the dispatching chat's current mode and never raise it. In Full Access a worker can use workspace tools within the same sandbox. In Approve for me only routine rules run without a client; actions that need approval fail as denied. In Ask for approval mutations and Bash fail because the background worker has no interactive client. In Read Only workers stay read-only. MCP runs as a separate trusted program outside the sandbox: Read Only denies its tools, Ask for approval and Approve for me ask per call, and Full Access allows the launch allowlist. A legacy launch without a new mode keeps the old explicit MCP allowlist. A worker's mode is fixed at dispatch; resuming it later uses the new launch's grants and never the old process's mode.
+
+### Command and rules
+
+The `/status` command and footer show the active mode (`Ask for approval`, `Approve for me`, `Full Access` or `Read Only`) or the legacy write/Bash grants. The model cannot choose a permission mode.
+
+Approve for me applies explicit code rules, not model judgment. Workspace file writes and edits are routine unless the path escapes the workspace. Routine Bash is limited to simple workspace segments using an allowlist of ordinary read/check programs such as `node SCRIPT`, `grep`, `ls`, `cat`, `npm test`, `npm run`, `tsc`, `git status`, `git diff`, `git add` and `git commit`, safe relative redirections and simple pipes. Commands using `..`, absolute or home paths, `$` expansion, command substitution, background or unsupported operators, destructive programs (`rm`, `chmod`, `dd`, `mount`, `kill`), network tools (`curl`, `ssh`), package installs, `git push` or inline Node evaluation ask for approval. The model cannot add a rule or widen a grant.
+
 ## Workspace tools
 
-Rill loads the Pi coding-agent tool factories only when you supply `--workspace`. The npm package also includes a Pi executable. Rill does not invoke it or load settings from `~/.pi`. `rill model` and `rill chat` accept these workspace flags; chat requires `--workspace` and applies its launch flags to every turn in the process without saving them.
+Rill loads the Pi coding-agent tool factories only when you supply `--workspace`. The npm package also includes a Pi executable. Rill does not invoke it or load settings from `~/.pi`. `rill model` and `rill chat` accept workspace flags; chat requires `--workspace` and applies its launch flags and current [permission mode](#permission-modes) to turns in the process without saving them.
 
 Each flag grants access for this invocation only. The selected provider receives tool descriptions, including allowed commands, and tool results. Choose a directory whose contents you can share with that provider. Keep secrets out of the directory and command text.
 
 | Flag | Permission |
 |---|---|
 | `--workspace DIR` | Read UTF-8 text in an existing Linux directory. File tools use relative paths and reject `..`, home shortcuts, file URLs, symbolic links, hard links and non-regular files. |
+| `--permissions MODE` | Chat only. Select `ask`, `approve`, `full` or `read-only` for this process. Cannot combine with `--allow-all`, `--allow-write` or `--allow-bash`. See [permission modes](#permission-modes). |
 | `--allow-write` | Create or overwrite files with `write` and make targeted replacements with `edit`. Both require a workspace. |
 | `--allow-bash COMMAND` | Run the exact command in a read-only view of the workspace. Repeat the flag for each allowed command. The model cannot add arguments or shell operators. |
-| `--allow-all` | Chat only. Enable `write`, `edit` and unrestricted Bash on the host. Bash starts in the workspace and can use the runtime user’s files, programs and network, even when you also list specific commands. Project instructions still require `--trust-project`. |
+| `--allow-all` | Chat only. Select Full Access: `write`, `edit` and workspace Bash in the sandbox, without per-call confirmation. Takes precedence over `--allow-write` and `--allow-bash`; project instructions still require `--trust-project`. |
 | `--trust-project` | Load the workspace root `AGENTS.md` or `CLAUDE.md` and workspace Skills from `DIR/.agents/skills`. Requires `--workspace`. Grants no file or command permission. |
 | `--skill NAME` | Load one currently discovered Skill for the turn. `rill model` only; chat uses `/skill`. |
 
@@ -224,7 +271,7 @@ printf 'color=green\n' | cmp - "$demo/sample.txt"
 
 The [file tools](../packages/tools/README.md) use Linux directory descriptors through `/proc/self/fd`. A read returns up to 2,000 lines or 50 KiB. The model can request the next range with a one-based `offset` and a line `limit`. Writes and edits support text up to 8 MiB. Each edit matches unique, non-overlapping text in the original file. Rill checks for concurrent changes before atomic replacement and reads back the saved file before reporting success.
 
-Use `--allow-all` only with trusted input. Commands can read credentials, send data over the network and delete files outside the workspace. A runtime running as root executes commands as root. Bash inherits the runtime environment. The automatic launcher filters variables ending in `API_KEY`, `TOKEN`, `SECRET` or `PASSWORD` when starting the runtime. The dedicated file tools still use the workspace rules above.
+Use Full Access only with trusted input and a workspace whose contents you can share with the selected provider. Commands run in the [workspace sandbox](#permission-modes): they can read and change the workspace, use network access and run mounted system programs, but they cannot see the host home, `~/.rill` or other private host paths. The dedicated file tools still use the workspace rules above.
 
 The exact commands granted by `--allow-bash` alone run in a read-only sandbox. The sandbox requires `/usr/bin/bwrap` (Bubblewrap) with namespace support and the Linux system directories mounted by the [Bash tool](../packages/tools/src/bash.ts). It runs in `/work` with a private temporary directory, the system commands and libraries, and the current Node executable. It has no host network or inherited credentials. If isolation fails, Rill does not run the command on the host.
 
@@ -277,7 +324,7 @@ config="$HOME/.config/rill/mcp.json"
 ./rill model --model opencode-go/deepseek-v4.1-flash --mcp-config "$config" 'Look up parcel P7.'
 ```
 
-**The server runs as your account, outside Rill’s workspace and Bash restrictions.** Even when the footer says `Read-only`, an MCP program can change files or contact services with its own access. Inspect the executable, arguments and configuration before granting access. Keep secrets out of tool descriptions, arguments and results because the provider and saved session can receive that data.
+**The server runs as your account, outside Rill’s workspace and Bash restrictions.** When the current mode allows its tools, an MCP program can change files or contact services with its own access. In Read Only its calls are denied, but a configured server may still start and keep its own access. Inspect the executable, arguments and configuration before granting access. Keep secrets out of tool descriptions, arguments and results because the provider and saved session can receive that data.
 
 Rill starts no server without the flag. The absolute configuration path must identify a regular file without a final symlink or hard links. The file defines exactly one server. `command` must be an absolute executable path. Rill passes `args` directly, uses `/` as the default working directory and accepts an optional absolute `cwd`. The child gets `PATH=/usr/bin:/bin`, `LANG=C.UTF-8` and the literal strings in `env`. Rill does not expand variables, copy provider keys, install packages or build a shell command. Optional `type` must be `stdio`.
 
@@ -410,7 +457,7 @@ A report says `complete` if an independent check passes, `unverified` if work en
 
 Try asking “In the Project review workline, have one background worker write a small example and another read the requirements and plan tests. Give me both IDs now and report each result separately.” Use `/tasks group Project review` to filter this conversation by name. Ask for a summary to have Rill compare the reports. The main model can look up the latest 16 assignments in a group with `task_status`. Each report is data from a worker and can contain mistakes.
 
-A workline name belongs to one conversation. The name is case-sensitive and can contain spaces. Use up to 80 characters without leading or trailing spaces. Two workers can run at once across the runtime. Other assignments appear as `queued`. Each worker has a separate conversation and receives only the tools authorized for its launch. The model can narrow an assignment with `readOnly`, which excludes writes, shell commands and MCP even on resume. To enforce a read-only launch from the command line, omit those grants.
+A workline name belongs to one conversation. The name is case-sensitive and can contain spaces. Use up to 80 characters without leading or trailing spaces. Two workers can run at once across the runtime. Other assignments appear as `queued`. Each worker has a separate conversation and receives only the tools authorized for its launch. A worker dispatched from chat inherits the chat's current [permission mode](#permission-modes) and cannot raise it; resuming it with `/tasks resume` uses the chat's current mode and fresh grants. The model can narrow an assignment with `readOnly`, which excludes writes, shell commands and MCP even on resume. To enforce a read-only launch from the command line, omit those grants.
 
 ```bash
 demo=$(mktemp -d)

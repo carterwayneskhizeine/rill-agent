@@ -141,6 +141,32 @@ With `OPENCODE_GO_API_KEY` set and `strace` installed, run `node --test packages
 
 All five request records matched the turn counts. The first launch trace showed no Pi profile access or Pi executable. The interrupted launch exited with 130. The test checked server exit after each launch and verified only `echo` remained on resume. The ledger stayed unchanged. This trial covers one model and local synthetic operations. The MCP TUI checks use a scripted provider. No remote server, personal records or production service was used for the tool operations.
 
+## Global terminal command and permission modes
+
+On 2026-12-30 the branch `feat/cli-permissions` passed the scripted and live checks on Contabo with Node 26.15.1 and Bubblewrap 0.11.1. Runs used a temporary HOME and synthetic projects outside the Rill repositories. The live run did not start Midi Rill or Roam and did not use the personal knowledge directory.
+
+The scripted tests use tmux, a scripted provider, a temporary HOME links named `rill`, and a synthetic workspace. `node --test packages/cli/test/permissions.test.ts` covers:
+
+- Global `rill` from the project directory with the saved current workspace, Chinese turns, exit and resume; `rill --trust-project --allow-all` loads `AGENTS.md` and starts in Full Access.
+- All four modes through `/permissions` and direct launch flags: read, create, edit and Bash; Esc cancels the selector and the footer updates immediately.
+- Ask for approval shows the target path and exact command, deny leaves the file unchanged, approve runs once, and a repeated approved write request is blocked as `Repeated tool request`.
+- Approve for me auto-approves routine workspace writes and commands while asking for `write ../outside.txt`, `rm`, out-of-scope redirection and MCP calls.
+- Full Access runs workspace Bash without dialogs; the workspace sandbox writes inside the workspace, reaches a loopback HTTP server, and leaves a host file outside the workspace unchanged. It cannot see `/root` or the host home.
+- Read Only omits write, edit and Bash tools and refuses their calls without a side effect.
+- A restored conversation starts without the previous Full Access mode. Ctrl+C cancels an approval dialog, and SIGTERM exits the process while the dialog is waiting.
+- A background worker dispatched in Full Access writes its file and completes; the same delegation in Read Only fails and creates no file.
+- Old `--allow-write` and `--allow-bash` behavior, MCP, Skills, sessions, tasks and all existing CLI tests remain intact.
+
+The unit checks in `packages/tools/test/permissions.test.ts` cover the same mode gate directly, the explicit Approve for me Bash classifier and the workspace Bash sandbox boundaries. The full `npm test -- --test-concurrency=2` run passed all 153 tests; the worktree reused the existing git-ignored patch fixture from the main checkout for the patch-manifest check.
+
+### Live model acceptance
+
+A real OpenCode Go `DeepSeek V4.1 Flash 1214` session ran through the globally linked `rill` in a disposable HOME and synthetic project. The launch used `--permissions ask --model opencode-go/deepseek-v4.1-flash --trust-project`. `/status` reported the project instructions loaded with Ask for approval. A Chinese request asked the model to create `hello.txt` with `RILL_LIVE_OK` and read it back. The approval dialog named `hello.txt` and the Ask mode reason; selecting Approve once produced the tool result and the model's Chinese reply. An independent read confirmed `RILL_LIVE_OK\n` in `hello.txt`.
+
+The same session opened `/permissions`, selected Full Access, and received a Chinese request to use Bash to write `LIVE_BASH` to `bash.txt`. No dialog appeared; the model reported completion and an independent read confirmed `LIVE_BASH\n` in `bash.txt`. `/exit` restored the terminal with exit status 0, and the temporary home and workspace contained no `.pi` directory.
+
+Not run: live-model denial, cancellation or background worker dispatch; Termux, SSH or Windows terminals; and an OS-level audit of the user's real `~/.pi` directory beyond the scripted no-`.pi` assertions. No destructive operation was requested on a real knowledge base.
+
 ## Project instruction and Skill checks
 
 Run `node --test packages/agent/test/resources.test.ts packages/cli/test/resources-cli.test.ts packages/cli/test/chat-resources.test.ts`. The [resource unit tests](../packages/agent/test/resources.test.ts) cover the shared loader directly. The [headless checks](../packages/cli/test/resources-cli.test.ts) start a fresh `rill model` process against the scripted provider in [resources-fetch.ts](../packages/cli/test/resources-fetch.ts), which records the real request bodies and tools to a temporary file. The [terminal checks](../packages/cli/test/chat-resources.test.ts) drive `rill chat` in tmux with the same provider and inspect the screen and saved session files.
@@ -186,7 +212,7 @@ The [scripted provider](../packages/cli/test/chat-fetch.ts) checks synthetic aut
 
 On 2026-12-28, a Linux tmux trial used `opencode-go/deepseek-v4.1-flash` with suggestions disabled. A temporary project contained only a README with the synthetic project name Maple-72. After `/thinking high`, a Chinese request to inspect the current project and read the README produced one successful read and the answer `Maple-72`. The footer showed high and 1,192 turn tokens. The same conversation redrew at all four widths. Both [live chat tests](../packages/cli/test/chat.live.ts) also passed, including restart, file editing, Bash verification, suggestion generation and removal of earlier grants. This trial used the configured environment key. Local login used synthetic keys. A physical Android keyboard, Termux and an SSH connection remain untested.
 
-The [transcript test](../packages/cli/test/chat.test.ts) holds back the final answer while a click exposes two scripted thinking deltas. At each width it checks the collapsed label, separate read and edit blocks, removed and added lines, and the expanded read tail. The 40-column pane wraps the range onto a second line and shows eight omitted lines. Page Up exposes the read preview after resizing to 18 rows. Page Down returns to the editor. Replay shows the original result after the file changes and makes no additional requests. The pre-migration checks at `265a373` also included eleven model requests across ten file reads and a summary counted against a four-request budget.
+The [transcript test](../packages/cli/test/chat.test.ts) holds back the final answer while two scripted thinking deltas appear expanded by default; clicking the region collapses it to a label. At each width it checks separate read and edit blocks, removed and added lines, and the expanded read tail. The 40-column pane wraps the range onto a second line and shows eight omitted lines. Page Up exposes the read preview after resizing to 18 rows. Page Down returns to the editor. Replay shows the original result after the file changes and makes no additional requests. The pre-migration checks at `265a373` also included eleven model requests across ten file reads and a summary counted against a four-request budget.
 
 ### Live OpenCode Go runs
 

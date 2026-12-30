@@ -271,7 +271,7 @@ test("chat restores terminal modes after an active termination signal or uncaugh
   assert.ok(existsSync(join(run.dir, "runtime.sqlite")));
 });
 
-test("visible thinking and tool regions stream, toggle, scroll and replay", { skip: !hasTmux }, async t => {
+test("visible thinking opens expanded and tool regions stream, toggle, scroll and replay", { skip: !hasTmux }, async t => {
   const run = terminal(t, { NODE_OPTIONS: "--import=" + new URL("./chat-fetch.ts", import.meta.url).href,
     DEEPSEEK_API_KEY: "sample-ds", OTHER_API_KEY: "fixture-secret" });
   const file = join(run.workspace, "notes.txt");
@@ -288,11 +288,9 @@ test("visible thinking and tool regions stream, toggle, scroll and replay", { sk
     pane.type(`\x1b[<0;5;${y}M\x1b[<0;5;${y}m`);
   }
   pane.send("THINK");
-  await pane.waitFor(/Thinking……/);
-  click("Thinking……");
   assert.doesNotMatch(await pane.waitFor(/Visible stream/), /Final only/);
   writeFileSync(join(run.home, "release-thinking"), "");
-  await pane.waitFor(/Final only[\s\S]*Ready/);
+  await pane.waitFor(/Visible stream[\s\S]*Final only[\s\S]*Ready/);
   const id = run.conversationIds()[0];
   click("Visible stream");
   await pane.waitFor(/Thinking…… ▸ Expand/);
@@ -332,7 +330,7 @@ test("visible thinking and tool regions stream, toggle, scroll and replay", { sk
   writeFileSync(file, "changed");
   const replay = run.start("replay", ["--session", id, "--no-suggestions"]);
   replay.resize(120, 58);
-  await replay.waitFor(/Thinking……[\s\S]*more lines[\s\S]*green[\s\S]*Ready/);
+  await replay.waitFor(/Visible stream[\s\S]*more lines[\s\S]*green[\s\S]*Ready/);
   replay.keys("C-o");
   assert.doesNotMatch(await replay.waitFor(/Visible stream[\s\S]*row-8/), /private-value|fixture-secret|changed/);
   assert.equal(readFileSync(join(run.home, "requests"), "utf8").length, before);
