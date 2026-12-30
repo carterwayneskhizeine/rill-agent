@@ -49,7 +49,7 @@ A mode or approval lasts only for this process; resuming a saved conversation do
 Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS, ~/.rill/skills and ~/.agents/skills. Use /skills to list them.
 Use /permissions to choose a mode, and confirm or deny operations that need approval.
 Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message.
-Ctrl+O toggles thinking and tool output. Page Up and Page Down scroll.
+Thinking opens expanded. Ctrl+O toggles all thinking and tool regions. Page Up and Page Down scroll.
 Esc or Ctrl+C cancels a turn. Ctrl+C at idle leaves chat open; use /exit to leave.
 Suggested next messages are on by default. --no-suggestions or /suggestions off turns them off.
 They use the selected model once after a successful turn and are never saved unless entered.

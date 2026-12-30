@@ -174,7 +174,8 @@ export class ChatView {
   private bar = new StatusBar();
   private reply?: AssistantMessageComponent;
   private tools = new Map<string, ReturnType<typeof toolBlock>>();
-  private expanded = false;
+  private thinkingExpanded = true;
+  private toolExpanded = false;
   private details: ((expanded: boolean) => void)[] = [];
   private safe = displayFilter();
   private loader?: Loader;
@@ -418,8 +419,10 @@ export class ChatView {
   }
 
   toggleDetails() {
-    this.expanded = !this.expanded;
-    for (const toggle of this.details) toggle(this.expanded);
+    const expand = !(this.thinkingExpanded && this.toolExpanded);
+    this.thinkingExpanded = expand;
+    this.toolExpanded = expand;
+    for (const toggle of this.details) toggle(expand);
     this.screen.requestRender();
   }
 
@@ -440,7 +443,7 @@ export class ChatView {
       return;
     }
     if (!this.reply) {
-      const block = new Reply(undefined, !this.expanded, markdownTheme, "Thinking……");
+      const block = new Reply(undefined, !this.thinkingExpanded, markdownTheme, "Thinking……");
       this.reply = block;
       this.transcript.addChild(block);
       this.details.push(expand => block.setHideThinkingBlock(!expand));
@@ -458,7 +461,7 @@ export class ChatView {
       const item = toolBlock(this.screen, this.workspace, event, this.safe);
       this.transcript.addChild(item.block);
       this.details.push(expand => item.block.setExpanded(expand));
-      if (this.expanded) item.block.setExpanded(true);
+      if (this.toolExpanded) item.block.setExpanded(true);
       this.tools.set(event.id, item);
     }
     if (event.status !== "running" && event.status !== "checking") this.tools.delete(event.id);
