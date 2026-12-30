@@ -105,7 +105,7 @@ Both terminal clients can use [one local stdio server](cli.md#local-mcp-tools) f
 
 The [terminal checks](evaluation.md#phone-width-and-provider-checks) cover phone widths, model selection, reasoning settings and [local API keys](cli.md#provider-keys-and-thinking). Both clients identify the authorized project in the current instructions and keep the same tool grants. The tests use synthetic workspaces. Physical Termux and SSH input still need a device trial.
 
-### Global terminal command (planned)
+### Global terminal command and permission modes (complete)
 
 Install the Rill terminal launcher on the user's PATH so that the following starts the existing interactive assistant in the current project, using the normal saved model and provider settings.
 
@@ -114,9 +114,22 @@ cd ~/Code/Project
 rill
 ```
 
-The terminal does not depend on a running Roam server. Preserve `rill chat`, `rill model`, `rill task` and the native terminal features. The separate `rill midi` command manages Midi Rill's upstream Roam host. Do not replace the terminal with an upstream executable or change workspace grants implicitly.
+The terminal does not depend on a running Roam server. Preserve `rill chat`, `rill model`, `rill task`, `rill runtime` and `rill midi`, along with Skills, MCP, saved sessions, background tasks and the native terminal features. The separate `rill midi` command manages Midi Rill's upstream Roam host. Do not replace the terminal with an upstream executable or change workspace grants implicitly.
 
-Acceptance: run the installed command from two disposable projects outside the Rill repository, verify the current workspace, model selection, interactive conversation, exit, and existing subcommands. Check that an unrelated Pi profile stays untouched. This is a small independent CLI task, not part of Roam server deployment.
+Interactive chat adds `/permissions`, a Pi TUI selector with keyboard selection, confirmation and cancel. It offers four modes:
+
+| Mode | Behavior |
+|---|---|
+| Ask for approval | Read the authorized workspace freely. Ask before each write, edit or Bash operation. |
+| Approve for me | Automatically allow routine operations inside the workspace under explicit permission rules. Out-of-scope, destructive or high-risk operations still ask. |
+| Full Access | Explicitly authorized read, write, edit and workspace Bash without per-command approval. The workspace and `~/.rill` boundaries stay enforced by code and the Bash sandbox. |
+| Read Only | Read the workspace and perform actions with no external side effects. Disallow writes, edits and Bash. |
+
+`--allow-all` selects Full Access. Full Access covers the authorized workspace only; it does not grant the host home, other private directories or the whole machine. Before any explicit authorization, the launch must not default to Full Access. A mode change applies to subsequent tool executions, and resuming a saved session does not restore a higher mode. `--allow-write` and `--allow-bash` keep their existing behavior; combining them with the new mode selection has explicit precedence or a usage error. Project instructions, Skills, history, workers and MCP cannot raise the current mode or pass Full Access to background work or external programs. Approval dialogs name the exact command or target file, support approve, deny and cancel, never repeat an approved completed action, and do not block process exit. The footer shows the current mode.
+
+Acceptance: run the installed command from two disposable projects outside the Rill repositories, using a temporary home and without a running Roam server. Verify the current workspace, saved model selection, Chinese conversation, multiple turns, exit and resume. Verify `--trust-project --allow-all` together, and verify read, create, edit and Bash in all four modes. Check that a denied approval does not execute, an approved operation runs once, Approve for me asks for out-of-scope work, Full Access runs ordinary workspace Bash without per-command approval, and Read Only creates no write side effect. Check permission changes during a session, session restore and worker dispatch against the current authorization. Confirm existing subcommands, Skills, MCP, sessions and background tasks still work and that neither `~/.pi` nor project `.pi` is accessed or modified.
+
+The [global command and permission checks](evaluation.md#global-terminal-command-and-permission-modes) record the scripted and live runs. The global launcher, permission rules and user-visible approval flow form one CLI task, not part of Roam server deployment.
 
 ### Step 5 · Harness efficiency (in progress)
 
@@ -162,7 +175,7 @@ Extend the same Roam deployment rather than starting another assistant for each 
 
 ## Next capabilities
 
-The active roadmap includes [Midi Rill adoption](#next-implementation--adopt-pi-roam-directly) and the [global terminal command](#global-terminal-command-planned), followed by personal memory and learning and the remaining computer and client connections.
+The active roadmap includes [Midi Rill adoption](#next-implementation--adopt-pi-roam-directly), followed by personal memory and learning and the remaining computer and client connections.
 
 ### Personal assistant acceptance scenarios
 

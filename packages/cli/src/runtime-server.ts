@@ -12,6 +12,7 @@ import { Workline } from "../../agent/src/workline.ts";
 import { taskCommands } from "../../agent/src/task.ts";
 import { TaskStoreError } from "../../agent/src/task-evidence.ts";
 import type { TurnEvent } from "../../agent/src/execute.ts";
+import { parsePermissionMode, type ApprovalDecision, type PermissionMode, type PermissionRequest } from "../../tools/src/permissions.ts";
 import { runtimePaths } from "./runtime-path.ts";
 
 export async function openRuntime(database: string) {
@@ -50,7 +51,48 @@ export async function openRuntime(database: string) {
 export type Runtime = Awaited<ReturnType<typeof openRuntime>>;
 type Signal = AbortSignal;
 type Emit = (event: TurnEvent) => void;
-export function operations(runtime: Runtime, signal: Signal, emit: Emit) {
+type Channel = {
+  mode: () => PermissionMode;
+  setMode: (mode: PermissionMode) => void;
+  ask: (request: PermissionRequest, signal?: AbortSignal) => Promise<ApprovalDecision>;
+  decide: (id: string, decision: ApprovalDecision) => boolean;
+  close: () => void;
+};
+function createChannel(send: (frame: unknown) => void): Channel {
+  let mode: PermissionMode = "legacy";
+  const pending = new Map<string, (decision: ApprovalDecision) => void>();
+  return {
+    mode: () => mode,
+    setMode(next) { mode = next; },
+    ask(request, signal) {
+      return new Promise(resolve => {
+        if (signal?.aborted) return resolve("cancel");
+        const id = request.id;
+        const finish = (decision: ApprovalDecision) => {
+          if (!pending.has(id)) return;
+          pending.delete(id);
+          signal?.removeEventListener("abort", onAbort);
+          resolve(decision);
+        };
+        const onAbort = () => finish("cancel");
+        pending.set(id, finish);
+        signal?.addEventListener("abort", onAbort, { once: true });
+        send({ approval: request });
+      });
+    },
+    decide(id, decision) {
+      const finish = pending.get(id);
+      if (!finish) return false;
+      finish(decision);
+      return true;
+    },
+    close() {
+      for (const finish of [...pending.values()]) finish("cancel");
+      pending.clear();
+    },
+  };
+}
+export function operations(runtime: Runtime, signal: Signal, emit: Emit, channel: Channel) {
   const { conversations, tasks } = runtime;
   return {
     list: conversations.list,
@@ -59,11 +101,17 @@ export function operations(runtime: Runtime, signal: Signal, emit: Emit) {
     main: async (location: Parameters<typeof conversations.open>[0]) =>
       conversations.view(await conversations.open(location, false)),
     turn: async (request: Parameters<typeof conversations.run>[1]) => {
+      if (request.permissionMode !== undefined && parsePermissionMode(request.permissionMode) === undefined) {
+        throw new Error("Unknown permission mode.");
+      }
+      channel.setMode(request.permissionMode ?? "legacy");
       const conversation = request.id
         ? await conversations.find(request.id, request)
         : await conversations.open(request, request.fresh ?? false);
       await conversations.run(conversation, request, emit, signal, undefined,
-        (submission, launch, admissionSignal) => tasks.dispatchTask(submission, launch, conversation, admissionSignal), tasks.coordination(conversation));
+        (submission, launch, admissionSignal) => tasks.dispatchTask(submission, launch, conversation, admissionSignal),
+        tasks.coordination(conversation),
+        { getMode: channel.mode, approve: (approval, approvalSignal) => channel.ask(approval, approvalSignal) });
     },
     createTask: (submission: Parameters<typeof tasks.createTask>[0]) => tasks.createTask(submission),
     dispatchTask: async (submission: Parameters<typeof tasks.dispatchTask>[0],
@@ -140,8 +188,12 @@ async function serve() {
       sockets.add(socket);
       const controller = new AbortController();
       socket.on("error", () => socket.destroy());
+      const channel = createChannel(frame => {
+        if (!socket.destroyed && !socket.writableEnded) socket.write(JSON.stringify(frame) + "\n");
+      });
       socket.on("close", () => {
         sockets.delete(socket);
+        channel.close();
         controller.abort();
       });
       socket.setEncoding("utf8");
@@ -160,8 +212,18 @@ async function serve() {
       lines.on("line", line => {
         if (Buffer.byteLength(line) > maxPacket || socket.destroyed) return socket.destroy();
         if (admitted) {
-          if (line === "cancel") controller.abort();
-          else socket.destroy();
+          if (line === "cancel") { controller.abort(); channel.close(); return; }
+          try {
+            const frame = JSON.parse(line);
+            if (frame?.permission && typeof frame.permission.mode === "string") {
+              const mode = parsePermissionMode(frame.permission.mode);
+              if (!mode) throw new Error("Unknown permission mode.");
+              channel.setMode(mode);
+            } else if (frame?.approval && typeof frame.approval.id === "string" &&
+                ["approve", "deny", "cancel"].includes(frame.approval.decision)) {
+              channel.decide(frame.approval.id, frame.approval.decision);
+            } else socket.destroy();
+          } catch { socket.destroy(); }
           return;
         }
         admitted = true;
@@ -174,7 +236,7 @@ async function serve() {
               stop();
               return;
             }
-            const api = operations(runtime, controller.signal, event => send({ event }));
+            const api = operations(runtime, controller.signal, event => send({ event }), channel);
             if (typeof op !== "string" || !Object.hasOwn(api, op) || !Array.isArray(args)) throw new Error("Unknown runtime request.");
             const method = api[op as keyof Operations] as (...args: unknown[]) => unknown;
             const result = await method(...args);

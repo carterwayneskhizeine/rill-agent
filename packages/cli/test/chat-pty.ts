@@ -49,9 +49,10 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
     spawnSync(launcher, ["runtime", "stop"], { env, timeout: 5000 });
     rmSync(home, { recursive: true, force: true });
   });
-  function start(name: string, args: string[], cwd = otherCwd, prefix: string[] = []) {
+  function start(name: string, args: string[], cwd = otherCwd, prefix: string[] = [], command?: string[]) {
     run("new-session", "-dE", "-s", name, "-x", "105", "-y", "30", "-c", cwd,
-      "/bin/bash", "-c", shell, "rill-pty", ...prefix, launcher, "chat", "--workspace", workspace, ...args);
+      "/bin/bash", "-c", shell, "rill-pty", ...prefix,
+      ...(command ?? [launcher, "chat", "--workspace", workspace, ...args]));
     const target = name + ":0.0";
     const keys = (...names: string[]) => run("send-keys", "-t", target, ...names);
     const type = (text: string) => run("send-keys", "-t", target, "-l", "--", text);

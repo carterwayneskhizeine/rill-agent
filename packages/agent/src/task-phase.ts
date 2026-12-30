@@ -1,4 +1,5 @@
 import type { BashCommands } from "../../tools/src/bash.ts";
+import type { PermissionMode } from "../../tools/src/permissions.ts";
 import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDocFamily, defineSignal, defineTask, type PhaseHandler, type TaskRuntime, type Tx, type TaskId, type ConversationId } from "@earendil-works/pi-durable";
@@ -17,6 +18,7 @@ export type TaskGrants = {
   workspace: string | null;
   write: boolean;
   commands: BashCommands;
+  permissionMode?: PermissionMode;
   model?: string;
   thinking?: string;
   mcpConfig?: string;
@@ -235,7 +237,8 @@ async function work(input: TaskInput, runtime: Runtime, ctx: Context, launch: La
       await runtime.commit(async tx => { await record(tx, runtime.taskId, item); return undefined; }, ctx);
     };
     const { hooks, tools } = journal(item, prior, save, guard);
-    const access = grants.workspace ? await prepareWorkspace(grants.workspace, grants.write, grants.commands, hooks) : undefined;
+    const access = grants.workspace ? await prepareWorkspace(grants.workspace, grants.write, grants.commands, hooks,
+      { ...(grants.permissionMode ? { permissionMode: grants.permissionMode } : {}) }) : undefined;
     try {
       if (access && workspacePath(access.root) !== location.workspace) throw new Error("The workspace path changed.");
       let rejection: string | undefined;
@@ -255,6 +258,7 @@ async function work(input: TaskInput, runtime: Runtime, ctx: Context, launch: La
         report = await conversations.run(conversation, {
           ...location, prompt: prompt(input, prior, worker), model: grants.model, thinking: grants.thinking,
           write: grants.write, commands: grants.commands, trustProject: grants.trustProject,
+          ...(grants.permissionMode ? { permissionMode: grants.permissionMode } : {}),
           mcp: launch.mcp ?? readMcpConfig(grants.mcpConfig), settings: launch.settings, windowLimit: launch.windowLimit,
         }, capture, signal, { journal: tools, hooks, requestId: `rill.attempt:${runtime.taskId}:${item.attempt}`, access, apiKey: launch.apiKey });
       } catch (error) { rejection = (error as Error).message; }

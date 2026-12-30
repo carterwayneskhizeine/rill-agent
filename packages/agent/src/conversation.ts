@@ -18,6 +18,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { credential } from "../../ai/src/auth.ts";
 import { toTokenUsage, type TokenUsage } from "../../ai/src/model.ts";
 import { modelSelectionError, prepareWorkspace, workspacePath, type TurnEvent, type TurnReport } from "./execute.ts";
+import { createPermissionGate, modeGrant, type ApprovalDecision, type PermissionApprover, type PermissionMode } from "../../tools/src/permissions.ts";
 import { buildTurnSystemPrompt, delegationInstructions, delegationTool, statusTool } from "./system-prompt.ts";
 import { loadSkillBody, loadTurnResources, resourceSummary, configuredSkillDirs } from "./resources.ts";
 import { connectMcp, MCP_ARGUMENT_MAX_BYTES, type McpConfig, type McpStatus } from "./mcp.ts";
@@ -49,6 +50,7 @@ export type TurnOptions = SessionLocation & {
   prompt: string; id?: string; fresh?: boolean; expectedProvider?: string | null;
   model?: string; thinking?: string; windowLimit?: number;
   write?: boolean; commands?: BashCommands; trustProject?: boolean; selectedSkill?: string;
+  permissionMode?: PermissionMode;
   mcp?: McpConfig; settings: LaunchSettings;
 };
 export type LaunchSettings = {
@@ -303,7 +305,7 @@ export async function openConversations(storage: Storage, registry = createRegis
       delegate?: Delegate, coordination?: {
         currentResult: (report: WorkerResult) => Promise<boolean>;
         status?: (workline?: string) => Promise<string>;
-      }) {
+      }, permission?: { getMode?: () => PermissionMode; approve?: PermissionApprover }) {
     if (busy.has(conversation.id)) throw new Error("This conversation already has a running turn.");
     busy.add(conversation.id);
     const started = performance.now();
@@ -344,7 +346,20 @@ export async function openConversations(storage: Storage, registry = createRegis
       if (!auth.apiKey) return setupFailure(model, "Set " + auth.variable + " or use /login in chat.");
       if (selectionError) return setupFailure(model, selectionError);
       signal.throwIfAborted();
-      if (!access && request.workspace) access = await prepareWorkspace(request.workspace, request.write, request.commands, extra?.hooks);
+      const permissionMode = request.permissionMode ?? "legacy";
+      if (permissionMode !== "legacy" && permissionMode !== "read-only" && !request.workspace) {
+        throw new Error("Permission mode needs a workspace.");
+      }
+      const gate = createPermissionGate({
+        initial: permissionMode,
+        legacy: { write: request.write ?? false, commands: request.commands ?? [] },
+        getMode: permission?.getMode,
+        approve: permission?.approve,
+      });
+      if (!access && request.workspace) {
+        access = await prepareWorkspace(request.workspace, request.write, request.commands, extra?.hooks,
+          { permissionMode: request.permissionMode });
+      }
       if (access && workspacePath(access.root) !== request.workspace) throw new Error("The workspace path changed.");
       const workspace = access && { root: access.root, path: workspacePath(access.root), write: access.write };
       const resources = loadTurnResources({ workspace, trustProject: request.trustProject,
@@ -382,14 +397,18 @@ export async function openConversations(storage: Storage, registry = createRegis
         tools.push({
           ...delegationTool, label: "Start background task",
           async execute(callId: string, args: { workline?: string; readOnly?: boolean; goal: string; expect?: { path: string; content: string }[] }, toolSignal?: AbortSignal) {
+            const mode = gate.mode();
+            const legacy = { write: access?.write ?? false, commands: access?.commands ?? [] };
+            const granted = mode === "legacy" ? legacy : modeGrant(mode, legacy);
             const result = await delegate({
               requestId: hash(JSON.stringify([turn, callId])),
               ...(args.workline ? { workline: args.workline } : {}), ...(args.readOnly ? { readOnly: true } : {}),
               goal: args.goal, cwd: request.cwd ?? process.cwd(),
               workspace: workspace?.path ?? null, check: args.expect?.length ? { expect: args.expect, command: null } : null,
             }, {
-              grants: { command: "run", workspace: workspace?.path ?? null, write: access?.write ?? false,
-                commands: access?.commands ?? [], model, thinking, trustProject: request.trustProject },
+              grants: { command: "run", workspace: workspace?.path ?? null, write: granted.write,
+                commands: granted.commands, ...(mode === "legacy" ? {} : { permissionMode: mode }),
+                model, thinking, trustProject: request.trustProject },
               settings: { ...request.settings, keys: {} }, apiKey: key, mcp: config, windowLimit: request.windowLimit,
             }, toolSignal ?? signal);
             return { content: [{ type: "text" as const, text: `Background task ${result.id} · ${result.state}. Its result will appear in this conversation.` }], details: result };
@@ -443,6 +462,7 @@ export async function openConversations(storage: Storage, registry = createRegis
       let seen: { name: string; arguments: unknown }[] = [];
       const ids = new Set<string>();
       const presented = new Set<string>();
+      const executedCalls = new Set<string>();
       const validators = new Map(tools.map(tool => [tool.name, compile(tool.parameters)]));
       let block: string | undefined;
       let failed = false;
@@ -524,14 +544,19 @@ export async function openConversations(storage: Storage, registry = createRegis
             const toolSignal = context.abortSignal ? AbortSignal.any([signal, context.abortSignal]) : signal;
             toolSignal.throwIfAborted();
             emit({ type: "tool", id, name, status: "running", args });
-            const before = await extra?.journal.beforeCall?.(raw).catch(() => {
-              current.halt = "Could not save tool intent. Check the task before retrying.";
-              throw new Error(current.halt);
-            });
             let result;
+            let started = false;
             const start = performance.now();
             try {
+              if (executedCalls.has(id)) throw new Error("Denied. This tool call already ran and is not repeated.");
+              await gate.authorize({ id, name, args, signal: toolSignal });
+              const before = await extra?.journal.beforeCall?.(raw).catch(() => {
+                current.halt = "Could not save tool intent. Check the task before retrying.";
+                throw new Error(current.halt);
+              });
               if (before?.block) throw new Error(before.reason);
+              executedCalls.add(id);
+              started = true;
               result = await tool.execute(id, args, toolSignal);
             } catch (error) {
               result = { content: [{ type: "text" as const, text: error instanceof Error ? error.message : "Tool failed." }],
@@ -540,7 +565,7 @@ export async function openConversations(storage: Storage, registry = createRegis
             const details = result.details as JsonValue | undefined;
             const isError = (commandFailed(details) || ("isError" in result && result.isError === true) ||
               (typeof details === "object" && details !== null && "isError" in details && details.isError === true));
-            const event = completedTool(name, id, isError, Math.round(performance.now() - start), result);
+            const event = completedTool(name, id, isError, started ? Math.round(performance.now() - start) : undefined, result);
             await extra?.journal.afterCall?.(raw, event).catch(() => {
               current.halt = "Could not save tool outcome. Check the task before retrying.";
               throw new Error(current.halt);

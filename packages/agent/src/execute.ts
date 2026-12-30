@@ -1,4 +1,6 @@
 import type { BashCommands } from "../../tools/src/bash.ts";
+import type { PermissionMode } from "../../tools/src/permissions.ts";
+import { modeGrant } from "../../tools/src/permissions.ts";
 import { checkWorkspace } from "../../ai/src/auth.ts";
 import { realpathSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -17,6 +19,7 @@ export interface TurnWorkspace {
   tools: readonly AgentTool<any>[];
   write: boolean;
   commands: BashCommands;
+  permissionMode?: PermissionMode;
 }
 
 export interface TurnReport extends ModelResult {
@@ -66,12 +69,17 @@ export function workspacePath(root: FileHandle) {
 }
 
 export async function prepareWorkspace(path: string, write = false, commands: BashCommands = [],
-    hooks?: import("../../tools/src/workspace.ts").WriteHooks): Promise<TurnWorkspace> {
+    hooks?: import("../../tools/src/workspace.ts").WriteHooks,
+    options: { permissionMode?: PermissionMode } = {}): Promise<TurnWorkspace> {
   const root = await openWorkspace(path);
   try {
     checkWorkspace(workspacePath(root));
+    const mode = options.permissionMode;
+    const granted = mode === undefined ? { write, commands } : modeGrant(mode, { write, commands });
     const { workspaceTools } = await import("../../tools/src/index.ts");
-    return { root, tools: workspaceTools(root, write, commands, hooks), write, commands };
+    return { root, tools: workspaceTools(root, granted.write, granted.commands, hooks),
+      write: granted.write, commands: granted.commands,
+      ...(mode === undefined ? {} : { permissionMode: mode }) };
   } catch (error) {
     await root.close();
     throw error;

@@ -138,13 +138,21 @@ globalThis.fetch = async (url, init) => {
           if (pair.function.arguments.includes("sample.txt")) tool("read", { path: "second.txt" });
           else finish("Both files read");
         } else if (prompt === "READ next") finish("Read result: " + last.content);
+        else if (prompt === "READ FILE") finish("Read: " + last.content);
+        else if (prompt.startsWith("WORKER WRITE")) finish("Worker report");
+        else if (prompt === "DELEGATE WRITE") finish("Delegated " + last.content);
+        else if (prompt === "DOUBLE WRITE") {
+          const results = messages.filter((message: { role: string }) => message.role === "toolResult").length;
+          if (results <= 1) tool("write", { path: "sample.txt", content: "written by chat\n" });
+          else finish("Double finished");
+        }
         else if (prompt === "STALE WRITE") { assert.match(last.content, /Denied/); finish("Write was refused"); }
         else if (prompt === "FAIL READ") { assert.match(last.content, /does not exist/); finish("Read failed"); }
         else if (prompt === "EDIT CHECK") {
           if (pair.function.name === "edit") tool("bash", { command: "node check.mjs" });
           else finish("Edited and checked: " + last.content);
         } else finish("Tool finished");
-      } else if (prompt === "READ next" || prompt === "READ twice") {
+      } else if (prompt === "READ next" || prompt === "READ twice" || prompt === "READ FILE") {
         tool("read", { path: "sample.txt" });
       } else if (prompt === "FAIL READ") {
         tool("read", { path: "missing.txt" });
@@ -152,6 +160,23 @@ globalThis.fetch = async (url, init) => {
         tool("write", { path: "sample.txt", content: prompt === "SEED WRITE" ? "seeded" : "must-not-write" });
       } else if (prompt === "WRITE FILE") {
         tool("write", { path: "sample.txt", content: "written by chat\n" });
+      } else if (prompt === "DOUBLE WRITE") {
+        tool("write", { path: "sample.txt", content: "written by chat\n" });
+      } else if (prompt === "WRITE OUTSIDE") {
+        tool("write", { path: "../outside.txt", content: "escaped\n" });
+      } else if (prompt === "BASH WRITE") {
+        tool("bash", { command: "echo bash-written > bash.txt" });
+      } else if (prompt === "BASH OUTSIDE") {
+        tool("bash", { command: "echo escaped > ../outside.txt" });
+      } else if (prompt === "BASH RM") {
+        tool("bash", { command: "rm -f sample.txt" });
+      } else if (prompt === "SANDBOX CHECK") {
+        tool("bash", { command: "test ! -e /root && test ! -e /home && echo sandbox-ok" });
+      } else if (prompt.startsWith("WORKER WRITE")) {
+        tool("write", { path: "worker.txt", content: "worker-written\n" });
+      } else if (prompt === "DELEGATE WRITE") {
+        tool("delegate", { goal: "WORKER WRITE",
+          expect: [{ path: "worker.txt", content: "worker-written\n" }] });
       } else if (prompt === "EDIT CHECK") {
         tool("edit", { path: "sample.txt", edits: [{ oldText: "blue", newText: "green" }] });
       } else if (prompt === "BAD BASH") {

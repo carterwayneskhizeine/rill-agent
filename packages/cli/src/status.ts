@@ -1,4 +1,5 @@
 import type { BashCommands } from "../../tools/src/bash.ts";
+import { modeLabels, type PermissionMode } from "../../tools/src/permissions.ts";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, sep } from "node:path";
@@ -22,6 +23,7 @@ export interface ChatStatus {
   branch?: string;
   write: boolean;
   commands: BashCommands;
+  permissionMode?: PermissionMode;
   tools: readonly string[];
   model: string;
   thinking?: string;
@@ -61,6 +63,7 @@ export function readGitBranch(workspace: string): string | undefined {
 
 export function permissionSummary(write: boolean, commands: BashCommands) {
   if (commands === "host") return "Write enabled · Host Bash (unsandboxed, network enabled)";
+  if (commands === "workspace") return "Write enabled · Workspace Bash (sandboxed)";
   if (!write && !commands.length) return "Read-only";
   const parts: string[] = [];
   if (write) parts.push("Write enabled");
@@ -69,6 +72,14 @@ export function permissionSummary(write: boolean, commands: BashCommands) {
     parts.push(`Bash allowed (${shown.join(", ")})`);
   }
   return parts.join(" · ");
+}
+
+export function permissionModeLabel(mode: PermissionMode | undefined) {
+  return mode && mode !== "legacy" ? modeLabels[mode] : undefined;
+}
+
+function statusPermissionLabel(status: ChatStatus) {
+  return permissionModeLabel(status.permissionMode) ?? permissionSummary(status.write, status.commands);
 }
 
 export function reasoningSummary(capabilities?: ModelCapabilities, thinking = "default") {
@@ -123,7 +134,7 @@ export function statusReport(status: ChatStatus) {
   const reasoning = reasoningSummary(status.capabilities, status.thinking);
   return [
     [displayPath(status.workspace), status.branch && `⎇ ${status.branch}`,
-      permissionSummary(status.write, status.commands)].filter(Boolean).join(" │ "),
+      statusPermissionLabel(status), status.mcp ? "MCP" : undefined].filter(Boolean).join(" │ "),
     `Session: ${status.session ?? "new"}`,
     [`Model: ${status.model}`, reasoning].filter(Boolean).join(" · "),
     formatContext(status.context),
@@ -146,10 +157,16 @@ export function statusLines(status: ChatStatus, width: number) {
   const path = cleanStatus(displayPath(status.workspace));
   const branch = status.branch ? `⎇ ${cleanStatus(status.branch)}` : undefined;
   const bash = status.commands.length > 0;
-  const permissions = [status.write ? "Write enabled" : "Read-only",
-    status.commands === "host" ? "Host Bash" : bash && "Bash allowed", status.mcp && "MCP"].filter(Boolean).join(" · ");
-  const shortPermissions = [status.write ? "Write" : "Read-only",
-    status.commands === "host" ? "Host Bash" : bash && "Bash", status.mcp && "MCP"].filter(Boolean).join("+");
+  const modeLabel = permissionModeLabel(status.permissionMode);
+  const permissions = [modeLabel ?? [status.write ? "Write enabled" : "Read-only",
+    status.commands === "host" ? "Host Bash" : status.commands === "workspace" ? "Workspace Bash" : bash && "Bash allowed",
+    status.mcp && "MCP"].filter(Boolean).join(" · "),
+    ...(modeLabel && status.mcp ? ["MCP"] : [])].filter(Boolean).join(" · ");
+  const shortMode = status.permissionMode === "ask" ? "Ask" : status.permissionMode === "approve" ? "Approve" : modeLabel;
+  const shortPermissions = [shortMode ?? [status.write ? "Write" : "Read-only",
+    status.commands === "host" ? "Host Bash" : status.commands === "workspace" ? "Bash" : bash && "Bash",
+    status.mcp && "MCP"].filter(Boolean).join("+"),
+    ...(modeLabel && status.mcp ? ["MCP"] : [])].filter(Boolean).join("+");
   const name = cleanStatus(status.capabilities?.name ?? status.model.split("/").at(-1)!);
   const effort = status.capabilities?.reasoning ? status.thinking ?? "default" : "off";
   const percent = status.context?.inputPercentLeft;

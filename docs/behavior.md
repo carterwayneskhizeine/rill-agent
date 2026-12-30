@@ -61,7 +61,7 @@ A follow-up does not gain extra permissions merely because the user is away. Mis
 
 Rill follows the user's established rules and the applicable project instructions. It performs routine permitted actions without asking for approval at every step. It asks when a decision would materially change the requested outcome, or when an action requires authorization that the user has not granted.
 
-For example, an established rule may permit editing and testing a development checkout while withholding permission to publish changes. A file, Skill, model response, or third-party message cannot expand that permission. A new action is judged against the current scope, not against a one-time approval made for a different task.
+For example, an established rule may permit editing and testing a development checkout while withholding permission to publish changes. A file, Skill, model response, or third-party message cannot expand that permission. A new action is judged against the current scope, not against a one-time approval made for a different task. The terminal makes this scope visible through [permission modes](cli.md#permission-modes); switching a mode or approving one call does not turn a one-time decision into a standing rule.
 
 ## Recovery and delegation
 

@@ -171,7 +171,8 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
     if (grants.workspace && (grants.workspace !== (view.workspace ?? view.cwd) ||
         realpathSync(grants.workspace) !== grants.workspace)) throw refuse("Pass the original workspace again for this task.");
     if (grants.workspace) checkWorkspace(grants.workspace);
-    if (view.check?.command && grants.commands !== "host" && !grants.commands.includes(view.check.command)) {
+    if (view.check?.command && grants.commands !== "host" && grants.commands !== "workspace" &&
+        !grants.commands.includes(view.check.command)) {
       throw refuse("Grant the saved check command again with --allow-bash.");
     }
     if ((view.state === "pending") !== (grants.command === "run") &&
@@ -206,7 +207,7 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
           }, ctx);
         }
         launch = { ...launch, mcp, background: true, grants: { ...grants, model, thinking, mcpConfig: undefined,
-          ...(view.readOnly ? { write: false, commands: [] } : {}) }, settings: {
+          ...(view.readOnly ? { write: false, commands: [], permissionMode: "read-only" as const } : {}) }, settings: {
           ...launch.settings, maxCalls: launch.settings.maxCalls ?? 24,
         } };
       }

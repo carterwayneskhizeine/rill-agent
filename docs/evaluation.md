@@ -118,6 +118,32 @@ With `OPENCODE_GO_API_KEY` set and `strace` installed, run `node --test packages
 |---|---:|---|---:|---:|
 | Look up P7 and record its code | 3 | lookup, record | 1,799 | 5,434 ms |
 | Interrupt after the server receives the call | 1 | wait, outcome unknown | 620 | 3,071 ms |
+
+## Global terminal command and permission modes
+
+On 2026-12-30 the branch `feat/cli-permissions` passed the scripted and live checks on Contabo with Node 26.15.1 and Bubblewrap 0.11.1. Runs used a temporary HOME and synthetic projects outside the Rill repositories. The live run did not start Midi Rill or Roam and did not use the personal knowledge directory.
+
+The scripted tests use tmux, a scripted provider, a temporary HOME links named `rill`, and a synthetic workspace. `node --test packages/cli/test/permissions.test.ts` covers:
+
+- Global `rill` from the project directory with the saved current workspace, Chinese turns, exit and resume; `rill --trust-project --allow-all` loads `AGENTS.md` and starts in Full Access.
+- All four modes through `/permissions` and direct launch flags: read, create, edit and Bash; Esc cancels the selector and the footer updates immediately.
+- Ask for approval shows the target path and exact command, deny leaves the file unchanged, approve runs once, and a repeated approved write request is blocked as `Repeated tool request`.
+- Approve for me auto-approves routine workspace writes and commands while asking for `write ../outside.txt`, `rm`, out-of-scope redirection and MCP calls.
+- Full Access runs workspace Bash without dialogs; the workspace sandbox writes inside the workspace, reaches a loopback HTTP server, and leaves a host file outside the workspace unchanged. It cannot see `/root` or the host home.
+- Read Only omits write, edit and Bash tools and refuses their calls without a side effect.
+- A restored conversation starts without the previous Full Access mode. Ctrl+C cancels an approval dialog, and SIGTERM exits the process while the dialog is waiting.
+- A background worker dispatched in Full Access writes its file and completes; the same delegation in Read Only fails and creates no file.
+- Old `--allow-write` and `--allow-bash` behavior, MCP, Skills, sessions, tasks and all existing CLI tests remain intact.
+
+The unit checks in `packages/tools/test/permissions.test.ts` cover the same mode gate directly, the explicit Approve for me Bash classifier and the workspace Bash sandbox boundaries. The full `npm test -- --test-concurrency=2` run passed all 153 tests; the worktree reused the existing git-ignored patch fixture from the main checkout for the patch-manifest check.
+
+### Live model acceptance
+
+A real OpenCode Go `DeepSeek V4.1 Flash 1214` session ran through the globally linked `rill` in a disposable HOME and synthetic project. The launch used `--permissions ask --model opencode-go/deepseek-v4.1-flash --trust-project`. `/status` reported the project instructions loaded with Ask for approval. A Chinese request asked the model to create `hello.txt` with `RILL_LIVE_OK` and read it back. The approval dialog named `hello.txt` and the Ask mode reason; selecting Approve once produced the tool result and the model's Chinese reply. An independent read confirmed `RILL_LIVE_OK\n` in `hello.txt`.
+
+The same session opened `/permissions`, selected Full Access, and received a Chinese request to use Bash to write `LIVE_BASH` to `bash.txt`. No dialog appeared; the model reported completion and an independent read confirmed `LIVE_BASH\n` in `bash.txt`. `/exit` restored the terminal with exit status 0, and the temporary home and workspace contained no `.pi` directory.
+
+Not run: live-model denial, cancellation or background worker dispatch; Termux, SSH or Windows terminals; and an OS-level audit of the user's real `~/.pi` directory beyond the scripted no-`.pi` assertions. No destructive operation was requested on a real knowledge base.
 | Resume without MCP and recall the receipt | 1 | none | 617 | 1,164 ms |
 
 All five request records matched the turn counts. The first launch trace showed no Pi profile access or Pi executable. The interrupted launch exited with 130. The test checked server exit after each launch and verified only `echo` remained on resume. The ledger stayed unchanged. This trial covers one model and local synthetic operations. The MCP TUI checks use a scripted provider. No remote server, personal records or production service was used for the tool operations.

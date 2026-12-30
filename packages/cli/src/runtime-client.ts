@@ -5,6 +5,7 @@ import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { LaunchSettings, TurnOptions } from "../../agent/src/conversation.ts";
 import type { TurnEvent } from "../../agent/src/execute.ts";
+import type { PermissionApprover, PermissionRequest } from "../../tools/src/permissions.ts";
 import { TaskStoreError } from "../../agent/src/task-evidence.ts";
 import { piAdapter } from "../../ai/src/pi-model.ts";
 import { runtimePaths } from "./runtime-path.ts";
@@ -20,6 +21,7 @@ function connect(path: string) {
 
 async function request<T>(op: string, args: unknown[], options: {
   signal?: AbortSignal; emit?: (event: TurnEvent) => void; start?: boolean;
+  approve?: PermissionApprover; onOpen?: (send: (frame: unknown) => void) => void;
 } = {}): Promise<T> {
   const { socket: path } = runtimePaths();
   let socket;
@@ -44,20 +46,34 @@ async function request<T>(op: string, args: unknown[], options: {
   const { signal, emit } = options;
   const lines = createInterface({ input: connection, crlfDelay: Infinity });
   const cancel = () => { if (!connection.destroyed) connection.write("cancel\n"); };
+  const send = (frame: unknown) => {
+    if (!connection.destroyed && !connection.writableEnded) connection.write(JSON.stringify(frame) + "\n");
+  };
   try {
     signal?.throwIfAborted();
     const result = Promise.withResolvers<T>();
     connection.once("error", result.reject);
     connection.once("close", () => result.reject(new Error("Rill runtime disconnected. Check the saved state before retrying.")));
+    const handled = new Set<string>();
     lines.on("line", line => {
       try {
         const frame = JSON.parse(line);
-        if (frame.event) emit?.(frame.event);
+        if (frame.approval) {
+          const approval = frame.approval as PermissionRequest;
+          if (handled.has(approval.id)) return;
+          handled.add(approval.id);
+          const reply = (decision: "approve" | "deny" | "cancel") =>
+            send({ approval: { id: approval.id, decision } });
+          Promise.resolve(options.approve?.(approval, signal)).then(decision => reply(decision ?? "deny"),
+            () => reply("cancel"));
+        }
+        else if (frame.event) emit?.(frame.event);
         else if (frame.error) result.reject(frame.kind ? new TaskStoreError(frame.error, frame.kind) : new Error(frame.error));
         else if (Object.hasOwn(frame, "result")) result.resolve(frame.result);
       } catch (error) { result.reject(error); }
     });
     connection.write(JSON.stringify({ op, args }) + "\n");
+    options.onOpen?.(send);
     signal?.addEventListener("abort", cancel, { once: true });
     if (signal?.aborted) cancel();
     return await result.promise;
@@ -69,7 +85,8 @@ async function request<T>(op: string, args: unknown[], options: {
 }
 
 export function call<K extends keyof Operations>(op: K, args: Parameters<Operations[K]>,
-    options?: { signal?: AbortSignal; emit?: (event: TurnEvent) => void; start?: boolean }) {
+    options?: { signal?: AbortSignal; emit?: (event: TurnEvent) => void; start?: boolean;
+      approve?: PermissionApprover; onOpen?: (send: (frame: unknown) => void) => void }) {
   return request<Awaited<ReturnType<Operations[K]>>>(op, args, options);
 }
 
@@ -91,10 +108,11 @@ export function launchSettings(): LaunchSettings {
 }
 
 export async function runTurn(options: Omit<TurnOptions, "settings">, signal: AbortSignal,
-    emit: (event: TurnEvent) => void, saved = true) {
+    emit: (event: TurnEvent) => void, saved = true,
+    permission?: { approve?: PermissionApprover; onOpen?: (send: (frame: unknown) => void) => void }) {
   try {
     const request = { ...options, settings: launchSettings() };
-    if (saved) await call("turn", [request], { signal, emit });
+    if (saved) await call("turn", [request], { signal, emit, ...permission });
     else {
       const { BACKGROUND_CONTEXT: ctx } = await import("@earendil-works/chord/context");
       const { MemoryStorage } = await import("@earendil-works/pi-durable");
