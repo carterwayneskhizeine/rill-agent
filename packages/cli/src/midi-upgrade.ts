@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import {
   checkCandidateCompatibility,
   compareVersions,
+  compatibilityInputForRecord,
   installCandidate,
   queryOfficialRelease,
   reservePort,
@@ -24,6 +25,11 @@ import {
   type InstalledCandidate,
   type ReleaseInfo,
 } from "./midi-compat.ts";
+import {
+  type ManagedPluginRecord,
+  type SupportedPlugin,
+  validateManagedPluginState,
+} from "./midi-managed.ts";
 import {
   createBackupSnapshot,
   restoreBackup,
@@ -54,12 +60,13 @@ import {
   privateDirectory,
   verifyRoamPaths,
 } from "./midi-profile.ts";
+import { DatabaseSync } from "node:sqlite";
 
 export type UpgradePhase = "staging" | "checked" | "stopped" | "backed_up" | "switching" | "switched" | "verifying" | "restoring";
 
 export type UpgradeTransaction = {
   id: string;
-  kind: "upgrade" | "reinstall" | "rollback";
+  kind: "upgrade" | "reinstall" | "rollback" | "plugin-install" | "plugin-update";
   phase: UpgradePhase;
   fromVersion: string;
   toVersion: string;
@@ -72,7 +79,7 @@ export type UpgradeTransaction = {
 
 export type UpgradeLast = {
   id: string;
-  kind: "upgrade" | "reinstall" | "rollback";
+  kind: "upgrade" | "reinstall" | "rollback" | "plugin-install" | "plugin-update";
   status: "completed" | "failed" | "rejected" | "rolled_back";
   fromVersion: string;
   toVersion: string;
@@ -286,6 +293,50 @@ function readInstalledVersion(prefix: string) {
   }
 }
 
+export type LiveManagedPlugin = {
+  record: ManagedPluginRecord;
+  catalog: SupportedPlugin;
+  packageDir: string;
+  enabled: boolean;
+};
+
+function pluginSwitchOn(data: string, pluginName: string) {
+  const dbPath = join(data, "server/store.sqlite");
+  if (!lstatSync(dbPath, { throwIfNoEntry: false })?.isFile()) return true;
+  try {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const table = "pi.plugin-state.store:pi.plugin-state.switches";
+      const exists = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+      if (!exists) return true;
+      const row = db.prepare(`SELECT "on" AS onState FROM "${table}" WHERE plugin = ?`).get(pluginName) as { onState?: number } | undefined;
+      return row?.onState !== 0;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return true;
+  }
+}
+
+export function readLiveManagedPlugins(home: string): LiveManagedPlugin[] {
+  const data = join(home, ".rill/roam");
+  if (!lstatSync(data, { throwIfNoEntry: false })?.isDirectory()) return [];
+  const validated = validateManagedPluginState(data);
+  return validated.entries.map(({ record, catalog, packageDir }) => ({
+    record,
+    catalog,
+    packageDir,
+    enabled: pluginSwitchOn(data, record.pluginName),
+  }));
+}
+
+export function managedRehearsalSeeds(home: string) {
+  return readLiveManagedPlugins(home)
+    .filter((plugin) => plugin.enabled)
+    .map((plugin) => ({ id: plugin.record.id, pluginName: plugin.record.pluginName, packageDir: plugin.packageDir }));
+}
+
 type ActiveInfo = {
   version: string;
   patchRoot: string;
@@ -349,7 +400,7 @@ function runStop(bin: string, env: NodeJS.ProcessEnv, data: string) {
 function inspectPluginList(bin: string, env: NodeJS.ProcessEnv, data: string) {
   const listed = spawnSync(bin, ["plugin", "list", "--dir", data, "--json"], { env, encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
   if (listed.status !== 0) throw new Error("Midi Rill plugin list failed after startup");
-  let plugins: { name?: string; state?: string; switch?: { on?: boolean } }[];
+  let plugins: { name?: string; state?: string; switch?: { kind?: string; on?: boolean } }[];
   try {
     plugins = (JSON.parse(listed.stdout) as { plugins?: typeof plugins }).plugins ?? [];
   } catch {
@@ -364,6 +415,17 @@ function inspectPluginList(bin: string, env: NodeJS.ProcessEnv, data: string) {
   if (!plugin) throw new Error("Rill plugin rill.midi did not load after startup");
   if (plugin.state === "refused" || plugin.state === "error" || (plugin.switch?.on === true && plugin.state !== "loaded")) {
     throw new Error(`Rill plugin rill.midi is not loaded after startup (state ${plugin.state ?? "unknown"})`);
+  }
+  const managed = validateManagedPluginState(data).entries;
+  for (const { record } of managed) {
+    const entry = plugins.find((candidate) => candidate.name === record.pluginName);
+    if (!entry) {
+      throw new Error(`Managed plugin ${record.pluginName} (${record.id}) did not load after startup`);
+    }
+    const on = entry.switch?.on !== false;
+    if (on && entry.state !== "loaded") {
+      throw new Error(`Managed plugin ${record.pluginName} (${record.id}) is not loaded after startup (state ${entry.state ?? "unknown"})`);
+    }
   }
 }
 
@@ -466,12 +528,20 @@ async function prepareCandidate(options: {
     applyRoamPatch({ officialPrefix: candidate.prefix, targetPrefix: patchedPrefix, patchRoot: patch.root });
     patchedBin = join(patchedPrefix, "bin/pi-roam");
   }
+  const data = join(home, ".rill/roam");
+  const liveManaged = readLiveManagedPlugins(home);
+  const managedPlugins = liveManaged.map((plugin) => compatibilityInputForRecord(data, plugin.record, plugin.catalog));
+  const rehearsalManagedPlugins = liveManaged
+    .filter((plugin) => plugin.enabled)
+    .map((plugin) => ({ id: plugin.record.id, pluginName: plugin.record.pluginName, packageDir: plugin.packageDir }));
   const report = await checkCandidateCompatibility({
     candidate,
     stagingDir,
     env,
     rehearsalBin: patchedBin,
     skipRehearsal: !patch.ok,
+    managedPlugins,
+    rehearsalManagedPlugins,
   });
   return { release, kind, stagingDir, candidate, patch, report, patchedPrefix, patchedBin };
 }
@@ -985,9 +1055,13 @@ export async function rollbackMidi(options: { home: string; env?: NodeJS.Process
       cleanupTransactionPaths(home, interrupted.id);
       const backupId = interrupted.backupId ?? "(no backup was needed before the switch)";
       const backupDir = interrupted.backupId ? backupPathFor(home, interrupted.backupId) : "(none)";
+      const pluginOperation = interrupted.kind === "plugin-install" || interrupted.kind === "plugin-update";
       const message =
-        `Interrupted ${interrupted.kind} ${interrupted.id} was cleared before the switch; the previous version ${interrupted.fromVersion} is intact.` +
-        (running ? ` The service is running on port ${port ?? "the saved port"}.` : serviceError ? ` ${serviceError}` : "");
+        pluginOperation
+          ? `Interrupted ${interrupted.kind} ${interrupted.id} was cleared before the switch; the installed plugin state is intact.` +
+            (running ? ` The service is running on port ${port ?? "the saved port"}.` : serviceError ? ` ${serviceError}` : "")
+          : `Interrupted ${interrupted.kind} ${interrupted.id} was cleared before the switch; the previous version ${interrupted.fromVersion} is intact.` +
+            (running ? ` The service is running on port ${port ?? "the saved port"}.` : serviceError ? ` ${serviceError}` : "");
       updateState(home, (latest) => ({
         ...latest,
         transaction: undefined,
@@ -1060,8 +1134,11 @@ export async function rollbackMidi(options: { home: string; env?: NodeJS.Process
       expectedVersion: manifest.source.officialVersion,
     });
     const serviceError = wasRunning && !restarted.running ? restarted.note.trim() : undefined;
+    const pluginBackup = manifest.kind === "plugin-install-backup" || manifest.kind === "plugin-update-backup";
     const message =
-      `Rolled back @earendil-works/pi-roam from ${activeVersion} to ${manifest.source.officialVersion} using backup ${chosenBackup}. ` +
+      (pluginBackup
+        ? `Rolled back Midi Rill plugin state using backup ${chosenBackup}; @earendil-works/pi-roam ${manifest.source.officialVersion} was kept from the matching snapshot. `
+        : `Rolled back @earendil-works/pi-roam from ${activeVersion} to ${manifest.source.officialVersion} using backup ${chosenBackup}. `) +
       `Post-upgrade state is preserved at ${archiveDir}.` +
       restarted.note;
     updateState(home, (latest) => ({
@@ -1096,6 +1173,47 @@ export async function rollbackMidi(options: { home: string; env?: NodeJS.Process
   } finally {
     releaseLock();
   }
+}
+
+export function acquireMidiOperationLock(home: string, kind: string) {
+  const id = newId(kind);
+  const release = acquireLock(home, { pid: process.pid, id, kind, startedAt: new Date().toISOString() }, false);
+  return { id, release };
+}
+
+export function changeMidiUpgradeState(home: string, change: (state: UpgradeState) => UpgradeState) {
+  updateState(home, change);
+}
+
+export function midiBackupPath(home: string, id: string) {
+  return backupPathFor(home, id);
+}
+
+export function inspectMidiService(home: string) {
+  const runtime = liveRuntime(home);
+  const status = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
+  return {
+    running: status.running,
+    port: status.port,
+    bin: runtime.staged.bin,
+    env: runtime.env,
+    paths: runtime.paths,
+  };
+}
+
+export async function stopMidiServiceForRecovery(home: string, backupId?: string) {
+  return await stopCurrentForRecovery(home, backupId);
+}
+
+export function stopMidiService(home: string) {
+  const runtime = liveRuntime(home);
+  const status = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
+  if (!status.running) return { running: false, port: status.port };
+  const stopped = runStop(runtime.staged.bin, runtime.env, runtime.paths.data);
+  if (!stopped) throw new Error("Midi Rill server did not stop");
+  const after = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
+  if (after.running) throw new Error("Midi Rill server is still running");
+  return { running: true, port: status.port, bin: runtime.staged.bin, env: runtime.env, data: runtime.paths.data };
 }
 
 function formatChecks(result: MidiUpgradeCheckResult) {

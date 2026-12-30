@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { validateManagedPluginState } from "./midi-managed.ts";
 
 export const profile = {
   host: "127.0.0.1",
@@ -29,15 +30,28 @@ export function privateDirectory(path: string) {
   }
 }
 
-// Check links before descending. Roam can follow configuration links outside --dir.
-export function checkTree(path: string) {
-  for (const entry of readdirSync(path, { withFileTypes: true })) {
-    const file = join(path, entry.name);
-    if (entry.isSymbolicLink() || (entry.isFile() && lstatSync(file).nlink > 1) || entry.name === ".pi") {
-      throw new Error(`Unsafe Roam profile entry: ${file}`);
+// Check links before descending. Roam can follow configuration links outside --dir. The profile root
+// allows only the validated managed plugin source links and their copies.
+export function checkTree(path: string, options: { profileData?: boolean } = {}) {
+  const profileRoot = path;
+  const validate = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = join(dir, entry.name);
+      if (options.profileData && dir === profileRoot && (entry.name === "plugin-sources" || entry.name === "plugin-copies")) {
+        const info = lstatSync(file);
+        if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid!()) {
+          throw new Error(`Unsafe Roam profile entry: ${file}`);
+        }
+        continue;
+      }
+      if (entry.isSymbolicLink() || (entry.isFile() && lstatSync(file).nlink > 1) || entry.name === ".pi") {
+        throw new Error(`Unsafe Roam profile entry: ${file}`);
+      }
+      if (entry.isDirectory()) validate(file);
     }
-    if (entry.isDirectory()) checkTree(file);
-  }
+  };
+  if (options.profileData) validateManagedPluginState(path);
+  validate(path);
 }
 
 export function writeConfig(path: string, data: unknown) {
@@ -146,7 +160,7 @@ export function prepareRoamData(home: string): RoamPaths {
   privateDirectory(root);
   ensureSkillsDirectory(root);
   privateDirectory(data);
-  checkTree(data);
+  checkTree(data, { profileData: true });
   const marker = join(data, ".rill-profile");
   if (!readdirSync(data).length) writeFileSync(marker, "", { flag: "wx" });
   if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {

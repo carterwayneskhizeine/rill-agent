@@ -102,7 +102,7 @@ function fixture(t: TestContext) {
   mkdirSync(join(root, "packages/cli/src"), { recursive: true });
   copyFileSync(resolve("rill"), join(root, "rill"));
   chmodSync(join(root, "rill"), 0o755);
-  for (const file of ["midi.ts", "midi-patch.ts", "midi-plugin.ts", "midi-profile.ts", "midi-compat.ts", "midi-backup.ts", "midi-upgrade.ts"]) {
+  for (const file of ["midi.ts", "midi-patch.ts", "midi-plugin.ts", "midi-managed.ts", "midi-plugin-lifecycle.ts", "midi-profile.ts", "midi-compat.ts", "midi-backup.ts", "midi-upgrade.ts"]) {
     copyFileSync(resolve("packages/cli/src", file), join(root, "packages/cli/src", file));
   }
   symlinkSync(resolve("packages/midi"), join(root, "packages/midi"));

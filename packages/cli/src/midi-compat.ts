@@ -20,9 +20,16 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { copyMidiPluginSource, deployMidi } from "./midi-plugin.ts";
 import { repositoryRoot } from "./midi-patch.ts";
+import {
+  pluginInstallSource,
+  readNativePluginRecord,
+  ROAM_PACKAGE,
+  type ManagedPluginRecord,
+  type SupportedPlugin,
+} from "./midi-managed.ts";
 import { buildRoamEnvironment, privateDirectory, profile, writeConfig } from "./midi-profile.ts";
 
-export const ROAM_PACKAGE = "@earendil-works/pi-roam";
+export { ROAM_PACKAGE };
 
 export type ReleaseInfo = {
   version: string;
@@ -505,6 +512,7 @@ export function checkPluginCompatibility(options: {
   candidatePackageRoot: string;
   stagingDir: string;
   env?: NodeJS.ProcessEnv;
+  managedPlugins?: ManagedPluginCompatibilityInput[];
 }): CompatibilityIssue[] {
   const issues: CompatibilityIssue[] = [];
   const repoRoot = repositoryRoot();
@@ -561,7 +569,251 @@ export function checkPluginCompatibility(options: {
       issues.push({ area: "plugin", message: `Rill plugin does not type-check against release ${options.candidatePackageRoot}: ${output}` });
     }
   }
+  let candidateVersion = "";
+  try {
+    const parsed = JSON.parse(readFileSync(join(options.candidatePackageRoot, "package.json"), "utf8")) as { version?: unknown };
+    if (typeof parsed.version === "string") candidateVersion = parsed.version;
+  } catch {
+    // The interface check reports an unreadable package manifest.
+  }
+  for (const plugin of options.managedPlugins ?? []) {
+    issues.push(...checkManagedPluginCompatibility({
+      plugin,
+      candidateBin: options.candidateBin,
+      candidatePackageRoot: options.candidatePackageRoot,
+      candidateVersion,
+      stagingDir: options.stagingDir,
+      env: options.env,
+    }));
+  }
   return issues;
+}
+
+export type ManagedPluginCompatibilityInput = {
+  id: string;
+  pluginName: string;
+  packageName: string;
+  version: string;
+  license: string;
+  peerRange: string;
+  requires: readonly string[];
+  dependencies: Readonly<Record<string, string>>;
+  packageDir: string;
+};
+
+function copyStrictTree(source: string, destination: string) {
+  const enter = (from: string, to: string) => {
+    mkdirSync(to, { recursive: true, mode: 0o700 });
+    for (const name of readdirSync(from).sort()) {
+      const src = join(from, name);
+      const dst = join(to, name);
+      const info = lstatSync(src);
+      if (info.isSymbolicLink()) throw new Error(`Unexpected link in managed plugin copy: ${src}`);
+      if (info.isDirectory()) enter(src, dst);
+      else if (info.isFile()) {
+        if (info.nlink > 1) throw new Error(`Unexpected hard link in managed plugin copy: ${src}`);
+        writeFileSync(dst, readFileSync(src));
+      } else throw new Error(`Unexpected special file in managed plugin copy: ${src}`);
+    }
+  };
+  enter(source, destination);
+}
+
+function linkIfExists(target: string, source: string) {
+  if (!existsSync(source) || existsSync(target)) return;
+  mkdirSync(dirname(target), { recursive: true });
+  symlinkSync(source, target, "dir");
+}
+
+function checkBuiltInRequirement(candidatePackageRoot: string, name: string) {
+  const plugin = name.startsWith("pi.") ? name.slice(3) : name;
+  try {
+    const parsed = JSON.parse(readFileSync(join(candidatePackageRoot, "plugins", plugin, "plugin.json"), "utf8")) as { name?: unknown };
+    return parsed.name === name;
+  } catch {
+    return false;
+  }
+}
+
+export function checkManagedPluginCompatibility(options: {
+  plugin: ManagedPluginCompatibilityInput;
+  candidateBin: string;
+  candidatePackageRoot: string;
+  candidateVersion: string;
+  stagingDir: string;
+  env?: NodeJS.ProcessEnv;
+}): CompatibilityIssue[] {
+  const { plugin } = options;
+  const issues: CompatibilityIssue[] = [];
+  const label = `${plugin.id} (${plugin.pluginName} ${plugin.version})`;
+  const issue = (message: string) => issues.push({ area: "plugin", message: `Managed plugin ${label}: ${message}` });
+  let manifest: { name?: unknown; version?: unknown; requires?: unknown };
+  let pkg: {
+    name?: unknown;
+    version?: unknown;
+    license?: unknown;
+    peerDependencies?: Record<string, unknown>;
+    dependencies?: Record<string, unknown>;
+    optionalDependencies?: Record<string, unknown>;
+  };
+  try {
+    manifest = JSON.parse(readFileSync(join(plugin.packageDir, "plugin.json"), "utf8")) as typeof manifest;
+  } catch {
+    issue("plugin.json is missing or unreadable");
+    return issues;
+  }
+  if (manifest.name !== plugin.pluginName || manifest.version !== plugin.version) {
+    issue(`plugin.json names ${String(manifest.name)} ${String(manifest.version)}, expected ${plugin.pluginName} ${plugin.version}`);
+  }
+  if (
+    !Array.isArray(manifest.requires) ||
+    manifest.requires.length !== plugin.requires.length ||
+    manifest.requires.some((value, index) => value !== plugin.requires[index])
+  ) {
+    issue("plugin.json required plugins do not match the supported list");
+  }
+  try {
+    pkg = JSON.parse(readFileSync(join(plugin.packageDir, "package.json"), "utf8")) as typeof pkg;
+  } catch {
+    issue("package.json is missing or unreadable");
+    return issues;
+  }
+  if (pkg.name !== plugin.packageName || pkg.version !== plugin.version) {
+    issue(`package.json names ${String(pkg.name)} ${String(pkg.version)}`);
+  }
+  if (pkg.license !== plugin.license) issue(`package.json license is ${String(pkg.license)}, expected ${plugin.license}`);
+  if (!lstatSync(join(plugin.packageDir, "LICENSE"), { throwIfNoEntry: false })?.isFile()) issue("LICENSE file is missing");
+  const peers = pkg.peerDependencies && typeof pkg.peerDependencies === "object" ? pkg.peerDependencies : {};
+  const range = peers[ROAM_PACKAGE];
+  if (typeof range !== "string") {
+    issue(`package.json has no ${ROAM_PACKAGE} peer dependency`);
+  } else if (range !== plugin.peerRange) {
+    issue(`${ROAM_PACKAGE} peer range is ${range}, expected ${plugin.peerRange}`);
+  } else {
+    try {
+      if (!satisfiesNodeRange(options.candidateVersion, range)) {
+        issue(`needs Pi Roam ${range}; candidate is ${options.candidateVersion}`);
+      }
+    } catch (error) {
+      issue(`cannot check Pi Roam peer range ${range}: ${(error as Error).message}`);
+    }
+  }
+  const runtime = pkg.dependencies && typeof pkg.dependencies === "object" ? pkg.dependencies : {};
+  const optional = pkg.optionalDependencies && typeof pkg.optionalDependencies === "object" ? pkg.optionalDependencies : {};
+  const expectedRuntime = Object.entries(plugin.dependencies);
+  if (Object.keys(runtime).length !== expectedRuntime.length || expectedRuntime.some(([name, spec]) => runtime[name] !== spec) || Object.keys(optional).length > 0) {
+    issue("runtime dependencies do not match the supported plugin");
+  }
+  for (const [name, spec] of Object.entries(runtime)) {
+    if (name === ROAM_PACKAGE) {
+      issue(`lists ${ROAM_PACKAGE} as a runtime dependency`);
+      continue;
+    }
+    const depPackage = join(plugin.packageDir, "node_modules", ...name.split("/"), "package.json");
+    if (!existsSync(depPackage)) {
+      issue(`runtime dependency ${name} is missing from the plugin copy`);
+      continue;
+    }
+    try {
+      const installed = (JSON.parse(readFileSync(depPackage, "utf8")) as { version?: unknown }).version;
+      if (typeof spec === "string" && typeof installed === "string" && /^[0-9]/.test(spec)) {
+        try {
+          if (!satisfiesNodeRange(installed, spec)) issue(`runtime dependency ${name} ${installed} does not satisfy ${spec}`);
+        } catch {
+          // Unsupported range spelling is reported by Pi Roam's own check.
+        }
+      }
+    } catch {
+      issue(`runtime dependency ${name} has an invalid package.json`);
+    }
+  }
+  for (const required of plugin.requires) {
+    if (required === plugin.pluginName || required === "rill.midi") continue;
+    if (!checkBuiltInRequirement(options.candidatePackageRoot, required)) {
+      issue(`requires ${required}, which the candidate Pi Roam does not provide`);
+    }
+  }
+  const stageDir = join(options.stagingDir, `managed-plugin-${plugin.id}`);
+  try {
+    copyStrictTree(plugin.packageDir, stageDir);
+    linkIfExists(join(stageDir, "node_modules", ...ROAM_PACKAGE.split("/")), options.candidatePackageRoot);
+    for (const name of ["@earendil-works/elanor-markdown", "@earendil-works/elanor-react", "react", "react-dom"]) {
+      linkIfExists(join(stageDir, "node_modules", ...name.split("/")), join(options.candidatePackageRoot, "node_modules", ...name.split("/")));
+    }
+    for (const name of ["node", "react", "react-dom"]) {
+      linkIfExists(join(stageDir, "node_modules/@types", name), join(options.candidatePackageRoot, "node_modules/@types", name));
+    }
+  } catch (error) {
+    issue(`could not stage the plugin check: ${(error as Error).message}`);
+    return issues;
+  }
+  const env = toolEnvironment(options.stagingDir);
+  const check = spawnSync(options.candidateBin, ["plugin", "check", stageDir, "--json"], {
+    env,
+    encoding: "utf8",
+    timeout: 120_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (check.error) {
+    issue(`Pi Roam plugin check did not run: ${check.error.message}`);
+  } else {
+    let findings: unknown;
+    try {
+      findings = JSON.parse(check.stdout || "[]");
+    } catch {
+      findings = undefined;
+    }
+    if (Array.isArray(findings)) {
+      const errors = findings.filter((item) => item && typeof item === "object" && (item as { level?: unknown }).level === "error");
+      for (const finding of errors.slice(0, 10)) {
+        const record = finding as { path?: unknown; text?: unknown };
+        issue(`Pi Roam plugin check: ${String(record.path ?? "plugin")}: ${String(record.text ?? "")}`);
+      }
+    } else if (check.status !== 0) {
+      issue(`Pi Roam plugin check failed (exit ${check.status})`);
+    }
+    if (check.status !== 0 && !issues.some((entry) => entry.message.includes("Pi Roam plugin check"))) {
+      issue(`Pi Roam plugin check failed (exit ${check.status})`);
+    }
+  }
+  const tsc = join(repositoryRoot(), "node_modules/typescript/bin/tsc");
+  if (!existsSync(join(stageDir, "tsconfig.json"))) {
+    issue("tsconfig.json is missing");
+  } else if (!existsSync(tsc)) {
+    issue(`TypeScript compiler is unavailable at ${tsc}`);
+  } else {
+    const typecheck = spawnSync(process.execPath, [tsc, "-p", join(stageDir, "tsconfig.json"), "--noEmit"], {
+      cwd: stageDir,
+      env,
+      encoding: "utf8",
+      timeout: 120_000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (typecheck.error) issue(`TypeScript check did not run: ${typecheck.error.message}`);
+    else if (typecheck.status !== 0) {
+      const output = `${typecheck.stdout}\n${typecheck.stderr}`.trim().split("\n").slice(0, 8).join(" | ");
+      output.length > 0 ? issue(`TypeScript check failed: ${output}`) : issue("TypeScript check failed");
+    }
+  }
+  return issues;
+}
+
+export function compatibilityInputForRecord(
+  data: string,
+  record: ManagedPluginRecord,
+  plugin: SupportedPlugin,
+): ManagedPluginCompatibilityInput {
+  return {
+    id: record.id,
+    pluginName: record.pluginName,
+    packageName: record.packageName,
+    version: record.version,
+    license: record.license,
+    peerRange: plugin.peerRange,
+    requires: plugin.requires,
+    dependencies: plugin.dependencies,
+    packageDir: join(data, "plugin-copies", record.copy, "package"),
+  };
 }
 
 export async function reservePort() {
@@ -594,33 +846,68 @@ function delay(ms: number) {
   return new Promise((resolveWait) => setTimeout(resolveWait, ms));
 }
 
+type DisposableProfile = {
+  root: string;
+  fakeHome: string;
+  data: string;
+  paths: { root: string; data: string; childHome: string; tmp: string };
+  env: NodeJS.ProcessEnv;
+};
+
+function createDisposableProfile(prefix: string): DisposableProfile {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const fakeHome = join(root, "home");
+  const data = join(root, "data");
+  mkdirSync(fakeHome, { recursive: true, mode: 0o700 });
+  mkdirSync(join(fakeHome, ".rill/skills"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(fakeHome, ".agents/skills"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(fakeHome, ".pi"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(fakeHome, ".pi/bait"), "unread\n", { mode: 0o600 });
+  mkdirSync(join(fakeHome, ".config/pi"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(fakeHome, ".config/pi/bait"), "unread\n", { mode: 0o600 });
+  mkdirSync(join(data, "home"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(data, "tmp"), { recursive: true, mode: 0o700 });
+  privateDirectory(data);
+  writeConfig(join(data, "pi.json"), profile);
+  writeFileSync(join(data, ".rill-profile"), "", { mode: 0o600 });
+  const paths = { root, data, childHome: join(data, "home"), tmp: join(data, "tmp") };
+  return { root, fakeHome, data, paths, env: buildRoamEnvironment(paths, fakeHome, "") };
+}
+
+function disposableProfileIssues(profile: DisposableProfile, area: string): CompatibilityIssue[] {
+  const issues: CompatibilityIssue[] = [];
+  if (readFileSync(join(profile.fakeHome, ".pi/bait"), "utf8") !== "unread\n" || readFileSync(join(profile.fakeHome, ".config/pi/bait"), "utf8") !== "unread\n") {
+    issues.push({ area, message: "A forbidden Pi path bait changed during the rehearsal" });
+  }
+  if (existsSync(join(profile.data, ".pi")) || existsSync(join(profile.data, "home", ".pi"))) {
+    issues.push({ area, message: "A .pi directory appeared inside the rehearsal profile" });
+  }
+  return issues;
+}
+
+async function stopDisposableProfile(bin: string, profile: DisposableProfile) {
+  try {
+    const stopped = spawnSync(bin, ["stop", "--dir", profile.data, "--wait", "5"], { env: profile.env, encoding: "utf8", timeout: 30_000 });
+    if (stopped.status !== 0) await delay(100);
+  } catch {
+    // Cleanup continues below; the temporary profile is never the live profile.
+  }
+  rmSync(profile.root, { recursive: true, force: true });
+}
+
 /** Starts the patched candidate on a disposable profile, loads the Rill plugin and stops it. */
 export async function runIsolatedRehearsal(options: {
   bin: string;
   version: string;
   stagingDir: string;
   env?: NodeJS.ProcessEnv;
+  managedPlugins?: { id: string; pluginName: string; packageDir: string }[];
 }): Promise<CompatibilityIssue[]> {
   const issues: CompatibilityIssue[] = [];
-  const root = mkdtempSync(join(tmpdir(), "rill-midi-rehearsal-"));
-  const fakeHome = join(root, "home");
-  const data = join(root, "data");
+  const profile = createDisposableProfile("rill-midi-rehearsal-");
+  const { root, fakeHome, data, paths, env } = profile;
   let started = false;
   try {
-    mkdirSync(fakeHome, { recursive: true, mode: 0o700 });
-    mkdirSync(join(fakeHome, ".rill/skills"), { recursive: true, mode: 0o700 });
-    mkdirSync(join(fakeHome, ".agents/skills"), { recursive: true, mode: 0o700 });
-    mkdirSync(join(fakeHome, ".pi"), { recursive: true, mode: 0o700 });
-    writeFileSync(join(fakeHome, ".pi/bait"), "unread\n", { mode: 0o600 });
-    mkdirSync(join(fakeHome, ".config/pi"), { recursive: true, mode: 0o700 });
-    writeFileSync(join(fakeHome, ".config/pi/bait"), "unread\n", { mode: 0o600 });
-    mkdirSync(join(data, "home"), { recursive: true, mode: 0o700 });
-    mkdirSync(join(data, "tmp"), { recursive: true, mode: 0o700 });
-    privateDirectory(data);
-    writeConfig(join(data, "pi.json"), profile);
-    writeFileSync(join(data, ".rill-profile"), "", { mode: 0o600 });
-    const paths = { root, data, childHome: join(data, "home"), tmp: join(data, "tmp") };
-    const env = buildRoamEnvironment(paths, fakeHome, "");
     const port = await reservePort();
     const startedResult = spawnSync(options.bin, ["start", "--dir", data, "--port", String(port), "--host", "127.0.0.1"], {
       env,
@@ -647,23 +934,53 @@ export async function runIsolatedRehearsal(options: {
         if (apply.status !== 0) {
           issues.push({ area: "rehearsal", message: `Rill plugin apply failed in the rehearsal profile (exit ${apply.status})` });
         } else {
-          const listed = spawnSync(options.bin, ["plugin", "list", "--dir", data, "--json"], { env, encoding: "utf8", timeout: 60_000 });
-          let plugins: { name?: string; state?: string; switch?: { on?: boolean } }[] = [];
-          try {
-            plugins = (JSON.parse(listed.stdout) as { plugins?: typeof plugins }).plugins ?? [];
-          } catch {
-            issues.push({ area: "rehearsal", message: "Rill plugin list did not return JSON in the rehearsal profile" });
-          }
-          for (const entry of plugins) {
-            if (entry.state === "failed" || entry.state === "error") {
-              issues.push({ area: "rehearsal", message: `Plugin ${entry.name ?? "unknown"} failed to load in the rehearsal profile` });
+          for (const seed of options.managedPlugins ?? []) {
+            const seedDir = join(root, "managed-plugins", seed.id);
+            try {
+              copyStrictTree(seed.packageDir, seedDir);
+            } catch (error) {
+              issues.push({ area: "rehearsal", message: `Managed plugin ${seed.id} could not be staged for the rehearsal: ${(error as Error).message}` });
+              continue;
+            }
+            const installed = spawnSync(options.bin, ["plugin", "install", seedDir, "--yes", "--dir", data], {
+              env,
+              encoding: "utf8",
+              timeout: 180_000,
+              maxBuffer: 16 * 1024 * 1024,
+            });
+            if (installed.error) {
+              issues.push({ area: "rehearsal", message: `Managed plugin ${seed.id} install did not run in the rehearsal profile: ${installed.error.message}` });
+            } else if (installed.status !== 0) {
+              issues.push({ area: "rehearsal", message: `Managed plugin ${seed.id} did not install in the rehearsal profile (exit ${installed.status})` });
             }
           }
-          const plugin = plugins.find((entry) => entry.name === "rill.midi");
-          if (!plugin) {
-            issues.push({ area: "rehearsal", message: "Rill plugin rill.midi did not load in the rehearsal profile" });
-          } else if (plugin.state === "refused" || plugin.switch?.on === true && plugin.state !== "loaded") {
-            issues.push({ area: "rehearsal", message: `Rill plugin rill.midi is not loaded in the rehearsal profile (state ${plugin.state ?? "unknown"})` });
+          if (!issues.length) {
+            const listed = spawnSync(options.bin, ["plugin", "list", "--dir", data, "--json"], { env, encoding: "utf8", timeout: 60_000 });
+            let plugins: { name?: string; state?: string; switch?: { on?: boolean } }[] = [];
+            try {
+              plugins = (JSON.parse(listed.stdout) as { plugins?: typeof plugins }).plugins ?? [];
+            } catch {
+              issues.push({ area: "rehearsal", message: "Rill plugin list did not return JSON in the rehearsal profile" });
+            }
+            for (const entry of plugins) {
+              if (entry.state === "failed" || entry.state === "error") {
+                issues.push({ area: "rehearsal", message: `Plugin ${entry.name ?? "unknown"} failed to load in the rehearsal profile` });
+              }
+            }
+            const plugin = plugins.find((entry) => entry.name === "rill.midi");
+            if (!plugin) {
+              issues.push({ area: "rehearsal", message: "Rill plugin rill.midi did not load in the rehearsal profile" });
+            } else if (plugin.state === "refused" || plugin.switch?.on === true && plugin.state !== "loaded") {
+              issues.push({ area: "rehearsal", message: `Rill plugin rill.midi is not loaded in the rehearsal profile (state ${plugin.state ?? "unknown"})` });
+            }
+            for (const seed of options.managedPlugins ?? []) {
+              const managed = plugins.find((entry) => entry.name === seed.pluginName);
+              if (!managed) {
+                issues.push({ area: "rehearsal", message: `Managed plugin ${seed.id} (${seed.pluginName}) did not load in the rehearsal profile` });
+              } else if (managed.state === "failed" || managed.state === "error" || managed.state === "refused" || managed.state !== "loaded") {
+                issues.push({ area: "rehearsal", message: `Managed plugin ${seed.id} (${seed.pluginName}) is not loaded in the rehearsal profile (state ${managed.state ?? "unknown"})` });
+              }
+            }
           }
         }
       }
@@ -671,22 +988,82 @@ export async function runIsolatedRehearsal(options: {
         issues.push({ area: "rehearsal", message: "Candidate server stopped answering after plugin apply" });
       }
     }
-    if (readFileSync(join(fakeHome, ".pi/bait"), "utf8") !== "unread\n" || readFileSync(join(fakeHome, ".config/pi/bait"), "utf8") !== "unread\n") {
-      issues.push({ area: "rehearsal", message: "A forbidden Pi path bait changed during the rehearsal" });
-    }
-    if (existsSync(join(data, ".pi")) || existsSync(join(data, "home", ".pi"))) {
-      issues.push({ area: "rehearsal", message: "A .pi directory appeared inside the rehearsal profile" });
+    issues.push(...disposableProfileIssues(profile, "rehearsal"));
+  } finally {
+    await stopDisposableProfile(options.bin, profile);
+  }
+  return issues;
+}
+
+export async function precheckManagedPluginSource(options: {
+  bin: string;
+  packageRoot: string;
+  version: string;
+  plugin: SupportedPlugin;
+  catalog?: readonly SupportedPlugin[];
+  env?: NodeJS.ProcessEnv;
+}): Promise<CompatibilityIssue[]> {
+  const issues: CompatibilityIssue[] = [];
+  const profile = createDisposableProfile("rill-midi-plugin-precheck-");
+  const { root, data, env } = profile;
+  try {
+    const port = await reservePort();
+    const started = spawnSync(options.bin, ["start", "--dir", data, "--port", String(port), "--host", "127.0.0.1"], {
+      env,
+      stdio: ["ignore", "ignore", "pipe"],
+      timeout: 60_000,
+    });
+    if (started.error) {
+      issues.push({ area: "plugin", message: `Plugin precheck server did not run: ${started.error.message}` });
+    } else if (started.status !== 0) {
+      issues.push({ area: "plugin", message: `Plugin precheck server failed to start (exit ${started.status})` });
+    } else if (!(await waitForHttp(port, 30_000))) {
+      issues.push({ area: "plugin", message: "Plugin precheck server did not answer loopback HTTP 200" });
+    } else {
+      const installed = spawnSync(
+        options.bin,
+        ["plugin", "install", pluginInstallSource(options.plugin), "--yes", "--dir", data],
+        { env, encoding: "utf8", timeout: 300_000, maxBuffer: 16 * 1024 * 1024 },
+      );
+      if (installed.error) {
+        issues.push({ area: "plugin", message: `Native plugin install did not run: ${installed.error.message}` });
+      } else if (installed.status !== 0) {
+        const detail = `${installed.stderr || installed.stdout || ""}`.trim().slice(0, 800);
+        issues.push({ area: "plugin", message: `Native plugin install failed (exit ${installed.status}): ${detail}` });
+      } else {
+        let record: ManagedPluginRecord | undefined;
+        try {
+          record = readNativePluginRecord(data, options.plugin, options.catalog ?? [options.plugin]);
+        } catch (error) {
+          issues.push({ area: "plugin", message: `Installed plugin layout is invalid: ${(error as Error).message}` });
+        }
+        if (record) {
+          const listed = spawnSync(options.bin, ["plugin", "list", "--dir", data, "--json"], { env, encoding: "utf8", timeout: 60_000 });
+          try {
+            const plugins = (JSON.parse(listed.stdout) as { plugins?: { name?: string; state?: string }[] }).plugins ?? [];
+            const loaded = plugins.find((entry) => entry.name === options.plugin.pluginName);
+            if (!loaded) {
+              issues.push({ area: "plugin", message: `Managed plugin ${options.plugin.pluginName} did not load in the precheck profile` });
+            } else if (loaded.state !== "loaded") {
+              issues.push({ area: "plugin", message: `Managed plugin ${options.plugin.pluginName} is not loaded in the precheck profile (state ${loaded.state ?? "unknown"})` });
+            }
+          } catch {
+            issues.push({ area: "plugin", message: "Plugin list did not return JSON in the precheck profile" });
+          }
+          issues.push(...checkManagedPluginCompatibility({
+            plugin: compatibilityInputForRecord(data, record, options.plugin),
+            candidateBin: options.bin,
+            candidatePackageRoot: options.packageRoot,
+            candidateVersion: options.version,
+            stagingDir: join(root, "compat"),
+            env: options.env,
+          }));
+        }
+      }
+      issues.push(...disposableProfileIssues(profile, "plugin"));
     }
   } finally {
-    try {
-      const paths = { root, data, childHome: join(data, "home"), tmp: join(data, "tmp") };
-      const env = buildRoamEnvironment(paths, fakeHome, "");
-      const stopped = spawnSync(options.bin, ["stop", "--dir", data, "--wait", "5"], { env, encoding: "utf8", timeout: 30_000 });
-      if (stopped.status !== 0) await delay(100);
-    } catch {
-      // Cleanup continues below; the temporary profile is never the live profile.
-    }
-    rmSync(root, { recursive: true, force: true });
+    await stopDisposableProfile(options.bin, profile);
   }
   return issues;
 }
@@ -697,6 +1074,8 @@ export async function checkCandidateCompatibility(options: {
   env?: NodeJS.ProcessEnv;
   rehearsalBin?: string;
   skipRehearsal?: boolean;
+  managedPlugins?: ManagedPluginCompatibilityInput[];
+  rehearsalManagedPlugins?: { id: string; pluginName: string; packageDir: string }[];
 }): Promise<CompatibilityReport> {
   const env = options.env ?? process.env;
   const release = options.candidate.release;
@@ -715,8 +1094,19 @@ export async function checkCandidateCompatibility(options: {
     candidatePackageRoot: options.candidate.packageRoot,
     stagingDir: options.stagingDir,
     env,
+    managedPlugins: options.managedPlugins,
   });
-  add("plugin", pluginIssues.length === 0, pluginIssues.length ? pluginIssues[0].message : "Rill plugin check and TypeScript types pass", pluginIssues);
+  const pluginNames = (options.managedPlugins ?? []).map((plugin) => plugin.id);
+  add(
+    "plugin",
+    pluginIssues.length === 0,
+    pluginIssues.length
+      ? pluginIssues[0].message
+      : pluginNames.length
+        ? `Rill and managed plugin (${pluginNames.join(", ")}) checks and TypeScript types pass`
+        : "Rill plugin check and TypeScript types pass",
+    pluginIssues,
+  );
   const versionRun = spawnSync(options.candidate.bin, ["--version"], {
     env: toolEnvironment(join(options.stagingDir, "version")),
     encoding: "utf8",
@@ -733,8 +1123,19 @@ export async function checkCandidateCompatibility(options: {
       version: release.version,
       stagingDir: options.stagingDir,
       env,
+      managedPlugins: options.rehearsalManagedPlugins,
     });
-    add("rehearsal", rehearsalIssues.length === 0, rehearsalIssues.length ? rehearsalIssues[0].message : "Isolated start, plugin load and stop passed", rehearsalIssues);
+    const seeded = (options.rehearsalManagedPlugins ?? []).map((plugin) => plugin.id);
+    add(
+      "rehearsal",
+      rehearsalIssues.length === 0,
+      rehearsalIssues.length
+        ? rehearsalIssues[0].message
+        : seeded.length
+          ? `Isolated start, plugin load and stop passed (rill.midi, ${seeded.join(", ")})`
+          : "Isolated start, plugin load and stop passed",
+      rehearsalIssues,
+    );
   } else {
     add("rehearsal", false, "Skipped because earlier checks failed");
   }

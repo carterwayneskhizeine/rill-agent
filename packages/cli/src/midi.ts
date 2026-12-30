@@ -3,6 +3,7 @@ import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { applyRoamPatch, officialPrefix, roamPatchStatus, verifyRoamPatch } from "./midi-patch.ts";
 import { deployMidi } from "./midi-plugin.ts";
+import { installManagedPlugin, switchManagedPlugin, updateManagedPlugin } from "./midi-plugin-lifecycle.ts";
 import {
   assertSafeHome,
   buildRoamEnvironment,
@@ -19,7 +20,7 @@ const usage = `Midi Rill
 
 Usage: rill midi --version | paths [--json] | status
        rill midi patch status|apply
-       rill midi plugin install|on|off|list
+       rill midi plugin list [--json] | install [coordinator] | on|off [coordinator] | update coordinator
        rill midi login --link
        rill midi start|server [--port N]
        rill midi restart [--port N] [--wait SECONDS]
@@ -29,7 +30,20 @@ Usage: rill midi --version | paths [--json] | status
 
 function checkArguments(command: string, args: string[]) {
   if (command === "patch" && args.length === 1 && ["status", "apply"].includes(args[0])) return;
-  if (command === "plugin" && args.length === 1 && ["install", "on", "off", "list"].includes(args[0])) return;
+  if (command === "plugin") {
+    const [action, ...rest] = args;
+    if (!action || !["install", "on", "off", "list", "update"].includes(action)) throw new Error(usage);
+    if (action === "list") {
+      if (rest.length === 0 || (rest.length === 1 && rest[0] === "--json")) return;
+      throw new Error(usage);
+    }
+    if (action === "update") {
+      if (rest.length === 1 && /^[a-z0-9][a-z0-9-]*$/.test(rest[0])) return;
+      throw new Error(usage);
+    }
+    if (rest.length === 0 || (rest.length === 1 && /^[a-z0-9][a-z0-9-]*$/.test(rest[0]))) return;
+    throw new Error(usage);
+  }
   if (command === "login" && args.length === 1 && args[0] === "--link") return;
   if (command === "paths" && args.length === 1 && args[0] === "--json") return;
   if (command === "upgrade" && (args.length === 0 || (args.length === 1 && args[0] === "--check"))) return;
@@ -106,12 +120,33 @@ async function run([command, ...args]: string[]) {
     checkDevicePolicy();
     checkConfig(data);
     if (command === "plugin") {
-      if (args[0] === "install") {
+      const action = args[0];
+      const name = args.length > 1 ? args[1] : undefined;
+      if (name !== undefined && action !== "list") {
+        if (action === "install") {
+          const result = await installManagedPlugin({ home, id: name });
+          console.log(result.message);
+          console.log(`Backup: ${result.backupDir}`);
+          return;
+        }
+        if (action === "update") {
+          const result = await updateManagedPlugin({ home, id: name });
+          console.log(result.message);
+          console.log(`Backup: ${result.backupDir}`);
+          return;
+        }
+        if (action === "on" || action === "off") {
+          const result = await switchManagedPlugin({ home, id: name, on: action === "on" });
+          console.log(result.message);
+          return;
+        }
+      }
+      if (action === "install") {
         execFileSync(bin, ["status", ...dir], { env, stdio: "ignore" });
         deployMidi(data);
         process.execve!(bin, [bin, "apply", ...dir], env);
       }
-      if (args[0] !== "list") args.push("rill.midi");
+      if (action !== "list") args.push("rill.midi");
       process.execve!(bin, [bin, command, ...args, ...dir], env);
     }
     args.push("--host", profile.host);

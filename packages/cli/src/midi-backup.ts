@@ -12,12 +12,14 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { copyMidiPluginSource } from "./midi-plugin.ts";
+import { validateManagedPluginState, type ManagedPluginRecord } from "./midi-managed.ts";
 import { checkTree, privateDirectory } from "./midi-profile.ts";
 import {
   readPatchManifest,
@@ -40,7 +42,7 @@ export type BackupFile = {
 export type BackupManifest = {
   format: 1;
   id: string;
-  kind: "upgrade-backup" | "preserved-after-upgrade" | "failed-upgrade";
+  kind: "upgrade-backup" | "preserved-after-upgrade" | "failed-upgrade" | "plugin-install-backup" | "plugin-update-backup";
   createdAt: string;
   complete: boolean;
   source: {
@@ -50,6 +52,14 @@ export type BackupManifest = {
     pluginVersion: string;
     vaultKeyNames: string[];
     hadSkills: boolean;
+    managedPlugins?: {
+      id: string;
+      pluginName: string;
+      version: string;
+      commit: string;
+      link: string;
+      copy: string;
+    }[];
   };
   targetVersion?: string;
   files: BackupFile[];
@@ -70,7 +80,7 @@ export type BackupVerification = {
   issues: string[];
 };
 
-type SnapshotMode = "upgrade-backup" | "preserved-after-upgrade" | "failed-upgrade";
+type SnapshotMode = "upgrade-backup" | "preserved-after-upgrade" | "failed-upgrade" | "plugin-install-backup" | "plugin-update-backup";
 
 function sha256(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -185,7 +195,23 @@ function copyProfileSnapshot(source: string, destination: string) {
       const src = join(from, name);
       const dst = join(to, name);
       const info = lstatSync(src);
-      if (info.isDirectory()) {
+      if (topLevel && name === "plugin-sources") {
+        if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`Unsafe Roam profile entry: ${src}`);
+        mkdirSync(dst, { recursive: true, mode: 0o700 });
+        privateMode(dst, 0o700);
+        for (const linkName of readdirSync(src)) {
+          const linkSource = join(src, linkName);
+          const linkInfo = lstatSync(linkSource);
+          if (!linkInfo.isSymbolicLink()) throw new Error(`Unsafe Roam profile entry: ${linkSource}`);
+          const targetInProfile = resolve(src, readlinkSync(linkSource));
+          const relTarget = relative(source, targetInProfile).split(sep);
+          if (relTarget.length !== 3 || relTarget[0] !== "plugin-copies" || relTarget[2] !== "package") {
+            throw new Error(`Unsafe Roam profile entry: ${linkSource}`);
+          }
+          const targetInBackup = join(to, "plugin-copies", relTarget[1], "package");
+          symlinkSync(relative(dst, resolve(targetInBackup)), join(dst, linkName));
+        }
+      } else if (info.isDirectory()) {
         visit(src, dst, false);
       } else if (info.isSymbolicLink()) {
         throw new Error(`Unsafe Roam profile entry: ${src}`);
@@ -280,8 +306,18 @@ export function createBackupSnapshot(options: {
       profile: false, skills: false, vault: false, program: false, patch: patchCopied, plugin: false,
     };
     let databases: BackupManifest["databases"] = [];
+    let managedPlugins: NonNullable<BackupManifest["source"]["managedPlugins"]> = [];
     if (lstatSync(data, { throwIfNoEntry: false })) {
-      checkTree(data);
+      checkTree(data, { profileData: true });
+      const validated = validateManagedPluginState(data);
+      managedPlugins = validated.registry.plugins.map((record: ManagedPluginRecord) => ({
+        id: record.id,
+        pluginName: record.pluginName,
+        version: record.version,
+        commit: record.commit,
+        link: record.link,
+        copy: record.copy,
+      }));
       databases = copyProfileSnapshot(data, join(dest, "profile"));
       checks.profile = true;
     } else if (options.requireHealthy) {
@@ -344,7 +380,8 @@ export function createBackupSnapshot(options: {
       vaultKeysIncluded: vaultNames,
       skillsIncluded: hadSkills,
       databaseSnapshots: databases.map((entry) => entry.path),
-      scope: "Midi Rill profile, Skills, vault key directories, reviewed patch, plugin source and both program folders",
+      managedPlugins,
+      scope: "Midi Rill profile, managed plugin sources and copies, Skills, vault key directories, reviewed patch, plugin source and both program folders",
     };
     writeJson(join(dest, "version.json"), version);
     const { files } = listTrees(dest);
@@ -361,6 +398,7 @@ export function createBackupSnapshot(options: {
         pluginVersion,
         vaultKeyNames: vaultNames,
         hadSkills,
+        managedPlugins,
       },
       ...(options.targetVersion === undefined ? {} : { targetVersion: options.targetVersion }),
       files,
@@ -408,6 +446,19 @@ export function verifyBackup(dest: string): BackupVerification {
     }
     if (entry.type === "symlink") {
       if (!info.isSymbolicLink() || readlinkSync(full) !== entry.target) issues.push(`Backup symlink changed: ${path}`);
+      if (path.startsWith("profile/")) {
+        const linkPath = /^profile\/plugin-sources\/((?:npm|git|dir)-[a-z0-9-]*-[a-z2-7]{13})$/.exec(path);
+        const target = /^\.\.\/plugin-copies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/package$/.exec(entry.target ?? "");
+        if (!linkPath || !target) {
+          issues.push(`Unsafe backup link: ${path}`);
+        } else {
+          const linkTarget = join(dest, "profile/plugin-copies", target[1], "package");
+          const targetInfo = lstatSync(linkTarget, { throwIfNoEntry: false });
+          if (!targetInfo?.isDirectory() || targetInfo.isSymbolicLink()) issues.push(`Backup link target is missing: ${path}`);
+        }
+      } else if (!path.startsWith("program/")) {
+        issues.push(`Unsafe backup link: ${path}`);
+      }
     } else if (!info.isFile()) {
       issues.push(`Backup file type changed: ${path}`);
     } else {
@@ -456,6 +507,13 @@ export function verifyBackup(dest: string): BackupVerification {
   } catch (error) {
     issues.push(`Backup version record is invalid: ${(error as Error).message}`);
   }
+  if (existsSync(join(dest, "profile"))) {
+    try {
+      validateManagedPluginState(join(dest, "profile"));
+    } catch (error) {
+      issues.push(`Backup managed plugin layout is invalid: ${(error as Error).message}`);
+    }
+  }
   for (const name of manifest.source.vaultKeyNames) {
     const dir = join(dest, "vault", name);
     try {
@@ -470,12 +528,48 @@ export function verifyBackup(dest: string): BackupVerification {
   return { ok: issues.length === 0, manifest, issues };
 }
 
-function replaceDirectory(source: string, target: string, options: { privateTree: boolean }) {
+function copyProfileTree(source: string, destination: string) {
+  const enter = (from: string, to: string) => {
+    mkdirSync(to, { recursive: true, mode: 0o700 });
+    privateMode(to, 0o700);
+    for (const name of readdirSync(from)) {
+      const src = join(from, name);
+      const dst = join(to, name);
+      const info = lstatSync(src);
+      if (info.isDirectory()) {
+        enter(src, dst);
+      } else if (info.isSymbolicLink()) {
+        const rel = relative(source, src).split(sep);
+        if (rel.length === 2 && rel[0] === "plugin-sources") {
+          const target = readlinkSync(src);
+          if (isAbsolute(target)) throw new Error(`Unsafe profile link in backup: ${src}`);
+          const resolved = resolve(dirname(src), target);
+          const targetRel = relative(source, resolved).split(sep);
+          if (targetRel.length !== 3 || targetRel[0] !== "plugin-copies" || targetRel[2] !== "package") {
+            throw new Error(`Unsafe profile link in backup: ${src}`);
+          }
+          const infoTarget = lstatSync(resolved, { throwIfNoEntry: false });
+          if (!infoTarget?.isDirectory() || infoTarget.isSymbolicLink()) throw new Error(`Dangling profile link in backup: ${src}`);
+          symlinkSync(target, dst);
+          continue;
+        }
+        throw new Error(`Unsafe link in backup source: ${src}`);
+      } else if (info.isFile()) {
+        if (info.nlink > 1) throw new Error(`Unsafe hard link in backup source: ${src}`);
+        copyPrivateFile(src, dst);
+      }
+    }
+  };
+  enter(source, destination);
+}
+
+function replaceDirectory(source: string, target: string, options: { privateTree: boolean; profileTree?: boolean }) {
   const parent = dirname(target);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const temp = join(parent, `.restore-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   try {
-    if (options.privateTree) copyPrivateTree(source, temp, { refuseLinks: false });
+    if (options.profileTree) copyProfileTree(source, temp);
+    else if (options.privateTree) copyPrivateTree(source, temp, { refuseLinks: false });
     else cpSync(source, temp, { recursive: true, verbatimSymlinks: true });
     if (existsSync(target)) rmSync(target, { recursive: true, force: true });
     renameSync(temp, target);
@@ -499,8 +593,9 @@ export function restoreBackup(dest: string, home: string) {
   const data = join(root, "roam");
   privateDirectory(root);
   if (manifest.checks.profile) {
-    replaceDirectory(join(dest, "profile"), data, { privateTree: true });
+    replaceDirectory(join(dest, "profile"), data, { privateTree: true, profileTree: true });
     privateMode(data, 0o700);
+    validateManagedPluginState(data);
   }
   const skills = join(root, "skills");
   if (existsSync(skills)) rmSync(skills, { recursive: true, force: true });
