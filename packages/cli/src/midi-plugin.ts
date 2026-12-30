@@ -1,8 +1,22 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export function deployMidi(data: string) {
+export const MIDI_PLUGIN_FILES = [
+  "plugin.json", "plugin.ts", "contract.ts", "server.ts", "worker.ts", "prompt.ts", "identity.ts", "web.tsx",
+] as const;
+
+/** Writes the bundled Rill plugin source and its generated logo into an empty directory. */
+export function copyMidiPluginSource(target: string) {
   const source = new URL("../../midi/", import.meta.url);
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  for (const name of MIDI_PLUGIN_FILES) {
+    writeFileSync(join(target, name), readFileSync(new URL(name, source)));
+  }
+  const logo = readFileSync(new URL("../../docs/assets/rill-logo.png", source)).toString("base64");
+  writeFileSync(join(target, "logo.ts"), `export const logo = "data:image/png;base64,${logo}";\n`);
+}
+
+export function deployMidi(data: string) {
   const plugins = join(data, "plugins");
   mkdirSync(plugins, { recursive: true, mode: 0o700 });
   const target = join(plugins, "rill-midi");
@@ -14,11 +28,7 @@ export function deployMidi(data: string) {
   const next = join(stage, "next");
   const previous = join(stage, "previous");
   mkdirSync(next);
-  for (const name of ["plugin.json", "plugin.ts", "contract.ts", "server.ts", "worker.ts", "prompt.ts", "identity.ts", "web.tsx"]) {
-    writeFileSync(join(next, name), readFileSync(new URL(name, source)));
-  }
-  const logo = readFileSync(new URL("../../docs/assets/rill-logo.png", source)).toString("base64");
-  writeFileSync(join(next, "logo.ts"), `export const logo = "data:image/png;base64,${logo}";\n`);
+  copyMidiPluginSource(next);
   writeFileSync(join(next, ".rill-plugin"), "");
   if (updating) renameSync(target, previous);
   try {

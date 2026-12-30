@@ -1,12 +1,17 @@
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 const PACKAGE = "@earendil-works/pi-roam";
 const MARKER = ".rill-patch.json";
-export const DEFAULT_PATCH_ROOT = fileURLToPath(new URL("../../../patches/pi-roam/1.12.0/", import.meta.url));
+
+export function repositoryRoot() {
+  return resolve(fileURLToPath(new URL("../../../", import.meta.url)));
+}
+
+export const DEFAULT_PATCH_ROOT = join(repositoryRoot(), "patches/pi-roam/1.12.0");
 
 type PatchReplacement = { before: string; after: string };
 
@@ -44,6 +49,19 @@ export type RoamPatchStatus =
   | { state: "not_applied"; message: string }
   | { state: "incompatible"; message: string };
 
+export type PatchIssue = {
+  kind: "layout" | "version" | "source" | "missing" | "hash" | "replacement" | "unexpected";
+  path: string;
+  message: string;
+  expected?: string;
+  actual?: string;
+};
+
+export type PatchCompatibility = {
+  ok: boolean;
+  issues: PatchIssue[];
+};
+
 function sha256(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -75,6 +93,51 @@ export function stagedPrefix(home: string) {
   return join(home, ".local/share/rill-midi-patched");
 }
 
+export function patchRootForVersion(version: string, root = repositoryRoot()) {
+  if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
+    throw new Error(`Invalid Pi Roam release version: ${String(version)}`);
+  }
+  return join(root, "patches/pi-roam", version);
+}
+
+export function availablePatchVersions(root = repositoryRoot()) {
+  const base = join(root, "patches/pi-roam");
+  if (!lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return readdirSync(base, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+function readInstalledVersion(prefix: string) {
+  const bin = join(prefix, "bin/pi-roam");
+  if (!lstatSync(bin, { throwIfNoEntry: false })) {
+    throw new Error(`Install ${PACKAGE} with npm install -g --prefix "${prefix}" ${PACKAGE}`);
+  }
+  const packageRoot = packageDir(prefix, PACKAGE);
+  try {
+    const packageJson = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { version?: unknown };
+    if (typeof packageJson.version === "string") return packageJson.version;
+  } catch {
+    // Reported as an unexpected installation below.
+  }
+  throw new Error(`Unexpected Pi Roam installation at ${prefix}`);
+}
+
+/** Resolves the reviewed patch for an installed package, or the explicit patch root passed by tests and callers. */
+export function resolvePatchRoot(options: { prefix?: string; home?: string; patchRoot?: string } = {}) {
+  if (options.patchRoot) return resolve(options.patchRoot);
+  const prefix = options.prefix ?? officialPrefix(options.home ?? "");
+  const version = readInstalledVersion(prefix);
+  const root = patchRootForVersion(version);
+  if (!lstatSync(join(root, "manifest.json"), { throwIfNoEntry: false })?.isFile()) {
+    const available = availablePatchVersions();
+    const detail = available.length ? `; reviewed patch versions: ${available.join(", ")}` : "; no reviewed patch exists";
+    throw new Error(`Incompatible ${PACKAGE} release ${version}: no reviewed patch directory at patches/pi-roam/${version}${detail}`);
+  }
+  return root;
+}
+
 export function readPatchManifest(patchRoot = DEFAULT_PATCH_ROOT): { manifest: PatchManifest; bytes: Buffer; hash: string; root: string } {
   const root = resolve(patchRoot);
   const path = join(root, "manifest.json");
@@ -94,7 +157,7 @@ export function readPatchManifest(patchRoot = DEFAULT_PATCH_ROOT): { manifest: P
     throw new Error(`Invalid Pi Roam patch manifest: ${path}`);
   }
   const record = parsed as Record<string, unknown>;
-  if (record.package !== PACKAGE || typeof record.version !== "string" || !/^\d+\.\d+\.\d+$/.test(record.version)) {
+  if (record.package !== PACKAGE || typeof record.version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(record.version)) {
     throw new Error(`Invalid Pi Roam patch manifest package or version: ${path}`);
   }
   if (record.reason !== undefined && typeof record.reason !== "string") {
@@ -189,6 +252,126 @@ function verifyPrefix(prefix: string, manifest: PatchManifest) {
   return { bin, entry, packageRoot };
 }
 
+/**
+ * Checks every patch file, upstream hash, bundle replacement and patch source without writing to the package.
+ * Collects all mismatches so an operator can see which files need a reviewed patch for a new release.
+ */
+export function checkPatchCompatibility(options: {
+  officialPrefix: string;
+  manifest: PatchManifest;
+  patchRoot: string;
+}): PatchCompatibility {
+  const { officialPrefix: prefix, manifest, patchRoot } = options;
+  const issues: PatchIssue[] = [];
+  const label = `Incompatible ${manifest.package} ${manifest.version}`;
+  const bin = join(prefix, "bin/pi-roam");
+  const packageRoot = packageDir(prefix, manifest.package);
+  const entry = join(packageRoot, "dist/pi-roam.js");
+  const info = lstatSync(prefix, { throwIfNoEntry: false });
+  if (!info?.isDirectory() || realpathSync(prefix) !== resolve(prefix)) {
+    issues.push({ kind: "layout", path: ".", message: `Unexpected Pi Roam installation at ${prefix}` });
+    return { ok: false, issues };
+  }
+  if (!lstatSync(bin, { throwIfNoEntry: false }) || realpathSync(dirname(bin)) !== dirname(bin) || realpathSync(bin) !== entry || !lstatSync(entry, { throwIfNoEntry: false })?.isFile()) {
+    issues.push({ kind: "layout", path: ".", message: `Unexpected Pi Roam installation at ${bin}` });
+    return { ok: false, issues };
+  }
+  let version: string | undefined;
+  try {
+    const packageJson = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { version?: unknown };
+    if (typeof packageJson.version === "string") version = packageJson.version;
+  } catch {
+    // Reported below.
+  }
+  if (version !== manifest.version) {
+    issues.push({
+      kind: "version",
+      path: "package.json",
+      message: `Incompatible ${manifest.package} release ${version ?? "(unknown)"}: patch targets ${manifest.version}`,
+      expected: manifest.version,
+      actual: version ?? "(unknown)",
+    });
+  }
+  for (const file of manifest.files) {
+    if (file.replacements !== undefined) continue;
+    const relative = safeRelativePath(file.path);
+    const source = join(patchRoot, "files", ...relative);
+    const sourceInfo = lstatSync(source, { throwIfNoEntry: false });
+    if (!sourceInfo?.isFile()) {
+      issues.push({ kind: "source", path: file.path, message: `Pi Roam patch file is missing: ${source}` });
+    } else if (fileSha256(source) !== file.patched) {
+      issues.push({ kind: "source", path: file.path, message: `Pi Roam patch file does not match its manifest: ${file.path}` });
+    }
+  }
+  for (const file of manifest.files) {
+    const relative = safeRelativePath(file.path);
+    const target = join(packageRoot, ...relative);
+    const targetInfo = lstatSync(target, { throwIfNoEntry: false });
+    if (file.upstream === null) {
+      if (targetInfo) {
+        issues.push({
+          kind: "unexpected",
+          path: file.path,
+          message: `${label}: upstream now has ${file.path}; review the patch`,
+        });
+      }
+      continue;
+    }
+    if (!targetInfo?.isFile()) {
+      issues.push({
+        kind: "missing",
+        path: file.path,
+        message: `${label}: installed ${file.path} does not match the patch; the official package was not changed`,
+        expected: file.upstream,
+        actual: "(missing)",
+      });
+      continue;
+    }
+    const actual = fileSha256(target);
+    if (actual !== file.upstream) {
+      issues.push({
+        kind: "hash",
+        path: file.path,
+        message: `${label}: installed ${file.path} does not match the patch; the official package was not changed`,
+        expected: file.upstream,
+        actual,
+      });
+    }
+    if (file.replacements === undefined) continue;
+    let text = readFileSync(target, "utf8");
+    let replacementFailed = false;
+    for (const [index, replacement] of file.replacements.entries()) {
+      const occurrences = text.split(replacement.before).length - 1;
+      if (occurrences !== 1) {
+        replacementFailed = true;
+        issues.push({
+          kind: "replacement",
+          path: file.path,
+          message: `Pi Roam patch replacement did not match once in ${file.path}`,
+          expected: "1 match",
+          actual: `${occurrences} matches (replacement ${index + 1})`,
+        });
+      } else {
+        text = text.replace(replacement.before, () => replacement.after);
+      }
+    }
+    if (!replacementFailed) {
+      const patched = Buffer.from(text, "utf8");
+      const actualPatched = sha256(patched);
+      if (actualPatched !== file.patched) {
+        issues.push({
+          kind: "hash",
+          path: file.path,
+          message: `Patched Pi Roam file does not match its manifest: ${file.path}`,
+          expected: file.patched,
+          actual: actualPatched,
+        });
+      }
+    }
+  }
+  return { ok: issues.length === 0, issues };
+}
+
 function expectedMarker(manifest: PatchManifest, manifestHash: string): StageMarker {
   return {
     format: 1,
@@ -225,30 +408,6 @@ function verifyPatchSources(manifest: PatchManifest, patchRoot: string) {
   }
 }
 
-function verifyOfficialMatches(home: string, manifest: PatchManifest, patchRoot: string) {
-  const prefix = officialPrefix(home);
-  const { bin, entry, packageRoot } = verifyPrefix(prefix, manifest);
-  for (const file of manifest.files) {
-    const relative = safeRelativePath(file.path);
-    const target = join(packageRoot, ...relative);
-    const info = lstatSync(target, { throwIfNoEntry: false });
-    if (file.upstream === null) {
-      if (info) {
-        throw new Error(
-          `Incompatible ${manifest.package} ${manifest.version}: upstream now has ${file.path}; review the patch`,
-        );
-      }
-      continue;
-    }
-    if (!info?.isFile() || fileSha256(target) !== file.upstream) {
-      throw new Error(
-        `Incompatible ${manifest.package} ${manifest.version}: installed ${file.path} does not match the patch; the official package was not changed`,
-      );
-    }
-  }
-  return { prefix, bin, entry, packageRoot };
-}
-
 function verifyStagedPrefix(prefix: string, manifest: PatchManifest, manifestHash: string) {
   if (!lstatSync(prefix, { throwIfNoEntry: false })) {
     throw new Error(`Patched Pi Roam installation is not present at ${prefix}`);
@@ -268,13 +427,24 @@ function verifyStagedPrefix(prefix: string, manifest: PatchManifest, manifestHas
   return { bin, entry };
 }
 
-/** Applies the repository's patch to a separate copy of the official installation, never changing the official package. */
-export function applyRoamPatch(options: { home: string; patchRoot?: string }): AppliedPatch {
-  const patch = readPatchManifest(options.patchRoot);
-  const official = verifyOfficialMatches(options.home, patch.manifest, patch.root);
-  // The manifest and every source file must be readable before staging writes anything.
-  verifyPatchSources(patch.manifest, patch.root);
-  const target = stagedPrefix(options.home);
+/** Applies the reviewed patch to a separate copy of an official installation, never changing the official package. */
+export function applyRoamPatch(options: {
+  home?: string;
+  patchRoot?: string;
+  officialPrefix?: string;
+  targetPrefix?: string;
+}): AppliedPatch {
+  const official = options.officialPrefix ?? officialPrefix(options.home ?? "");
+  const patchRoot = options.patchRoot
+    ? resolve(options.patchRoot)
+    : options.home
+      ? resolvePatchRoot({ home: options.home })
+      : resolvePatchRoot({ prefix: official });
+  const patch = readPatchManifest(patchRoot);
+  const compatibility = checkPatchCompatibility({ officialPrefix: official, manifest: patch.manifest, patchRoot: patch.root });
+  if (!compatibility.ok) throw new Error(compatibility.issues[0].message);
+  verifyPrefix(official, patch.manifest);
+  const target = options.targetPrefix ?? stagedPrefix(options.home ?? "");
   const parent = dirname(target);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const existing = lstatSync(target, { throwIfNoEntry: false });
@@ -283,7 +453,7 @@ export function applyRoamPatch(options: { home: string; patchRoot?: string }): A
   }
   const temp = mkdtempSync(join(parent, ".rill-midi-patched-"));
   try {
-    cpSync(official.prefix, temp, { recursive: true, verbatimSymlinks: true });
+    cpSync(official, temp, { recursive: true, verbatimSymlinks: true });
     const packageRoot = packageDir(temp, patch.manifest.package);
     if (realpathSync(packageRoot) !== packageRoot) throw new Error(`Unsafe staged Pi Roam package: ${packageRoot}`);
     for (const file of patch.manifest.files) {
@@ -311,7 +481,7 @@ export function applyRoamPatch(options: { home: string; patchRoot?: string }): A
     }
     const marker = expectedMarker(patch.manifest, patch.hash);
     writeFileSync(join(temp, MARKER), JSON.stringify(marker, null, 2) + "\n", { mode: 0o600 });
-    const staged = verifyStagedPrefix(temp, patch.manifest, patch.hash);
+    verifyStagedPrefix(temp, patch.manifest, patch.hash);
     let backup: string | undefined;
     if (existsSync(target)) {
       backup = `${target}.old-${process.pid}-${Date.now()}`;
@@ -324,35 +494,39 @@ export function applyRoamPatch(options: { home: string; patchRoot?: string }): A
       throw error;
     }
     if (backup) rmSync(backup, { recursive: true, force: true });
-    return { prefix: target, bin: join(target, "bin/pi-roam"), entry: staged.entry, manifest: patch.manifest };
+    return { prefix: target, bin: join(target, "bin/pi-roam"), entry: verifyStagedPrefix(target, patch.manifest, patch.hash).entry, manifest: patch.manifest };
   } catch (error) {
     if (existsSync(temp)) rmSync(temp, { recursive: true, force: true });
     throw error;
   }
 }
 
-/** Verifies the official install still matches the patch and the staged copy is current and intact. */
+/** Verifies the official install still matches its reviewed patch and the staged copy is current and intact. */
 export function verifyRoamPatch(options: { home: string; patchRoot?: string }): AppliedPatch {
-  const patch = readPatchManifest(options.patchRoot);
-  verifyPrefix(officialPrefix(options.home), patch.manifest);
-  const prefix = stagedPrefix(options.home);
-  let staged: { bin: string; entry: string };
+  const prefix = officialPrefix(options.home);
+  const patchRoot = resolvePatchRoot({ prefix, patchRoot: options.patchRoot });
+  const patch = readPatchManifest(patchRoot);
+  verifyPrefix(prefix, patch.manifest);
+  const staged = stagedPrefix(options.home);
+  let stagedResult: { bin: string; entry: string };
   try {
-    staged = verifyStagedPrefix(prefix, patch.manifest, patch.hash);
+    stagedResult = verifyStagedPrefix(staged, patch.manifest, patch.hash);
   } catch (error) {
     throw new Error(
       `Pi Roam ${patch.manifest.version} patch is not ready: ${(error as Error).message}. Run rill midi patch apply first`,
     );
   }
-  return { prefix, bin: staged.bin, entry: staged.entry, manifest: patch.manifest };
+  return { prefix: staged, bin: stagedResult.bin, entry: stagedResult.entry, manifest: patch.manifest };
 }
 
 /** Reports whether the patch is applied, missing or incompatible with the installed package. */
 export function roamPatchStatus(options: { home: string; patchRoot?: string }): RoamPatchStatus {
   let patch: ReturnType<typeof readPatchManifest>;
   try {
-    patch = readPatchManifest(options.patchRoot);
-    verifyPrefix(officialPrefix(options.home), patch.manifest);
+    const prefix = officialPrefix(options.home);
+    const patchRoot = resolvePatchRoot({ prefix, patchRoot: options.patchRoot });
+    patch = readPatchManifest(patchRoot);
+    verifyPrefix(prefix, patch.manifest);
   } catch (error) {
     return { state: "incompatible", message: (error as Error).message };
   }
@@ -364,5 +538,14 @@ export function roamPatchStatus(options: { home: string; patchRoot?: string }): 
     };
   } catch (error) {
     return { state: "not_applied", message: `${(error as Error).message}. Run rill midi patch apply` };
+  }
+}
+
+/** Reads the patch marker and version of a staged copy for version records and backup checks. */
+export function readStageMarker(prefix: string): StageMarker | undefined {
+  try {
+    return JSON.parse(readFileSync(join(prefix, MARKER), "utf8")) as StageMarker;
+  } catch {
+    return undefined;
   }
 }

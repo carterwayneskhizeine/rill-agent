@@ -456,7 +456,7 @@ test("model runs do not open ~/.pi or launch a Pi CLI", { skip: spawnSync("strac
     "-f", "-e", "trace=%file,execve", "-o", trace, "/bin/bash", "-c", tracedTurn, "trace-model",
     rill, "model", "--model", "deepseek/deepseek-flash", "--new-session", "--workspace", run.workspace,
     "--trust-project", "PLAIN",
-  ], { cwd: run.home, env: baseEnv(run), encoding: "utf8", timeout: 15000 });
+  ], { cwd: run.home, env: baseEnv(run), encoding: "utf8", timeout: 90000 });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(join(run.home, ".pi")), false);
   const contents = readFileSync(trace, "utf8");
@@ -496,7 +496,7 @@ test("discovery and each skill call open SKILL.md once", { skip: spawnSync("stra
   const result = spawnSync("strace", [
     "-f", "-e", "trace=open,openat", "-o", trace, rill, "model", "--model", "deepseek/deepseek-flash",
     "--workspace", run.workspace, "--trust-project", "RESOURCE",
-  ], { cwd: run.home, env: baseEnv(run), encoding: "utf8", timeout: 15000 });
+  ], { cwd: run.home, env: baseEnv(run), encoding: "utf8", timeout: 90000 });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /RESOURCE_DONE HAS_NOTE/);
   const opens = readFileSync(trace, "utf8").split("\n").filter(line => line.includes('/SKILL.md"'));

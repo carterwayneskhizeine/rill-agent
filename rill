@@ -6,9 +6,9 @@ case ${1:-} in
   midi)
     shift
     if [[ -n ${RILL_SKILLS_DIRS:-} ]]; then
-      exec env -i HOME="${HOME:-}" RILL_SKILLS_DIRS="$RILL_SKILLS_DIRS" "$(type -P node)" "$here/packages/cli/src/midi.ts" "$@"
+      exec env -i HOME="${HOME:-}" PATH="${PATH:-/usr/bin:/bin}" RILL_SKILLS_DIRS="$RILL_SKILLS_DIRS" "$(type -P node)" "$here/packages/cli/src/midi.ts" "$@"
     fi
-    exec env -i HOME="${HOME:-}" "$(type -P node)" "$here/packages/cli/src/midi.ts" "$@"
+    exec env -i HOME="${HOME:-}" PATH="${PATH:-/usr/bin:/bin}" "$(type -P node)" "$here/packages/cli/src/midi.ts" "$@"
     ;;
   model) shift ;;
   chat)

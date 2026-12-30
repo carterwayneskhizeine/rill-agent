@@ -137,12 +137,15 @@ patched hashes and layout before launching Roam. It fails with
 `Incompatible @earendil-works/pi-roam release ...` rather than running unpatched or
 partially patched files. Do not edit `node_modules` or the installed prefix by hand.
 
-For an upstream upgrade, install the new official release into the separate prefix, add
-a new patch directory named for its version, regenerate hashes and any bundle
-replacements from that release, rerun the unit, type and trace checks, and only then
-remove the old patch directory and deploy. A version or hash mismatch must stop the
-upgrade. The patch README and `docs/reference/pi-roam/project-access.md` record the
-maintenance conditions.
+`rill midi upgrade --check` and `rill midi upgrade` resolve the patch directory from the
+installed release version (`patches/pi-roam/<version>/manifest.json`), check every upstream
+hash and bundle replacement, and refuse a missing or mismatched patch before switching.
+For a new upstream release, add a patch directory named for that version, regenerate its
+hashes and bundle replacements from that release, rerun the unit, type and trace checks,
+and let the [release procedure](../../../docs/reference/pi-roam/upgrade-and-maintenance.md)
+stage, back up and switch it. A version or hash mismatch stops the upgrade; old full
+files are never applied to a new release. The patch README and
+`docs/reference/pi-roam/project-access.md` record the maintenance conditions.
 
 ## Verification conditions
 

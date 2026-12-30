@@ -1,0 +1,200 @@
+import { execFileSync } from "node:child_process";
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+export const profile = {
+  host: "127.0.0.1",
+  plugins: { off: ["pi.shell-env", "pi.ssh", "pi.radius"] },
+};
+export const previousProfile = {
+  host: "127.0.0.1",
+  plugins: { off: ["pi.prompt", "pi.mcp", "pi.shell-env", "pi.ssh", "pi.radius"] },
+};
+
+export function privateDirectory(path: string) {
+  if (!lstatSync(path, { throwIfNoEntry: false })) mkdirSync(path, { mode: 0o700 });
+  const info = lstatSync(path);
+  if (!info.isDirectory() || info.uid !== process.getuid!() || (info.mode & 0o077)) {
+    throw new Error(`Expected a private directory owned by this user at ${path}`);
+  }
+}
+
+// Check links before descending. Roam can follow configuration links outside --dir.
+export function checkTree(path: string) {
+  for (const entry of readdirSync(path, { withFileTypes: true })) {
+    const file = join(path, entry.name);
+    if (entry.isSymbolicLink() || (entry.isFile() && lstatSync(file).nlink > 1) || entry.name === ".pi") {
+      throw new Error(`Unsafe Roam profile entry: ${file}`);
+    }
+    if (entry.isDirectory()) checkTree(file);
+  }
+}
+
+export function writeConfig(path: string, data: unknown) {
+  const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(temp, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+  try {
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+export function checkConfig(data: string) {
+  const path = join(data, "pi.json");
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info) {
+    writeConfig(path, profile);
+    return;
+  }
+  if (info.isFile() && info.uid === process.getuid!() && !(info.mode & 0o077)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      // A parser diagnostic could contain private configuration values.
+      throw new Error(`Unverified Pi configuration: ${path}`);
+    }
+    if (isDeepStrictEqual(parsed, profile)) return;
+    if (isDeepStrictEqual(parsed, previousProfile)) {
+      writeConfig(path, profile);
+      return;
+    }
+  }
+  throw new Error(`Unverified Pi configuration: ${path}`);
+}
+
+export function ensureSkillsDirectory(root: string) {
+  const path = join(root, "skills");
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info) {
+    mkdirSync(path, { mode: 0o700 });
+    return;
+  }
+  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid!()) {
+    throw new Error(`Unsafe Rill skills directory: ${path}`);
+  }
+}
+
+export function configuredSkillDirs(raw: string | undefined) {
+  if (!raw) return [];
+  return raw.split(delimiter).map((entry) => entry.trim()).filter(Boolean);
+}
+
+// The roots and names Midi Rill's native prompt and MCP plugins may touch. Every root not tied to the working folder is
+// absolute in the owner's real home, computed before the private child HOME is set.
+export function midiPolicy(home: string, rawSkillDirs: string | undefined = process.env.RILL_SKILLS_DIRS) {
+  const extra = configuredSkillDirs(rawSkillDirs).map((raw) => {
+    if (!isAbsolute(raw)) throw new Error("RILL_SKILLS_DIRS entries must be absolute paths");
+    const path = resolve(raw);
+    if (path.split("/").includes(".pi")) throw new Error("RILL_SKILLS_DIRS must not name a .pi path");
+    return path;
+  });
+  const seen = new Set<string>();
+  const roots = [
+    { path: "<folder>/.agents/skills", source: "project", loose: false, links: "refuse" },
+    ...extra.flatMap((path) => {
+      if (seen.has(path)) return [];
+      seen.add(path);
+      return [{ path, source: "user", loose: false, links: "refuse" }];
+    }),
+    { path: join(home, ".rill", "skills"), source: "user", loose: false, links: "refuse" },
+    { path: join(home, ".agents", "skills"), source: "user", loose: false, links: "refuse" },
+  ];
+  return {
+    agentsFiles: {
+      roots: [{ path: "<folder>", source: "workingFolder" }],
+      names: ["AGENTS.md", "CLAUDE.md"],
+      links: "refuse",
+    },
+    skills: { roots },
+    templates: { roots: [] },
+    mcpFiles: { machine: false, project: false },
+    files: { exclude: [".pi"] },
+  };
+}
+
+export function assertSafeHome(home: string | undefined): string {
+  if (!home || home === "/" || home !== resolve(home) || home.split("/").includes(".pi") || realpathSync(home) !== home) {
+    throw new Error("Unsafe HOME: use an absolute home directory without links or .pi components");
+  }
+  return home;
+}
+
+export type RoamPaths = {
+  root: string;
+  data: string;
+  childHome: string;
+  tmp: string;
+};
+
+/** Validates the Rill profile and Roam data directory for a command that may create them. */
+export function prepareRoamData(home: string): RoamPaths {
+  const root = join(home, ".rill");
+  const data = join(root, "roam");
+  privateDirectory(root);
+  ensureSkillsDirectory(root);
+  privateDirectory(data);
+  checkTree(data);
+  const marker = join(data, ".rill-profile");
+  if (!readdirSync(data).length) writeFileSync(marker, "", { flag: "wx" });
+  if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Refusing to adopt an existing directory: ${data}`);
+  }
+  const childHome = join(data, "home");
+  const tmp = join(data, "tmp");
+  privateDirectory(childHome);
+  privateDirectory(tmp);
+  return { root, data, childHome, tmp };
+}
+
+export function checkVaultDirectories(root: string) {
+  for (const name of readdirSync(root)) {
+    if (name.startsWith(".roam.secrets-key-")) {
+      const vault = join(root, name);
+      privateDirectory(vault);
+      checkTree(vault);
+    }
+  }
+}
+
+export function checkDevicePolicy() {
+  if (lstatSync("/etc/pi", { throwIfNoEntry: false })) throw new Error("Unverified device policy: /etc/pi");
+}
+
+/** Builds the controlled environment for a Roam process. The child never inherits provider keys or PATH beyond Node. */
+export function buildRoamEnvironment(paths: RoamPaths, policyHome: string, rawSkillDirs?: string) {
+  return {
+    HOME: paths.childHome,
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    TMPDIR: paths.tmp,
+    XDG_RUNTIME_DIR: paths.tmp,
+    NODE_COMPILE_CACHE: join(paths.data, "cache/node"),
+    XDG_CONFIG_HOME: join(paths.childHome, "config"),
+    XDG_CACHE_HOME: join(paths.childHome, "cache"),
+    XDG_DATA_HOME: join(paths.childHome, "data"),
+    XDG_STATE_HOME: join(paths.childHome, "state"),
+    PI_ROAM_DISCOVERY: JSON.stringify(midiPolicy(policyHome, rawSkillDirs)),
+  };
+}
+
+export function verifyRoamPaths(bin: string, env: NodeJS.ProcessEnv, data: string) {
+  const paths = execFileSync(bin, ["paths", "--json", "--dir", data], { env, encoding: "utf8" });
+  const expected = {
+    config: data, data, state: data, cache: join(data, "cache"), plugins: [join(data, "plugins")],
+    log: join(data, "logs/server.log"), sources: join(data, "plugin-sources"), copies: join(data, "plugin-copies"),
+  };
+  if (!isDeepStrictEqual(JSON.parse(paths), expected)) throw new Error(`Unexpected Pi Roam paths for ${data}`);
+  return paths;
+}

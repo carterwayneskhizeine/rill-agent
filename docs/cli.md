@@ -38,6 +38,21 @@ With the server running, use `./rill midi plugin install` to install or update t
 
 In Coding, open an existing chat or send the first message in a new chat without a project. Click the outlined star (**Set as main chat**) beside Send. A filled star marks the main chat. Click **Main chat** beside the Midi Rill logo in the sidebar to return. **New** leaves the choice alone. To switch, click the outlined star in another conversation. If the old chat is archived or inaccessible, restore access in Roam or select another chat. Disabling the plugin hides the shortcut and leaves saved conversations intact.
 
+### Upgrades and recovery
+
+```sh
+./rill midi upgrade --check
+./rill midi upgrade
+./rill midi rollback
+./rill midi rollback --backup ID
+```
+
+`upgrade --check` queries the published npm release, stages and verifies a candidate under `~/.rill/midi-upgrade/staging`, runs compatibility checks and a disposable rehearsal, and prints one `ok` or `FAILED` line per area. It never changes the active installation, profile or running service. A failed check exits with status 1 and lists the differences or patch files that need review. When the latest npm release matches the installed version, both upgrade commands run an independent reinstall verification and state that no cross-version migration ran.
+
+`upgrade` repeats those checks, stops the Midi Rill service when it is running, writes a verified private backup under `~/.rill/midi-upgrade/backups/<backup-id>`, switches the official and patched installations together, starts the candidate on the same port, and checks HTTP, service status, database integrity and plugin state. A rejected candidate or a failure before switching leaves the running version unchanged. A failure after switching stops the candidate, archives its state under `~/.rill/midi-upgrade/archives/failed-*`, restores the backup and restarts the previous service. Success prints the backup path; the backup remains until the owner removes it.
+
+`rollback` verifies the selected backup before stopping the current service, preserves the post-upgrade profile under `~/.rill/midi-upgrade/archives/preserved-*`, restores the saved program, patch, plugin, profile, Skills and matching vault key, checks database integrity, and restarts the service when it was running. If an upgrade was interrupted before switching, rollback clears the transaction and keeps the previous installation. Use `--backup ID` to select a backup directory by name. A lock and transaction record in `~/.rill/midi-upgrade` prevent concurrent upgrades and rollbacks; while a transaction is incomplete, ordinary `rill midi` commands refuse to run and name the rollback command. The [release procedure](reference/pi-roam/upgrade-and-maintenance.md#release-procedure) describes backup scope, compatibility rules and restore conditions.
+
 ## Independent terminal
 
 The [launcher](../rill) uses Bash, GNU realpath and Node with native TypeScript support. From the repository root, install the dependencies and supply the DeepSeek key through the environment. The example hides input and keeps the key out of shell history.

@@ -32,9 +32,11 @@ async function request<T>(op: string, args: unknown[], options: {
     const child = spawn(process.execPath, [fileURLToPath(new URL("runtime-server.ts", import.meta.url))],
       { detached: true, stdio: "ignore", env });
     let failed = false;
+    let exited = false;
     child.once("error", () => { failed = true; });
+    child.once("exit", () => { exited = true; });
     child.unref();
-    for (let tries = 0; tries < 100 && !failed && !socket; tries++) {
+    for (let tries = 0; tries < 1200 && !failed && !exited && !socket; tries++) {
       await setTimeout(50, undefined, { signal: options.signal });
       try { socket = await connect(path); } catch { /* Another launcher may hold the lock while opening SQLite. */ }
     }

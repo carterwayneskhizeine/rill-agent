@@ -1,20 +1,19 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  accessSync,
-  constants,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { applyRoamPatch, roamPatchStatus, verifyRoamPatch } from "./midi-patch.ts";
+import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { applyRoamPatch, officialPrefix, roamPatchStatus, verifyRoamPatch } from "./midi-patch.ts";
 import { deployMidi } from "./midi-plugin.ts";
+import {
+  assertSafeHome,
+  buildRoamEnvironment,
+  checkConfig,
+  checkDevicePolicy,
+  checkVaultDirectories,
+  prepareRoamData,
+  profile,
+  verifyRoamPaths,
+} from "./midi-profile.ts";
+import { assertNoIncompleteUpgrade, runMidiUpgradeCommand } from "./midi-upgrade.ts";
 
 const usage = `Midi Rill
 
@@ -24,13 +23,17 @@ Usage: rill midi --version | paths [--json] | status
        rill midi login --link
        rill midi start|server [--port N]
        rill midi restart [--port N] [--wait SECONDS]
-       rill midi stop [--wait SECONDS]`;
+       rill midi stop [--wait SECONDS]
+       rill midi upgrade [--check]
+       rill midi rollback [--backup ID]`;
 
 function checkArguments(command: string, args: string[]) {
   if (command === "patch" && args.length === 1 && ["status", "apply"].includes(args[0])) return;
   if (command === "plugin" && args.length === 1 && ["install", "on", "off", "list"].includes(args[0])) return;
   if (command === "login" && args.length === 1 && args[0] === "--link") return;
   if (command === "paths" && args.length === 1 && args[0] === "--json") return;
+  if (command === "upgrade" && (args.length === 0 || (args.length === 1 && args[0] === "--check"))) return;
+  if (command === "rollback" && (args.length === 0 || (args.length === 2 && args[0] === "--backup" && /^[A-Za-z0-9._-]+$/.test(args[1])))) return;
   if (!["--version", "version", "paths", "status", "start", "server", "restart", "stop"].includes(command)) {
     throw new Error(usage);
   }
@@ -48,131 +51,18 @@ function checkArguments(command: string, args: string[]) {
   }
 }
 
-function privateDirectory(path: string) {
-  if (!lstatSync(path, { throwIfNoEntry: false })) mkdirSync(path, { mode: 0o700 });
-  const info = lstatSync(path);
-  if (!info.isDirectory() || info.uid !== process.getuid!() || (info.mode & 0o077)) {
-    throw new Error(`Expected a private directory owned by this user at ${path}`);
-  }
-}
-
-// Check links before descending. Roam can follow configuration links outside --dir.
-function checkTree(path: string) {
-  for (const entry of readdirSync(path, { withFileTypes: true })) {
-    const file = join(path, entry.name);
-    if (entry.isSymbolicLink() || (entry.isFile() && lstatSync(file).nlink > 1) || entry.name === ".pi") {
-      throw new Error(`Unsafe Roam profile entry: ${file}`);
-    }
-    if (entry.isDirectory()) checkTree(file);
-  }
-}
-
-// File switches lock these plugins off even if the owner previously enabled them in the UI. The previous profile kept
-// prompt and MCP off; an existing profile with exactly that value is migrated to this one.
-const profile = {
-  host: "127.0.0.1",
-  plugins: { off: ["pi.shell-env", "pi.ssh", "pi.radius"] },
-};
-const previousProfile = {
-  host: "127.0.0.1",
-  plugins: { off: ["pi.prompt", "pi.mcp", "pi.shell-env", "pi.ssh", "pi.radius"] },
-};
-
-function writeConfig(path: string, data: unknown) {
-  const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(temp, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-  try {
-    renameSync(temp, path);
-  } catch (error) {
-    rmSync(temp, { force: true });
-    throw error;
-  }
-}
-
-function checkConfig(data: string) {
-  const path = join(data, "pi.json");
-  const info = lstatSync(path, { throwIfNoEntry: false });
-  if (!info) {
-    writeConfig(path, profile);
-    return;
-  }
-  if (info.isFile() && info.uid === process.getuid!() && !(info.mode & 0o077)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(path, "utf8"));
-    } catch {
-      // A parser diagnostic could contain private configuration values.
-      throw new Error(`Unverified Pi configuration: ${path}`);
-    }
-    if (isDeepStrictEqual(parsed, profile)) return;
-    if (isDeepStrictEqual(parsed, previousProfile)) {
-      writeConfig(path, profile);
-      return;
-    }
-  }
-  throw new Error(`Unverified Pi configuration: ${path}`);
-}
-
-function ensureSkillsDirectory(root: string) {
-  const path = join(root, "skills");
-  const info = lstatSync(path, { throwIfNoEntry: false });
-  if (!info) {
-    mkdirSync(path, { mode: 0o700 });
-    return;
-  }
-  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid!()) {
-    throw new Error(`Unsafe Rill skills directory: ${path}`);
-  }
-}
-
-function configuredSkillDirs(raw: string | undefined) {
-  if (!raw) return [];
-  return raw.split(delimiter).map((entry) => entry.trim()).filter(Boolean);
-}
-
-// The roots and names Midi Rill's native prompt and MCP plugins may touch. Every root not tied to the working folder is
-// absolute in the owner's real home, computed before the private child HOME is set.
-function midiPolicy(home: string) {
-  const extra = configuredSkillDirs(process.env.RILL_SKILLS_DIRS).map((raw) => {
-    if (!isAbsolute(raw)) throw new Error("RILL_SKILLS_DIRS entries must be absolute paths");
-    const path = resolve(raw);
-    if (path.split("/").includes(".pi")) throw new Error("RILL_SKILLS_DIRS must not name a .pi path");
-    return path;
-  });
-  const seen = new Set<string>();
-  const roots = [
-    { path: "<folder>/.agents/skills", source: "project", loose: false, links: "refuse" },
-    ...extra.flatMap((path) => {
-      if (seen.has(path)) return [];
-      seen.add(path);
-      return [{ path, source: "user", loose: false, links: "refuse" }];
-    }),
-    { path: join(home, ".rill", "skills"), source: "user", loose: false, links: "refuse" },
-    { path: join(home, ".agents", "skills"), source: "user", loose: false, links: "refuse" },
-  ];
-  return {
-    agentsFiles: {
-      roots: [{ path: "<folder>", source: "workingFolder" }],
-      names: ["AGENTS.md", "CLAUDE.md"],
-      links: "refuse",
-    },
-    skills: { roots },
-    templates: { roots: [] },
-    mcpFiles: { machine: false, project: false },
-    files: { exclude: [".pi"] },
-  };
-}
-
-function run([command, ...args]: string[]) {
+async function run([command, ...args]: string[]) {
   if (!command || command === "--help" || command === "-h") return console.log(usage);
   checkArguments(command, args);
+  const home = assertSafeHome(process.env.HOME);
+  if (command === "upgrade" || command === "rollback") {
+    await runMidiUpgradeCommand(command, args, { home });
+    return;
+  }
   if (command === "login" && !process.stdout.isTTY) {
     throw new Error("Request an owner link in a private terminal without output redirection");
   }
-  const home = process.env.HOME;
-  if (!home || home === "/" || home !== resolve(home) || home.split("/").includes(".pi") || realpathSync(home) !== home) {
-    throw new Error("Unsafe HOME: use an absolute home directory without links or .pi components");
-  }
+  assertNoIncompleteUpgrade(home);
 
   if (command === "patch") {
     if (args[0] === "apply") {
@@ -186,7 +76,7 @@ function run([command, ...args]: string[]) {
     return;
   }
 
-  const prefix = join(home, ".local/share/rill-midi");
+  const prefix = officialPrefix(home);
   const officialBin = join(prefix, "bin/pi-roam");
   const officialEntry = join(prefix, "lib/node_modules/@earendil-works/pi-roam/dist/pi-roam.js");
   if (!lstatSync(officialBin, { throwIfNoEntry: false })) {
@@ -199,53 +89,21 @@ function run([command, ...args]: string[]) {
   const bin = staged.bin;
   accessSync(bin, constants.X_OK);
 
-  const root = join(home, ".rill");
-  const data = join(root, "roam");
-  privateDirectory(root);
-  ensureSkillsDirectory(root);
-  privateDirectory(data);
-  checkTree(data);
-  const marker = join(data, ".rill-profile");
-  if (!readdirSync(data).length) writeFileSync(marker, "", { flag: "wx" });
-  if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error(`Refusing to adopt an existing directory: ${data}`);
-  }
-
-  const childHome = join(data, "home");
-  const tmp = join(data, "tmp");
-  privateDirectory(childHome);
-  privateDirectory(tmp);
-  const env = {
-    HOME: childHome, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
-    TMPDIR: tmp, XDG_RUNTIME_DIR: tmp, NODE_COMPILE_CACHE: join(data, "cache/node"),
-    XDG_CONFIG_HOME: join(childHome, "config"), XDG_CACHE_HOME: join(childHome, "cache"),
-    XDG_DATA_HOME: join(childHome, "data"), XDG_STATE_HOME: join(childHome, "state"),
-    PI_ROAM_DISCOVERY: JSON.stringify(midiPolicy(home)),
-  };
-  process.chdir(childHome);
+  const paths = prepareRoamData(home);
+  const data = paths.data;
+  const env = buildRoamEnvironment(paths, home);
+  process.chdir(paths.childHome);
   const dir = ["--dir", data];
   if (command === "--version" || command === "version") {
     process.execve!(bin, [bin, "--version"], env);
   }
 
-  const paths = execFileSync(bin, ["paths", "--json", ...dir], { env, encoding: "utf8" });
-  const expected = {
-    config: data, data, state: data, cache: join(data, "cache"), plugins: [join(data, "plugins")],
-    log: join(data, "logs/server.log"), sources: join(data, "plugin-sources"), copies: join(data, "plugin-copies"),
-  };
-  if (!isDeepStrictEqual(JSON.parse(paths), expected)) throw new Error(`Unexpected Pi Roam paths for ${data}`);
-  if (command === "paths" && args.length) return process.stdout.write(paths);
+  const pathsJson = verifyRoamPaths(bin, env, data);
+  if (command === "paths" && args.length) return process.stdout.write(pathsJson);
 
   if (["start", "server", "restart", "login", "plugin"].includes(command)) {
-    // The file vault keeps its key beside the data directory.
-    for (const name of readdirSync(root)) {
-      if (name.startsWith(".roam.secrets-key-")) {
-        const vault = join(root, name);
-        privateDirectory(vault);
-        checkTree(vault);
-      }
-    }
-    if (lstatSync("/etc/pi", { throwIfNoEntry: false })) throw new Error("Unverified device policy: /etc/pi");
+    checkVaultDirectories(paths.root);
+    checkDevicePolicy();
     checkConfig(data);
     if (command === "plugin") {
       if (args[0] === "install") {
@@ -273,7 +131,7 @@ function run([command, ...args]: string[]) {
 }
 
 try {
-  run(process.argv.slice(2));
+  await run(process.argv.slice(2));
 } catch (error) {
   console.error("rill midi:", (error as Error).message);
   process.exitCode = 1;

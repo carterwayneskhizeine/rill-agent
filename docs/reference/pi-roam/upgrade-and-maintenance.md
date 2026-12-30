@@ -22,78 +22,61 @@ A and B answer different questions. A supplies the executable. B defines how Ril
 
 ## Release procedure
 
-Use these operator steps for an independent release or patch update.
+The [Midi Rill commands](../../cli.md#upgrades-and-recovery) run this procedure for one npm release of Pi Roam while keeping the official npm prefix and the staged patched prefix separate. The procedure never edits the official prefix, never overlays an old full replacement file on a newer release, and never modifies the profile database directly; Roam's native migrations run when the verified candidate starts.
 
 ```mermaid
 flowchart TD
-  A[Record current release and plugin sources] --> B[Stage candidate in separate prefix]
-  B --> C{Exports, peers and profile checks pass?}
-  C -->|No| X[Reject candidate and keep current host]
-  C -->|Yes| D[Rehearse migration and recovery on isolated data]
-  D --> E{All acceptance cases pass?}
-  E -->|No| X
-  E -->|Yes| F[Pause inputs and effects, drain and stop]
-  F --> G[Save consistent stores, plugins and configuration]
-  G --> H[Confirm separate key recovery and old executable]
-  H --> I[Start candidate with delivery blocked]
-  I --> J{Records and clients healthy?}
-  J -->|Yes| K[Enable one writer and reconcile due work]
-  J -->|No| L[Stop candidate and retain failed state]
-  L --> M[Restore previous program, plugins, data and key access]
-  M --> N[Check old host before resuming]
+  A["upgrade --check: query npm latest, stage candidate and verify package"] --> B{"Node range, public interfaces, plugin types, versioned patch and isolated rehearsal pass?"}
+  B -->|No| X["Reject; keep the running version, profile and backups unchanged"]
+  B -->|Yes| C["upgrade: lock, stop old service and create verified private backup"]
+  C --> D["Switch official and patched prefixes together"]
+  D --> E{"Start, HTTP, database and plugin health checks pass?"}
+  E -->|Yes| G["Keep the backup and record the active release"]
+  E -->|No| H["Stop candidate, archive failed state, restore backup and start previous version"]
+  R["rollback: verify selected backup"] --> J{"Backup verifies and post-upgrade archive succeeds?"}
+  J -->|No| Y["Refuse; leave the current service and state unchanged"]
+  J -->|Yes| K["Stop current service, archive post-upgrade state, restore backup, verify and restart"]
+  K --> L["Keep the restored state and preserved archive"]
 ```
 
-### 1. Inventory and stage
+### Check and stage
 
-Use a private process environment as described in the profile gate. `OLD` and `NEW` below are absolute paths to separate `pi-roam` executables. `D` is the approved live directory. `TEST` is an empty private staging directory under a different parent. `PLUGIN` is a reviewed plugin checkout. Abort on a missing value, shared path, symlink escape or unexpected command result. Inspect output for secrets before retaining it.
+`rill midi upgrade --check` queries the published npm release with `npm view @earendil-works/pi-roam version engines bin exports dependencies dist.integrity dist.tarball --json` inside a private npm environment that contains no provider keys. It installs the candidate into a separate directory under `~/.rill/midi-upgrade/staging`, never into the active prefixes. The check compares the tarball against its npm integrity digest, compares the installed package files with the extracted tarball, and confirms every declared dependency version is present.
 
-```sh
-"$OLD" paths --dir "$D" --json
-"$OLD" status --dir "$D"
-"$OLD" plugin list --dir "$D" --json
-"$OLD" plugin sources --dir "$D" --json
-"$OLD" plugin check-updates --dir "$D" --json
-npm view @earendil-works/pi-roam version engines bin exports dist.integrity --json
-```
+Compatibility is evaluated before any switch:
 
-Run the CLI under the intended Node executable on PATH. The published bin starts with `#!/usr/bin/env node`. Record OS, Node, running build, package integrity, enabled plugin IDs, versions, origins and revisions, config generation, machine agents, browser and driver versions, backup status and outstanding work. Review release notes and [upstream plugin guidance](https://github.com/earendil-works/pi/blob/main/apps/roam/docs/writing-plugins.md). Fetch the current candidate into an empty approved prefix. For the npm route the future install command is `npm install --global --prefix "$PREFIX" @earendil-works/pi-roam`. Use a controlled account and npm cache. Compare the installed version and integrity with the reviewed candidate, including any newly resolved dependencies. Stop if they changed. Preserve the previous complete prefix. Release records are deployment evidence. They introduce no repository pins or lockfiles.
+- Node satisfies the release's `engines` range.
+- The published exports, built-in plugin contracts and required runtime files named by the [release interface audit](public-interfaces.md) are present.
+- Pi Roam's `plugin check` and TypeScript checking against the candidate's declarations pass for the Rill plugin.
+- The reviewed patch directory `patches/pi-roam/<version>/manifest.json` targets the candidate version, every upstream hash matches, and every bundle replacement matches exactly once. A missing patch directory lists the patch files that need review; a hash or replacement mismatch reports the affected file. Old full files are never copied over a newer release.
+- An isolated rehearsal with a disposable home, synthetic profile, forbidden `.pi` bait files and a loopback port starts the patched candidate, deploys and applies the Rill plugin, confirms that `rill.midi` is loaded and no built-in plugin failed, checks HTTP and status, stops the server, and confirms the bait files are unchanged.
 
-### 2. Check the boundary before starting
+A failed check exits non-zero, prints the failed areas and issues, and leaves the running service, active installation, profile and backups unchanged. When the npm latest release equals the installed version, the check and upgrade verify an independent reinstall only and explicitly state that no cross-version migration ran. Rill pins no version: the latest published release and a reviewed patch directory for that exact version are the safety boundary.
 
-```sh
-"$NEW" paths --dir "$TEST" --json
-"$NEW" plugin check "$PLUGIN" --json
-```
+### Backup and switch
 
-`plugin check` is offline and accepts no `--dir` (`src/bin.ts` `pluginVerb`). Repeat it for each selected checkout. Compare the candidate's `exports` with the actual files, repeat the [named-import audit](plugins-and-skills.md#what-the-release-declarations-establish), then type-check the plugins against its actual declarations and run their own tests. Check the peer ranges, manifest requirements, stored schema changes and any downstream patch. For a Pi Roam release, update the repository patch directory to the candidate version, regenerate every upstream and patched hash and exact bundle replacement from that candidate, and run `rill midi patch apply` and `rill midi patch status` in a disposable home. Run the unit tests and the isolated project-access traces; a missing file, changed upstream hash, replacement that does not match once or a `.pi` access rejects the build. Inspect the effective discovery policy before opening projects. Missing symbols, unexpected plugins or forbidden paths reject the build.
+`rill midi upgrade` holds a lock and transaction record in `~/.rill/midi-upgrade`. A second upgrade or recovery command is refused while a live lock exists. While a transaction is incomplete, ordinary launcher commands refuse to run and direct the operator to `rill midi rollback`.
 
-### 3. Rehearse in isolation
+Before switching, the upgrade stops the old service and writes a private backup at `~/.rill/midi-upgrade/backups/<backup-id>`. The backup contains:
 
-Give the candidate a private home, prepared config, synthetic credentials and a disposable profile. Deny outbound delivery and real provider, channel, backup and machine access at the environment boundary. Never connect a cloned server to live integrations. Start on a separate loopback port. The default start prints sensitive access information.
+- the reviewed patch directory and its manifest;
+- the Rill plugin source;
+- the owner's `~/.rill/skills/` entries when present;
+- every `~/.rill/.roam.secrets-key-*` directory, including the key file, with restricted permissions; key names, not key contents, appear in the version record;
+- consistent SQLite snapshots of the stopped Roam profile, including server and worker stores and their sidecar data, created with `VACUUM INTO` without modifying the source files; cache, logs and temporary directories are omitted;
+- both the official and staged patched program directories.
 
-```sh
-"$NEW" --dir "$TEST" --port 0
-"$NEW" config check --dir "$TEST" --json
-"$NEW" plugin list --dir "$TEST" --json
-"$NEW" plugin sources --dir "$TEST" --json
-"$NEW" status --dir "$TEST"
-```
+The backup records each file's hash, mode and size, checks every SQLite snapshot with `integrity_check`, and verifies the patch, plugin and program records before the switch proceeds. The upgrade never assumes Roam's native backup covers credentials and never relies on it as a restore point.
 
-For an individual managed plugin upgrade use `"$NEW" plugin update "$SOURCE" --dir "$TEST"`. Check its resulting revision. For a folder use `apply` after preparing its dependencies. Restart the candidate for base changes. Keep the exact tested plugin content for cutover. Do not independently fetch a newer head on the live server.
+The two program prefixes are moved into place together and the candidate starts on the old port when the old service was running. Startup health checks the active patch, loopback HTTP, the reported port, live database integrity, and the plugin list: no plugin may have failed, and `rill.midi` must be loaded. A failure before the switch leaves or restarts the old service and records a rejected or failed outcome. A failure after the switch stops the candidate, preserves its state under `~/.rill/midi-upgrade/archives/failed-*`, restores the backup and its matching vault key, verifies the old installation and databases, and restarts the old service when it was running. The backup remains after success or failure.
 
-Use a previous-release fixture with a saved conversation, dormant worker, cancelled thread, outstanding report, timed input, vaulted test secret and reference to a file. Open each retained kind and worker to trigger lazy migration. Verify access revocation, identity, streamed transcript, tool approval, interruption, restart, one report per run, missed schedule behavior, file access and isolation. Use the upstream testing surface and synthetic responses. Verify recovery into a clean environment, then stop staging. Rehearse any owner-approved real data conversion separately with delivery disabled.
+### Recover on failure
 
-### 4. Cut over once
+`rill midi rollback` accepts an optional backup identifier and otherwise selects the current transaction's backup, the last active backup, or the newest complete backup from a different version. It verifies the selected backup, including file modes, hashes, program and patch records and SQLite integrity, before stopping the current service. It records a rollback transaction before stopping. If the current service does not stop, rollback refuses before archiving or restoring and leaves the current service and state untouched. Otherwise it stops the current service, writes the post-upgrade profile, Skills, vault keys, program and patch to `~/.rill/midi-upgrade/archives/preserved-*`, and refuses to restore if that archive cannot be written. It then restores the program, profile, Skills, vault key directories and plugin source together, rechecks the patch and live database integrity, and restarts the restored service on its saved port when it was running. If the restored service cannot start, the restored files remain in place, the command reports the startup error and exits non-zero, and the version record keeps the recovery note.
 
-Pause new requests, timers and outbound effects. Record any uncertain tool actions and wait for active work to settle. Confirm the backup target is current. Stop the old process with `"$OLD" stop --dir "$D"` and verify workers and supervisor are gone. For an externally supervised foreground service, stop automatic restarts first. Keep an immutable, consistent snapshot of the whole stopped profile including SQLite sidecars, plugin sources, configuration, Rill knowledge and external assets in scope. Verify separate access to the matching vault key. Do not depend on a continuously synchronized backup for a point-in-time rollback.
+An interrupted upgrade whose switch had not started is cleared by rollback without a restore: the previous program and profile remain in place, and the service is restarted when needed. An interrupted rollback is resumed by running `rill midi rollback` again. Rollback is allowed to take over a stale lock. It never deletes the last recoverable backup and never silently discards post-upgrade data: the archive remains for owner review. A snapshot is a point-in-time recovery; it cannot undo external effects such as messages, payments or remote file changes.
 
-Switch the service to the tested prefix and plugin set while stopped. If the staged patched copy belongs to the previous release, replace it with the new verified patch stage using `rill midi patch apply` after the new official prefix is installed; never edit the installed package. Start only that build on the original profile with deliveries blocked. Repeat status, config, source, migration and access checks. Check restored credentials using a controlled operation. Confirm the chosen primary session, permissions and due work before enabling traffic. Reconcile pending effects and resume schedules once. Record the release outcome.
-
-### 5. Recover on failure
-
-Stop the candidate, preserve the failed state and block all writers. Restore the previous executable tree, matching plugin content, stopped data snapshot, config, memory and key access together. Verify the old host before releasing delivery. If writes already reached the new system, reconcile changes with the owner before restoring service. A snapshot loses later writes. It cannot undo an email, payment, file change or remote command.
-
-`docs/data.md` describes versioned tables and documents, incremental migration on activation and refusal of newer stores. Wire adapters such as `accepts` do not downgrade data. `src/migrate/migrate.ts` and `pi-roam migrate --dry-run` concern a particular pre-release format. They are not a general upgrade or Rill importer. The [backup plugin](https://github.com/earendil-works/pi/tree/main/apps/roam/plugins/backup) documents no automatic restore point for plugin migrations. Its `restore --from <folder>` workflow creates a fresh instance and needs separate credential recovery. It does not replace the stopped snapshot.
+The backup and archive are stored under Rill's private profile directory, outside the repository. Roam's own backup plugin does not replace this stopped snapshot or the matching vault key. `docs/data.md` in the Pi Roam package describes upstream versioned tables and incremental migrations; retain them instead of editing SQLite tables directly.
 
 ## What to review when upstream changes
 
