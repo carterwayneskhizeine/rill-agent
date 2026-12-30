@@ -102,7 +102,9 @@ A person can also write directly in the thread. The thread prompt tells the work
 
 ### Questions from a worker
 
-The thread prompt (`prompts.ts`, `threadText`) directs a worker that needs a person to answer to use Roam's workspace request tool `pi__things__workspace__ask`, not to simulate a question in prose. Roam then holds the worker on a request and shows it in the request inbox and in the Activity row. The person can answer with the inline `RequestCard` in `overview.tsx`, the thread conversation, or the inbox.
+The thread prompt (`prompts.ts`, `threadText`) directs a worker that needs a person to answer to use Roam's workspace request tool `pi__things__workspace__ask`, not to simulate a question in prose. Roam then holds the worker on a request and shows it in the request inbox and in the Activity row. The person can answer with the inline `RequestCard` in `overview.tsx`, the thread conversation, or the inbox. In the Step 2.2 acceptance, a real `ask` question appeared as an inline card, accepted `tulip`, resumed the same worker and produced a later report (**Acceptance**).
+
+Ordinary questions and tool-permission approval cards share the same `pi.things.request` shape in Coordinator 0.2.0. Coordinator's run-end analysis treats a settled request as an answer to a question; when a tool-permission card sends its decision directly to a tool, that can look like an unanswered question and delay the thread's report. Upstream pull request 1, “Report thread results after a permission decision,” addresses this by reading each request's type and status, but it is open and unmerged at the reviewed commit; Rill does not apply it. The Step 2.2 acceptance used only an ordinary question and installed no approvals plugin (**Acceptance**, limits in the [evaluation](../../evaluation.md#midi-rill-coordinator-cooperation)).
 
 `worker.ts` registers a `ToolTask` `beforeTool` hook that captures the full arguments of the `ask` call, including the question text, up to 50 items per session. This is needed because the settled request entry alone does not preserve the original wording. `server.ts` stores those questions on the thread row, which lets `look`, the activity panel, and the missed report describe what is blocking the worker. `messages.ts` and `answers.ts` read the conversation and request outcomes for the coordinator when it asks.
 
@@ -147,7 +149,7 @@ The report includes a compact summary, not the full worker transcript. Full mess
 1. Verifies that the coordinator session still exists at home, the thread still exists, is shared and is still a child of the same place. If the coordinator workspace is archived, moved or missing, the report stays pending or is failed by the caller, not delivered somewhere else.
 2. Wakes the coordinator session if it has no live worker by calling `SessionControl.answer`.
 3. Sends the report with `SessionControl.send`, setting:
-   - `requestId: coordinator:report:<coordinatorSession>:<run>`;
+   - `requestId: coordinator:report:<threadSession>:<run>` (Roam's stored submission adds the `inputs:plugin:badlogic.coordinator:` prefix, for example `inputs:plugin:badlogic.coordinator:coordinator:report:<thread>:<run>`);
    - `author` as the Coordinator plugin (the visible card also names the thread);
    - an `Entry` of kind `ReportEntry` carrying `{ thread, outcome, text, made }`, so the transcript renders `ReportBody`;
    - `whenBusy: "followUp"`.
@@ -155,7 +157,7 @@ The report includes a compact summary, not the full worker transcript. Full mess
    If the coordinator is idle, the send starts a new model run and the report is available as input. If the coordinator is busy, the report is queued and the model sees it when the current run ends.
 4. After the send returns successfully, `store.delivered` deletes the pending report row.
 
-A crash between the send and the delete leaves the row pending. On retry the same `requestId` is submitted; Roam's `SessionControl` adds an `inputs:<authorKey>:` prefix and Pi Durable's `admitSubmission` deduplicates by `submissionByRequest`, so the coordinator does not get the same run report twice. This is confirmed in the `reports.test.ts` restart and crash-style tests and in `packages/durable/src/harness/submissions.ts` in the Pi source. Deleting the row before a successful send, by contrast, is not done, so a worker result is not lost merely because the coordinator was temporarily unavailable.
+A crash between the send and the delete leaves the row pending. On retry the same `requestId` is submitted; Roam's `SessionControl` adds an `inputs:<authorKey>:` prefix and Pi Durable's `admitSubmission` deduplicates by `submissionByRequest`, so the coordinator does not get the same run report twice. This is confirmed in the `reports.test.ts` restart and crash-style tests and in `packages/durable/src/harness/submissions.ts` in the Pi source. Deleting the row before a successful send, by contrast, is not done, so a worker result is not lost merely because the coordinator was temporarily unavailable. Step 2.2 also measured a pending report surviving an archived receiver and server restart, then delivering once after restore without rerunning the worker; a controlled replay of the already-delivered pending row produced no second entry or submission (**Acceptance**, simulation described in the [evaluation](../../evaluation.md#midi-rill-coordinator-cooperation)).
 
 ## Recovery, missed results and failure boundaries
 
@@ -166,7 +168,7 @@ Coordinator does not rely on `onRunEnd` for correctness. Durable calls `onRunEnd
 - **A thread leaves the workspace, is archived, or its coordinator is archived.** Delivery skips it; the stored thread and session remain. `markAbsent` records that the thread is no longer `here`; the UI still can show it from the session record, and delivery resumes only while all the home and place checks hold.
 - **The Coordinator's own session is deleted.** `keepOwnSession` in `own-session.ts`, called on access and by the sweep, creates or recovers it. If an old session is archived it waits; if it was deleted for good, a new shared session named "Coordinator" is made and recorded on the Coordinator thing. Pending reports are then deliverable to the new session.
 - **The Coordinator thing or the coordinated workspace is deleted.** `server.ts` removes the plugin's stored rows; sessions that Roam still owns are ordinary workspaces, not coordinator tasks. A remaining thread row is not a task after that.
-- **Runtime restart.** Roam restores sessions, conversations and plugin stores; the pending report rows and thread rows survive. Any run that was in flight before the process died has no live execution; when the worker comes back the sweep either sees a new run ending with a report or emits a missed report. This last sentence follows from the Durable hook semantics and the sweep code, but a full runtime restart with an in-flight worker has not been exercised in the plugin's own tests and is marked **Unverified** here.
+- **Runtime restart.** Roam restores sessions, conversations and plugin stores; the pending report rows and thread rows survive. Any run that was in flight before the process died has no live execution; when the worker comes back the sweep either sees a new run ending with a report or emits a missed report. Step 2.2 measured a pending report across a stopped and restarted server with the coordinator session archived, and a single delivery after restoring it (**Acceptance**). A full runtime restart while a worker run is in flight still follows from the Durable hook semantics and the sweep code, but it has not been exercised and remains **Unverified**.
 
 ### What the plugin can and cannot guarantee
 
@@ -176,10 +178,10 @@ Coordinator does not rely on `onRunEnd` for correctness. Durable calls `onRunEnd
 | Worker asks and a person answers | Run continues; the final report includes question and answer; one report per run | `worker.ts` ask hook, `readRun`, `test/e2e.test.ts` |
 | Coordinator tells a running worker | `steer` or queued follow-up enters the same session | `threads.ts`; `SessionControl.send` semantics |
 | Coordinator exceeds its room limit | Tool refuses; person input still runs; one notice when room returns | `needRoom`, `hasRoom`, `standing.ts`, `e2e.test.ts` |
-| Worker crashed, killed, or hook lost | No retry; one `missed` report after the sweep window | `sweepOne`, `test/reports.test.ts` |
+| Worker crashed, killed, or hook lost | No retry; one `missed` report after the sweep window | `sweepOne`, `test/reports.test.ts`; Step 2.2 lost-hook run via plugin off/on (**Acceptance**) |
 | Coordinator busy when report arrives | Report queues as follow-up; no preemption | `whenBusy: "followUp"` in `deliver` |
-| Coordinator session archived or missing | Report stays pending until it is back at home; own session recreated if deleted | `deliverable`, `keepOwnSession` |
-| Same report delivered across a crash | Deduplicated by request id in Roam and Durable | `requestId` in `deliver`; Durable `submissionByRequest` |
+| Coordinator session archived or missing | Report stays pending until it is back at home; own session recreated if deleted | `deliverable`, `keepOwnSession`; archived case measured across restart (**Acceptance**) |
+| Same report delivered across a crash | Deduplicated by request id in Roam and Durable | `requestId` in `deliver`; Durable `submissionByRequest`; replay measured without duplicate entry (**Acceptance**) |
 | Tool side effect during a crash | The plugin cannot know whether a command, write or PR landed | No transaction spans tools; a missed report says the result is unknown |
 | Token or time budget | Not enforced by Coordinator; only concurrency is limited | `standing.ts`, `store.ts` |
 | Long running worker | No timeout; a worker can run until its model/provider or person stops it | No timer in `threads.ts`; `stop` only when called |

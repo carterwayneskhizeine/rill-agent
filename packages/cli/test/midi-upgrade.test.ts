@@ -250,6 +250,7 @@ function writeOfficialPackage(root: string, version: string, options: {
     writeFile(root, `dist/src/api/v1/${path}.js`, "export {};\n");
   }
   writeFile(root, "dist/src/api/v1/index.d.ts", `export type SessionId = string;
+export type ViewId = string;
 export const SessionId: any;
 export const nul: any;
 export function union(values: any[]): any;
@@ -258,7 +259,7 @@ export function defineFacet(fn: (host: any, self: any) => any): any;
 `);
   writeFile(root, "dist/src/api/v1/server.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\n");
   writeFile(root, "dist/src/api/v1/worker.d.ts", "export function defineExtension(value: any): any;\nexport function section(name: string, fn: (context: any) => any): any;\nexport function wrapSection(name: string, fn: (base: any) => { render: (input: any, context: any) => any }): any;\n");
-  writeFile(root, "dist/src/api/v1/web.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\nexport const ErrorLine: any;\nexport function useAction(): { run(fn: (ctx: any) => any): void; pending: boolean; error: any };\nexport function useLinks(): { href(options: any): string };\n");
+  writeFile(root, "dist/src/api/v1/web.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\nexport const Apps: any;\nexport const ErrorLine: any;\nexport function homePath(pieces: readonly string[], app?: any): string;\nexport function useAction(): { run(fn: (ctx: any) => any): void; pending: boolean; error: any };\nexport function useLinkHref(): (path: string) => string;\nexport function useLinks(): { href(options: any): string };\nexport function useRegistry(token: any): any;\n");
   for (const path of ["web-kit", "testing", "testing-component", "testing-register"]) {
     writeFile(root, `dist/src/api/v1/${path}.d.ts`, "export {};\n");
   }
@@ -307,8 +308,8 @@ export function defineFacet(fn: (host: any, self: any) => any): any;
     name: "@earendil-works/elanor-react", version: "0.1.0", type: "module",
     exports: { ".": { types: "./index.d.ts", default: "./index.js" } },
   }));
-  writeFile(root, "node_modules/@earendil-works/elanor-react/index.d.ts", "export const IconButton: any;\nexport const Tooltip: { Root: any; Trigger: any; Portal: any; Positioner: any; Popup: any };\n");
-  writeFile(root, "node_modules/@earendil-works/elanor-react/index.js", "export const IconButton = () => null;\nexport const Tooltip = {};\n");
+  writeFile(root, "node_modules/@earendil-works/elanor-react/index.d.ts", "export const ButtonLink: any;\nexport const IconButton: any;\nexport const Tooltip: { Root: any; Trigger: any; Portal: any; Positioner: any; Popup: any };\n");
+  writeFile(root, "node_modules/@earendil-works/elanor-react/index.js", "export const ButtonLink = () => null;\nexport const IconButton = () => null;\nexport const Tooltip = {};\n");
   writeFile(root, "node_modules/react/package.json", JSON.stringify({
     name: "react", version: "19.0.0", type: "module",
     exports: { ".": { types: "./index.d.ts", default: "./index.js" }, "./jsx-runtime": { types: "./jsx-runtime.d.ts", default: "./jsx-runtime.js" } },

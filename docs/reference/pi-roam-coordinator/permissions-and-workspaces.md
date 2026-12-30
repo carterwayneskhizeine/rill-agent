@@ -89,6 +89,8 @@ Facts that matter for concurrent work:
 
 If it is installed and active for a session, it can answer "may this worker run this specific Bash command now?" A worker that needs approval becomes a waiting request in its thread; the person sees the card, not the coordinator. Coordinator itself has no approval policy, no rule store and no auto-approval. Its only input validation is schema validation and its role/identity checks. Without an approval plugin or a harness policy, nothing asks before a worker runs a permitted tool.
 
+Coordinator 0.2.0 also treats a tool-permission request card like an ordinary worker question when it reads a run end, so a settled permission card can leave the report waiting as if a question were still open. Upstream pull request 1 changes that lookup to read each request's type and status, but it is open and unmerged and is not applied here. Midi Rill bundles no approvals plugin. The Step 2.2 acceptance installed no approval plugin: workers ran write and Bash tools under the ordinary Roam session permissions and one worker asked an ordinary `pi__things__workspace__ask` question through the native request card. See the [cooperation evaluation](../../evaluation.md#midi-rill-coordinator-cooperation).
+
 ## Rill-specific risks and the boundary with the CLI
 
 | Area | Current behaviour | Risk or decision for Rill |

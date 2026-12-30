@@ -1,26 +1,38 @@
-import { IconButton, Tooltip } from "@earendil-works/elanor-react";
-import { defineFacet } from "@earendil-works/pi-roam/v1";
-import { ErrorLine, useAction, useLinks } from "@earendil-works/pi-roam/v1/web";
+import { ButtonLink, IconButton, Tooltip } from "@earendil-works/elanor-react";
+import { defineFacet, type ViewId } from "@earendil-works/pi-roam/v1";
+import { Apps, ErrorLine, homePath, useAction, useLinkHref, useLinks, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { primary } from "./contract.ts";
+import { coordinatorHref } from "./coordinator.ts";
 import { midi } from "./plugin.ts";
 import { logo } from "./logo.ts";
+
+function useCoordinatorHref() {
+  const apps = useRegistry(Apps);
+  const href = useLinkHref();
+  return coordinatorHref(apps, app => href(homePath([], app as ViewId)));
+}
 
 function Shortcut() {
   const [session] = usePreference(primary);
   const links = useLinks();
+  const coordinator = useCoordinatorHref();
   return <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 8 }}>
     <img alt="" src={logo} width={24} height={24} />
     <strong>Midi Rill</strong>
-    {session && <a style={{ color: "inherit", marginLeft: "auto" }} href={links.href({ kind: "workspace", workspace: session })}>Main chat</a>}
+    {(session || coordinator) && <span style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
+      {coordinator && <a style={{ color: "inherit" }} href={coordinator}>Coordinator</a>}
+      {session && <a style={{ color: "inherit" }} href={links.href({ kind: "workspace", workspace: session })}>Main chat</a>}
+    </span>}
   </div>;
 }
 
 function Choose({ where }: ComposerButtonProps) {
   const [current, set] = usePreference(primary);
   const action = useAction();
+  const coordinator = useCoordinatorHref();
   const session = where.session;
   if (!session) return null;
   const selected = current === session;
@@ -50,6 +62,23 @@ function Choose({ where }: ComposerButtonProps) {
         </Tooltip.Positioner>
       </Tooltip.Portal>
     </Tooltip.Root>
+    {selected && coordinator && (
+      <ButtonLink
+        data-midi-coordinator=""
+        density="compact"
+        hierarchy="tertiary"
+        href={coordinator}
+        iconStart={
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+            fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M6 4v10a4 4 0 0 0 4 4h8" />
+            <path d="M6 8h8a4 4 0 0 1 4 4v4" />
+            <circle cx="18" cy="18" r="2" />
+            <circle cx="6" cy="4" r="2" />
+          </svg>
+        }
+      >Coordinator</ButtonLink>
+    )}
     <ErrorLine text={action.error} />
   </>;
 }

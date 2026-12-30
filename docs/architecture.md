@@ -71,7 +71,31 @@ The [profile guard](cli.md#coordinator-plugin) accepts one narrow exception to i
 
 Midi Rill's Pi Roam compatibility pass checks every installed managed plugin against the candidate release: plugin identity, version, required built-ins, license, runtime dependencies, Pi Roam peer range, public interfaces, Roam's own plugin check, TypeScript checking and a load in the disposable isolated rehearsal alongside `rill.midi`. An upgrade or a plugin update therefore rejects an incompatible candidate before switching the live profile. A Pi Roam upgrade preserves the managed plugin registry, source links, copies and data; it never writes them except as part of a verified backup or restore. Coordinator updates use the same lock, transaction record and verified backup: Rill prechecks the target, stops the service, backs up the profile, asks Roam's native commands to remove and install the pinned reviewed source, validates the native result, records it, and restores the matching profile snapshot if a post-switch step fails. Because plugin data lives in that snapshot, rollback restores the pre-update plugin data with the code; swapping code between versions with different stored schema would require the matching snapshot rather than code-only replacement. The [plugin guide](reference/pi-roam/plugins-and-skills.md#managed-plugin-installation) owns the native command sequence and the [CLI guide](cli.md#coordinator-plugin) owns the user commands and recovery messages.
 
-Coordinator remains an ordinary Roam plugin for authority and execution. Its coordinator and thread sessions use Roam's server account, session defaults, tools and project access policy; Rill adds no sandbox or permission layer and does not claim that Midi workers inherit the Rill CLI's four permission modes. Coordinator data stays in the Roam profile, not in the Rill CLI runtime database. The [Coordinator evaluation](evaluation.md#midi-rill-coordinator-plugin) records the verified lifecycle and the worker-cooperation and cross-version boundaries left out of Step 2.1.
+Coordinator remains an ordinary Roam plugin for authority and execution. Its coordinator and thread sessions use Roam's server account, session defaults, tools and project access policy; Rill adds no sandbox or permission layer and does not claim that Midi workers inherit the Rill CLI's four permission modes. Coordinator data stays in the Roam profile, not in the Rill CLI runtime database. The [Coordinator evaluation](evaluation.md#midi-rill-coordinator-plugin) records the verified lifecycle; the [cooperation evaluation](evaluation.md#midi-rill-coordinator-cooperation) records the worker flows and recovery boundaries.
+
+### Coordinator from the Midi Rill conversation
+
+The `rill.midi` Web plugin adds two links to the native Coordinator app. Its sidebar header shows **Coordinator** while Roam's app registry contains `badlogic.coordinator.app`; the composer of the starred main chat also shows a **Coordinator** button, and only that chat does. Both links resolve through Roam's public app registry and home path APIs. The plugin does not import Coordinator, create workspaces or sessions, copy messages or grant access. When Coordinator is absent or off, the links disappear and its stored data stays in the Roam profile.
+
+```mermaid
+flowchart TD
+  Root["Root workspace"] --> Main["Starred Main chat session"]
+  Main -->|"Coordinator button or sidebar link"| App["Native Coordinator app"]
+  Root --> CoordWS["Coordinated workspace"]
+  App --> CoordWS
+  CoordWS --> CoordSession["Coordinator's own session"]
+  CoordWS --> ThreadA["Thread A session"]
+  CoordWS --> ThreadB["Thread B session"]
+  ThreadA -->|"report, one request ID per thread and run"| CoordSession
+  ThreadB -->|"report"| CoordSession
+  CoordSession -->|"wakes a model run and reply"| CoordSession
+```
+
+The starred main chat and the Coordinator's own session are separate Roam sessions. Marking a chat as main chat changes only the `rill.midi` preference and links; it does not move that session into a coordinated workspace or subscribe it to reports. Worker reports enter and wake only the Coordinator's own session. Each worker is a child session of the coordinated workspace and keeps its own worker process, Durable history and model requests; the Coordinator session can handle unrelated messages while child runs continue. A worker question is an ordinary Roam request card, answered in the thread or its inbox.
+
+Coordinator copies its parent workspace's Session defaults when a workspace is created. A model selected only for the main chat therefore does not reach Coordinator or its threads: the owner sets the model in Global (or the parent workspace) Session defaults before creating the Coordinator. Coordinator 0.2.0 does not offer a model field in its make form, and a thread created with no model fails its first run with `no_model` after the thread already exists; if that error appears, inspect the existing thread before retrying so a second thread is not created. Rill does not patch this upstream behavior.
+
+Coordinator 0.2.0 treats Roam request cards uniformly when it analyses a run end, so a settled tool-permission card can look like an open question; upstream pull request 1, which distinguishes permission cards from ordinary questions, is open and not merged, and Rill does not apply it. Midi Rill does not bundle an approvals plugin. Worker authority remains Roam's session account, tools and location rules, with no Rill CLI permission mode or workspace sandbox.
 
 ## Existing terminal implementation
 
