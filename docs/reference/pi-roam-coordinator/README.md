@@ -1,0 +1,51 @@
+# Pi Roam Coordinator source study
+
+Read on 2026-12-30 against `rill-agent` commit `b67370d25725dce76c585180d86fcb83f6812efe`. The study covers the Coordinator plugin, the Pi Roam 1.12.0 host it runs on, and the Rill Midi installation and upgrade path that would carry it. The [roadmap](../../phase.md#step-2--sessions-workers-and-activity) and [architecture](../../architecture.md) own product decisions; this folder records source evidence and a recommended implementation plan.
+
+## Core conclusions
+
+1. **Coordinator already supplies the Phase 3 Step 2 runtime.** The plugin creates a coordinated workspace with one coordinator session and ordinary child sessions as threads. The coordinator's agent starts, steers, stops, resolves and reads threads through tools; each thread is an independent session with its own worker, model, location and transcript. When a thread's run ends, the plugin stores a report and sends it into the coordinator's conversation, where it starts a new model run. Reports survive a server restart, wait while the receiving session or thread is unavailable, and carry a request ID per session and run so a retry is placed once. Rill should not build a second orchestration runtime or task database for this step.
+2. **The native views cover most of the Activity requirement.** Coordinator supplies a Threads panel grouped by what each thread needs, inline question cards, a Context tab for documents, widgets and boards, report entries with links to what a thread made, and a Home list of coordinators with waiting and working counts. What it does not supply is a persisted task entity separate from a session, a per-task progress timeline, waiting between threads, an explicit uncertain-outcome state, per-file deliverable links, notifications, or stop/steer controls directly on a list row. Those gaps are listed in [activity.md](activity.md); none requires a new task store.
+3. **Static compatibility with the installed Pi Roam 1.12.0 is good, but the Midi Rill lifecycle is not ready to install a third-party plugin today.** Coordinator declares a peer dependency on `@earendil-works/pi-roam` `^1.12.0` and requires only built-in plugins. Every imported subpath exists in the installed 1.12.0 package, and a temporary copy of the plugin type-checks with the repository's TypeScript compiler against the installed 1.12.0 declarations. The Rill 1.12.0 downstream patch does not change any contract Coordinator imports. However, Rill's `rill midi` commands manage only `rill.midi`, and Rill's profile guard rejects symbolic links anywhere under `~/.rill/roam/`; Roam's native plugin source manager creates source links under `~/.rill/roam/plugin-sources/`. A direct plugin install through the Roam UI would therefore make later `rill midi` commands, backups and upgrades refuse the profile. The integration plan must change this lifecycle before installing Coordinator.
+4. **Permissions remain Roam's, not the CLI's.** Coordinator threads inherit the coordinated workspace's session defaults and run with the default Roam tool set under the server account. Coordinator creates no git worktree or filesystem sandbox, and does not inherit the four Rill CLI permission modes. Threads share the workspace folder; their prompt tells code-changing threads to make their own git worktree, and the plugin creates and cleans none. Private sessions are hidden from the coordinator, but a guest or thread still receives the workspace goal in its prompt. Optional plugins such as Approvals cover only Bash commands and are not a general permission system. See [permissions-and-workspaces.md](permissions-and-workspaces.md).
+5. **Recommended order of work:** first make the Midi Rill lifecycle able to install, back up, verify and roll back a reviewed Coordinator plugin; then verify the main-conversation and worker flows through the real Web UI; then reuse the native Activity views and add only the small missing entry points or status labels that a real acceptance run demonstrates. The detailed plan is in [integration-design.md](integration-design.md) and [the roadmap](../../phase.md#step-2--sessions-workers-and-activity).
+
+## What was read and how
+
+This was a static source study. Coordinator was not installed or enabled. No model requests, browser tests or production profile reads were run. The recorded Rill Midi installation and staged patch were inspected as files and declarations only. Tests in the Coordinator repository were read to understand intended behavior; they were not executed here.
+
+| Repository | Inspected revision | Version and license | Local path |
+| --- | --- | --- | --- |
+| [Pi Roam / Pi](https://github.com/earendil-works/pi) | `d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb` (2026-12-28); release tag `v1.12.0` is `145f6b3a1f9239e82e587ad60a17290227ae1b55` | `@earendil-works/pi-roam` 1.12.0; Pi repository MIT | `/root/Code/pi` |
+| [Coordinator](https://github.com/badlogic/pi-roam-coordinator) | `88d1c893d393c38d6edfe4a3d3b209a8fb2a1213` (2026-12-26) | plugin `badlogic.coordinator` 0.2.0; package `badlogic-coordinator` 0.2.0 (private); MIT | `/root/Code/pi-roam-coordinator` |
+| [Projects](https://github.com/benvinegar/pi-roam-projects) | `c2d524ef68f2aff81c7c5ea6667378456095a739` (2026-12-28) | `benv.projects` 0.7.0; `@benvinegar/pi-roam-projects` 0.7.0; MIT | `/root/Code/pi-roam-projects` |
+| [Automation](https://github.com/badlogic/pi-roam-automation) | `c67028500948c8c5cafb14057df8142e53a0e43c` (2026-12-25) | `badlogic.automation` 0.2.0; package `badlogic-automation` 0.2.0 (private); MIT | `/root/Code/pi-roam-automation` |
+| [Approvals](https://github.com/badlogic/pi-roam-approvals) | `47f8021a68c45a46e781feae5b3eb418a4457069` (2026-12-26) | `badlogic.approvals` 0.1.0; package `badlogic-approvals` 0.1.0 (private); no license file or package license found | `/root/Code/pi-roam-approvals` |
+| [Batty](https://github.com/jeffton/batty) | `45693eea02a8b61fbb0c02db8aca01ceec1680ad` (2026-12-28) | `batty2` 0.1.0; MIT | `/root/Code/batty` |
+| [Orca](https://github.com/stablyai/orca) | `e3e1a0655eddd2cf929c5ee60aeb00eed7c8eed2` (2026-12-27) | 1.4.214; license file present | `/root/Code/orca` |
+| [MiniMax Code](https://github.com/MiniMax-AI/minimax-code) | `83d6ef829e74471eef2ab0adfac9fad361c71967` (2026-12-18) | 0.8.5; MIT | `/root/Code/minimax-code` |
+| [Ultimate](https://github.com/HazAT/ultimate/tree/477b307c49b3f5a64e1ae50f1c10d6f1a4aa5499) | `477b307c49b3f5a64e1ae50f1c10d6f1a4aa5499` (2026-12-29) | `ultimate-roam-independent` 0.1.0; MIT | `/root/Code/ultimate` |
+
+Paths in the Coordinator pages are files at the repository root unless stated otherwise. Paths such as `plugins/sessions/contract.ts` or `src/api/v1/server.ts` are inside `apps/roam/` in the Pi repository. Coordinator's package manifest is `package.json` with `private: true`; it is not published on npm, and the README installs it from its Git repository in [its install section](https://github.com/badlogic/pi-roam-coordinator#install). Its `plugin.json` declares:
+
+- name `badlogic.coordinator`, version `0.2.0`;
+- required plugins `pi.harness`, `pi.sessions`, `pi.coding`, `pi.transcript`;
+- no runtime `dependencies`; only `@earendil-works/pi-roam` as a peer and development dependency, and Biome/TypeScript as development tools;
+- Node engine `>=26.15.1`.
+
+## Documents
+
+| Document | What it answers |
+| --- | --- |
+| [architecture.md](architecture.md) | Plugin facets, contracts, stored state, the call chain from dispatcher to report, and which Roam, Durable and Chord APIs Coordinator uses. |
+| [worker-lifecycle.md](worker-lifecycle.md) | Dispatch, parallel work, steering, questions, stop, failure, worker crash, restart recovery, deduplication, limits and context cost. |
+| [activity.md](activity.md) | The native Coordinator views, how sessions, tasks and Activity relate, a mapping table against Dot, and the remaining product gaps. |
+| [permissions-and-workspaces.md](permissions-and-workspaces.md) | Workspace and session roles, shared folders, worktrees, Projects and Approvals, and permission risks in Midi Rill. |
+| [integration-design.md](integration-design.md) | Compatibility with Rill Midi, plugin installation and upgrade options, the minimum Rill adapter, and acceptance checks. |
+
+## Evidence labels
+
+- **Source** means the behavior is implemented in the cited file and function. Tests may show intended coverage, but were not run for this study.
+- **Static** means a declaration, export map, manifest or type check establishes the claim for the recorded versions without executing the plugin.
+- **Inference** means the code supports the conclusion, but the path was not exercised here.
+- **Unverified** means the behavior depends on a running server, a model, a browser or production data and remains to be checked during implementation acceptance.

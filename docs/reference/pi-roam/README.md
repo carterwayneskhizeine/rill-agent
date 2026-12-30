@@ -42,6 +42,7 @@ The plugin runs inside Roam. The boxes separate maintenance responsibilities. Ri
 | What limits discovery and file access? | [Profile and data ownership](storage-and-profile.md) and [project access policy](project-access.md) |
 | How does a turn run? | [Hosts, processes and message sequence](architecture.md) |
 | What can the ecosystem supply? | [Plugins and Skills](plugins-and-skills.md) and [machines and desktop control](browser-and-computer-use.md) |
+| How do Coordinator and Activity work, and what must Midi Rill change? | [Coordinator source study](../pi-roam-coordinator/README.md) |
 | How is the integration split? | [Integration design and clarifications](rill-integration-design.md) |
 
 ## Roam extensions
@@ -60,4 +61,4 @@ Source ledger for all pages. Paths starting with `src/`, `plugins/` or `docs/` i
 | [Approvals](https://github.com/badlogic/pi-roam-approvals/tree/47f8021a68c45a46e781feae5b3eb418a4457069) | `47f8021a68c45a46e781feae5b3eb418a4457069` |
 | [Gondolin](https://github.com/badlogic/pi-roam-gondolin/tree/3bc1e0f630141f14e9def3556a9c915593d2001e) | `3bc1e0f630141f14e9def3556a9c915593d2001e` |
 
-Evidence consists of source paths, published metadata and static declaration checks. Recommendations are design judgments. Runtime behavior, client interoperability, migration outcomes and plugin coexistence remain untested. [Pi Telegram](https://github.com/badlogic/pi-telegram) remains a separate reference, outside this plugin audit.
+Evidence consists of source paths, published metadata and static declaration checks. Recommendations are design judgments. Runtime behavior, client interoperability, migration outcomes and plugin coexistence remain untested. [Pi Telegram](https://github.com/badlogic/pi-telegram) remains a separate reference, outside this plugin audit. The [Coordinator source study](../pi-roam-coordinator/README.md) is the detailed follow-up to the Coordinator entry here and records the Midi Rill lifecycle work it needs.
