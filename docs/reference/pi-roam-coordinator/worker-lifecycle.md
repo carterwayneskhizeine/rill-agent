@@ -207,4 +207,4 @@ The following distinction is used in the rest of this study.
 | Sandboxing or a permission boundary for workers | Not in Coordinator; workers use Roam's ordinary session permissions and tools |
 | Direct worker-to-coordinator wake-up on a question | Not supported; the person sees the request and the coordinator can inspect it, and the run report arrives when the run ends |
 
-The practical consequence is that Rill should not implement its own task queue, retry loop or worker RPC. It should add only the pieces that Roam and Coordinator genuinely lack: lifecycle management for the plugin, a clear Activity presentation for the states above, and Rill-specific permission and project integration if the owner wants those.
+The practical consequence is that Rill should not implement its own task queue, retry loop or worker RPC. It adds only the pieces that Roam and Coordinator genuinely lack: lifecycle management for the plugin, the public-API Activity presentation for the states above, and Rill-specific permission and project integration if the owner wants those.

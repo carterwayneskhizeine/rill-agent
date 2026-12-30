@@ -1,11 +1,13 @@
 import { ButtonLink, IconButton, Tooltip } from "@earendil-works/elanor-react";
 import { defineFacet, type ViewId } from "@earendil-works/pi-roam/v1";
-import { Apps, ErrorLine, homePath, useAction, useLinkHref, useLinks, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { Apps, ErrorLine, appView, homePath, useAction, useLinkHref, useLinks, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { primary } from "./contract.ts";
-import { coordinatorHref } from "./coordinator.ts";
+import { ActivityIcon, ActivityPage, activityApp } from "./activity-view.tsx";
+import { coordinatorHref, coordinatorInstalled } from "./coordinator.ts";
+import { messages } from "./messages.ts";
 import { midi } from "./plugin.ts";
 import { logo } from "./logo.ts";
 
@@ -15,14 +17,22 @@ function useCoordinatorHref() {
   return coordinatorHref(apps, app => href(homePath([], app as ViewId)));
 }
 
+function useActivityHref() {
+  const apps = useRegistry(Apps);
+  const href = useLinkHref();
+  return coordinatorInstalled(apps) ? href(homePath([], activityApp)) : undefined;
+}
+
 function Shortcut() {
   const [session] = usePreference(primary);
   const links = useLinks();
   const coordinator = useCoordinatorHref();
+  const activity = useActivityHref();
   return <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 8 }}>
     <img alt="" src={logo} width={24} height={24} />
     <strong>Midi Rill</strong>
-    {(session || coordinator) && <span style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
+    {(session || coordinator || activity) && <span style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
+      {activity && <a data-midi-activity="" style={{ color: "inherit" }} href={activity}>Activity</a>}
       {coordinator && <a style={{ color: "inherit" }} href={coordinator}>Coordinator</a>}
       {session && <a style={{ color: "inherit" }} href={links.href({ kind: "workspace", workspace: session })}>Main chat</a>}
     </span>}
@@ -88,4 +98,5 @@ export default defineFacet((_host, self) => {
     { slot: "header", order: 1, part: midi.id("shortcut"), component: Shortcut },
   ]);
   composerPart(self, { slot: "controls", part: midi.id("choose"), component: Choose });
+  appView(self, { id: activityApp, title: messages.message("activity"), icon: ActivityIcon, component: ActivityPage });
 });
