@@ -1,8 +1,8 @@
 # Pi Roam as Rill's application host
 
-Read on 2026-12-29. This is source research and a proposed integration. The [architecture](../../architecture.md#target-architecture) and [roadmap](../../phase.md) own product decisions.
+Read on 2026-12-29. This is source research and the integration record. The [architecture](../../architecture.md#target-architecture) and [roadmap](../../phase.md) own product decisions.
 
-**Can we upgrade Roam like a global CLI?** Yes for the application distribution. [npm ships the command and the plugin API](public-interfaces.md). For the complete Rill product, one installation flag falls short. [Machine and project discovery](storage-and-profile.md) can still touch Pi files. The [official site](https://pi.dev/roam) calls Roam an alpha. Keep the application replaceable, extend it from inside its supported plugin hosts and qualify each release before switching. Ask upstream for configurable discovery roots. Carry a small reviewed change only if required and approved. The [project access gaps](project-access-gaps.md) page records the source sites, the reproduction and the proposed change.
+**Can we upgrade Roam like a global CLI?** Yes for the application distribution. [npm ships the command and the plugin API](public-interfaces.md). For the complete Rill product, one installation flag falls short: the release's native [machine and project discovery](storage-and-profile.md) touches fixed Pi paths before its switches apply. The [official site](https://pi.dev/roam) calls Roam an alpha. Keep the application replaceable, extend it from inside its supported plugin hosts and qualify each release before switching. The deployment therefore runs a staged copy with the reviewed [1.12.0 patch](../../../patches/pi-roam/1.12.0/README.md), whose `PI_ROAM_DISCOVERY` policy limits roots before any filesystem access and leaves upstream behavior unchanged when absent. Remove the patch when a released upstream equivalent passes the same checks. The [project access policy](project-access.md) records what Rill loads and the traced boundary.
 
 ## The boundary
 
@@ -29,7 +29,8 @@ flowchart LR
   P <-->|v1 server and worker contracts| H
   P -->|v1 web contributions| U
   H --> G[Machine and project discovery]
-  G -.->|needs policy before filesystem access| R[Approved roots only]
+  L -->|PI_ROAM_DISCOVERY| G
+  G -->|policy checked before access| R[Approved roots only]
 ```
 
 The plugin runs inside Roam. The boxes separate maintenance responsibilities. Rill does not need a client implementation of Chord, a scheduler or a second conversation database.
@@ -38,10 +39,10 @@ The plugin runs inside Roam. The boxes separate maintenance responsibilities. Ri
 | --- | --- |
 | What may Rill call? | [Published surface and declaration audit](public-interfaces.md) |
 | What changes on an upgrade? | [Release, cutover and recovery procedure](upgrade-and-maintenance.md) |
-| What blocks deployment? | [Profile and data ownership](storage-and-profile.md) and [project access gaps](project-access-gaps.md) |
+| What limits discovery and file access? | [Profile and data ownership](storage-and-profile.md) and [project access policy](project-access.md) |
 | How does a turn run? | [Hosts, processes and message sequence](architecture.md) |
 | What can the ecosystem supply? | [Plugins and Skills](plugins-and-skills.md) and [machines and desktop control](browser-and-computer-use.md) |
-| What should we build first? | [Integration design and proposed clarifications](rill-integration-design.md) |
+| How is the integration split? | [Integration design and clarifications](rill-integration-design.md) |
 
 ## Roam extensions
 

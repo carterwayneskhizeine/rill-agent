@@ -1,12 +1,25 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { accessSync, constants, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { applyRoamPatch, roamPatchStatus, verifyRoamPatch } from "./midi-patch.ts";
 import { deployMidi } from "./midi-plugin.ts";
 
 const usage = `Midi Rill
 
 Usage: rill midi --version | paths [--json] | status
+       rill midi patch status|apply
        rill midi plugin install|on|off|list
        rill midi login --link
        rill midi start|server [--port N]
@@ -14,6 +27,7 @@ Usage: rill midi --version | paths [--json] | status
        rill midi stop [--wait SECONDS]`;
 
 function checkArguments(command: string, args: string[]) {
+  if (command === "patch" && args.length === 1 && ["status", "apply"].includes(args[0])) return;
   if (command === "plugin" && args.length === 1 && ["install", "on", "off", "list"].includes(args[0])) return;
   if (command === "login" && args.length === 1 && args[0] === "--link") return;
   if (command === "paths" && args.length === 1 && args[0] === "--json") return;
@@ -53,27 +67,100 @@ function checkTree(path: string) {
   }
 }
 
-// File switches lock these plugins off even if the owner previously enabled them in the UI.
+// File switches lock these plugins off even if the owner previously enabled them in the UI. The previous profile kept
+// prompt and MCP off; an existing profile with exactly that value is migrated to this one.
 const profile = {
+  host: "127.0.0.1",
+  plugins: { off: ["pi.shell-env", "pi.ssh", "pi.radius"] },
+};
+const previousProfile = {
   host: "127.0.0.1",
   plugins: { off: ["pi.prompt", "pi.mcp", "pi.shell-env", "pi.ssh", "pi.radius"] },
 };
+
+function writeConfig(path: string, data: unknown) {
+  const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(temp, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+  try {
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
 
 function checkConfig(data: string) {
   const path = join(data, "pi.json");
   const info = lstatSync(path, { throwIfNoEntry: false });
   if (!info) {
-    writeFileSync(path, JSON.stringify(profile, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    writeConfig(path, profile);
     return;
   }
   if (info.isFile() && info.uid === process.getuid!() && !(info.mode & 0o077)) {
+    let parsed: unknown;
     try {
-      if (isDeepStrictEqual(JSON.parse(readFileSync(path, "utf8")), profile)) return;
+      parsed = JSON.parse(readFileSync(path, "utf8"));
     } catch {
       // A parser diagnostic could contain private configuration values.
+      throw new Error(`Unverified Pi configuration: ${path}`);
+    }
+    if (isDeepStrictEqual(parsed, profile)) return;
+    if (isDeepStrictEqual(parsed, previousProfile)) {
+      writeConfig(path, profile);
+      return;
     }
   }
   throw new Error(`Unverified Pi configuration: ${path}`);
+}
+
+function ensureSkillsDirectory(root: string) {
+  const path = join(root, "skills");
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info) {
+    mkdirSync(path, { mode: 0o700 });
+    return;
+  }
+  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid!()) {
+    throw new Error(`Unsafe Rill skills directory: ${path}`);
+  }
+}
+
+function configuredSkillDirs(raw: string | undefined) {
+  if (!raw) return [];
+  return raw.split(delimiter).map((entry) => entry.trim()).filter(Boolean);
+}
+
+// The roots and names Midi Rill's native prompt and MCP plugins may touch. Every root not tied to the working folder is
+// absolute in the owner's real home, computed before the private child HOME is set.
+function midiPolicy(home: string) {
+  const extra = configuredSkillDirs(process.env.RILL_SKILLS_DIRS).map((raw) => {
+    if (!isAbsolute(raw)) throw new Error("RILL_SKILLS_DIRS entries must be absolute paths");
+    const path = resolve(raw);
+    if (path.split("/").includes(".pi")) throw new Error("RILL_SKILLS_DIRS must not name a .pi path");
+    return path;
+  });
+  const seen = new Set<string>();
+  const roots = [
+    { path: "<folder>/.agents/skills", source: "project", loose: false, links: "refuse" },
+    ...extra.flatMap((path) => {
+      if (seen.has(path)) return [];
+      seen.add(path);
+      return [{ path, source: "user", loose: false, links: "refuse" }];
+    }),
+    { path: join(home, ".rill", "skills"), source: "user", loose: false, links: "refuse" },
+    { path: join(home, ".agents", "skills"), source: "user", loose: false, links: "refuse" },
+  ];
+  return {
+    agentsFiles: {
+      roots: [{ path: "<folder>", source: "workingFolder" }],
+      names: ["AGENTS.md", "CLAUDE.md"],
+      links: "refuse",
+    },
+    skills: { roots },
+    templates: { roots: [] },
+    mcpFiles: { machine: false, project: false },
+    files: { exclude: [".pi"] },
+  };
 }
 
 function run([command, ...args]: string[]) {
@@ -87,20 +174,35 @@ function run([command, ...args]: string[]) {
     throw new Error("Unsafe HOME: use an absolute home directory without links or .pi components");
   }
 
+  if (command === "patch") {
+    if (args[0] === "apply") {
+      const applied = applyRoamPatch({ home });
+      console.log(`Applied @earendil-works/pi-roam ${applied.manifest.version} patch to ${applied.prefix}`);
+      return;
+    }
+    const status = roamPatchStatus({ home });
+    console.log(status.message);
+    if (status.state !== "applied") process.exitCode = 1;
+    return;
+  }
+
   const prefix = join(home, ".local/share/rill-midi");
-  const bin = join(prefix, "bin/pi-roam");
-  const entry = join(prefix, "lib/node_modules/@earendil-works/pi-roam/dist/pi-roam.js");
-  if (!lstatSync(bin, { throwIfNoEntry: false })) {
+  const officialBin = join(prefix, "bin/pi-roam");
+  const officialEntry = join(prefix, "lib/node_modules/@earendil-works/pi-roam/dist/pi-roam.js");
+  if (!lstatSync(officialBin, { throwIfNoEntry: false })) {
     throw new Error(`Install @earendil-works/pi-roam with npm install -g --prefix "${prefix}" @earendil-works/pi-roam`);
   }
-  if (realpathSync(dirname(bin)) !== dirname(bin) || realpathSync(bin) !== entry) {
-    throw new Error(`Unexpected Pi Roam installation at ${bin}`);
+  if (realpathSync(dirname(officialBin)) !== dirname(officialBin) || realpathSync(officialBin) !== officialEntry) {
+    throw new Error(`Unexpected Pi Roam installation at ${officialBin}`);
   }
+  const staged = verifyRoamPatch({ home });
+  const bin = staged.bin;
   accessSync(bin, constants.X_OK);
 
   const root = join(home, ".rill");
   const data = join(root, "roam");
   privateDirectory(root);
+  ensureSkillsDirectory(root);
   privateDirectory(data);
   checkTree(data);
   const marker = join(data, ".rill-profile");
@@ -118,6 +220,7 @@ function run([command, ...args]: string[]) {
     TMPDIR: tmp, XDG_RUNTIME_DIR: tmp, NODE_COMPILE_CACHE: join(data, "cache/node"),
     XDG_CONFIG_HOME: join(childHome, "config"), XDG_CACHE_HOME: join(childHome, "cache"),
     XDG_DATA_HOME: join(childHome, "data"), XDG_STATE_HOME: join(childHome, "state"),
+    PI_ROAM_DISCOVERY: JSON.stringify(midiPolicy(home)),
   };
   process.chdir(childHome);
   const dir = ["--dir", data];

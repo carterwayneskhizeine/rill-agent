@@ -8,7 +8,7 @@ The [architecture proposal](../architecture.md) describes what Rill needs. These
 
 ## Pi Roam
 
-The [Roam source study and repository ledger](pi-roam/README.md) (2026-12-29) maps the application boundary, [published interfaces](pi-roam/public-interfaces.md), [profile constraints](pi-roam/storage-and-profile.md), [project access gaps](pi-roam/project-access-gaps.md) and [upgrade procedure](pi-roam/upgrade-and-maintenance.md). The [architecture](../architecture.md#target-architecture) and [roadmap](../phase.md) own product decisions. Earlier comparisons below describe the terminal implementation and research at the time of reading.
+The [Roam source study and repository ledger](pi-roam/README.md) (2026-12-29) maps the application boundary, [published interfaces](pi-roam/public-interfaces.md), [profile constraints](pi-roam/storage-and-profile.md), [project access policy](pi-roam/project-access.md) and [upgrade procedure](pi-roam/upgrade-and-maintenance.md). The [architecture](../architecture.md#target-architecture) and [roadmap](../phase.md) own product decisions. Earlier comparisons below describe the terminal implementation and research at the time of reading.
 
 The [Ultimate source study](ultimate/README.md) covers identity, session references and Web extension points.
 

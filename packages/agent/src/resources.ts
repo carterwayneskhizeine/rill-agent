@@ -497,6 +497,13 @@ function discoverSkills(options: {
   scopes.push({
     source: "user",
     root: options.home,
+    segments: [".rill", "skills"],
+    displayBase: options.home,
+    reportMissing: false,
+  });
+  scopes.push({
+    source: "user",
+    root: options.home,
     segments: [".agents", "skills"],
     displayBase: options.home,
     reportMissing: false,

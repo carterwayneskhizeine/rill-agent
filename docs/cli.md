@@ -14,7 +14,7 @@ npm install -g --prefix "$HOME/.local/share/rill-midi" @earendil-works/pi-roam
 ./rill midi status
 ```
 
-The launcher selects `$HOME/.local/share/rill-midi/bin/pi-roam` and verifies its npm target. Use `./rill midi paths` for readable output. A stopped instance reports `not running` and exits with status 1.
+The launcher selects `$HOME/.local/share/rill-midi/bin/pi-roam` and verifies its npm target. It runs a verified staged copy of the release with the repository's reviewed patch; `./rill midi patch status` reports whether that copy is current, and `./rill midi patch apply` builds it without changing the official package. See the [patch guide](../patches/pi-roam/1.12.0/README.md). Use `./rill midi paths` for readable output. A stopped instance reports `not running` and exits with status 1.
 
 Run `./rill midi start --port 42705` for a background server or `./rill midi server --port 42705` in the foreground. The port flag is optional. Roam chooses the port when omitted on first start. Check `./rill midi status` for the actual port. Use `./rill midi stop` or `./rill midi restart` with optional `--wait SECONDS`. Restart also accepts the port. The launcher supplies the loopback address and [private profile](architecture.md#rill-data-directory). It suppresses Roam's automatic owner links, including foreground startup output.
 
@@ -30,7 +30,7 @@ Check that your profile shows Owner. On Home, look under Models for OpenCode Go.
 
 Open Coding and choose New. Keep **Work without a project**. Click the model name beside the message box and select **DeepSeek V4.1 Flash 1214** under **OpenCode Go** (`deepseek-v4.1-flash`). Send a message to create the session. To read a file, give the full server path of an authorized file and ask for a single `read`. Expand **Read a file** and then the filename to inspect the result. Reopen the conversation from the sidebar after reconnecting or restarting.
 
-Avoid browsing project folders in this release. The [folder picker can inspect hidden entries](../postmortem/015-roam-folder-picker.md). The private profile [limits configuration discovery](architecture.md#rill-data-directory). Native project instructions, Skills and MCP stay locked off because enabling them accesses project `.pi` and other fixed roots before switches apply; the [project access gaps](reference/pi-roam/project-access-gaps.md) page records the source sites and the proposed change. A request to read one file does not restrict the worker's operating system permissions.
+The launcher enables native project instructions, Skills and MCP within approved roots. The [project access policy](reference/pi-roam/project-access.md) lists the roots, the ordered Skill directories and the `.pi` exclusion; opening a project or its folder picker does not read project `.pi`. A Settings MCP server connects through Roam's native transport and appears in the Code Mode namespace. A request to read one file does not restrict the worker's operating system permissions.
 
 ### Primary conversation
 
@@ -294,10 +294,11 @@ Rill reads the file again at the start of every turn, so a change applies to the
 Rill follows the Agent Skills directory format: a Skill is a directory containing `SKILL.md` with YAML frontmatter (`name`, `description`) and a Markdown body, plus optional files such as `references/` and `scripts/`. Rill discovers Skills from these scopes in precedence order:
 
 1. `<workspace>/.agents/skills/` when `--trust-project` is set. Without it, Rill skips the project scope and reports that project Skills are not loaded.
-2. Each absolute directory in `RILL_SKILLS_DIRS`, separated by `:`. A scope directory can hold Skill directories or be a single Skill directory itself. Relative or missing entries produce diagnostics and are skipped.
-3. `~/.agents/skills/`.
+2. Each absolute directory in `RILL_SKILLS_DIRS`, separated by `:`. The directories follow the project scope and precede the user scope. A scope directory can hold Skill directories or be a single Skill directory itself. Relative or missing entries produce diagnostics and are skipped.
+3. `~/.rill/skills/`.
+4. `~/.agents/skills/`.
 
-Rill does not read `~/.pi` or Pi's default Skill directories. A directory with `SKILL.md` is one Skill and discovery does not recurse into it. Discovery scans sorted directory names without following links, up to four nested grouping directories below a scope root, and skips hidden entries (names starting with `.`) and `node_modules`. Invalid files, links, binaries, oversized entries and later duplicate names stay out of the catalog and appear as diagnostics. When two Skills share a name, the first scope wins (`project`, then `extra`, then `user`); within one scope, alphabetical directory order decides.
+Rill does not read `~/.pi` or Pi's default Skill directories. A directory with `SKILL.md` is one Skill and discovery does not recurse into it. Discovery scans sorted directory names without following links, up to four nested grouping directories below a scope root, and skips hidden entries (names starting with `.`) and `node_modules`. Invalid files, links, binaries, oversized entries and later duplicate names stay out of the catalog and appear as diagnostics. When two Skills share a name, the first scope wins (`project`, then `extra`, then `user`); within the user scope, `~/.rill/skills/` wins over `~/.agents/skills/`, and within one scope alphabetical directory order decides.
 
 `name` must use lowercase ASCII letters, digits and single hyphens, start and end with a letter or digit, and contain at most 64 characters. `description` is required, must be at most 1,024 characters, and is shown as one line. Other frontmatter fields are ignored, so a Skill cannot declare tool permissions. `SKILL.md` must be a regular UTF-8 text file of at most 32 KiB without NUL bytes.
 

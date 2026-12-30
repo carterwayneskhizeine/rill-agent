@@ -36,7 +36,7 @@ Workspace access starts read-only. --allow-write enables write and edit. Repeat 
 Grants apply only to this launch and are never restored from a saved conversation.
 --mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
-Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS and ~/.agents/skills. Use /skills to list them.
+Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS, ~/.rill/skills and ~/.agents/skills. Use /skills to list them.
 Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message.
 Ctrl+O toggles thinking and tool output. Page Up and Page Down scroll.
 Esc or Ctrl+C cancels a turn. Ctrl+C at idle leaves chat open; use /exit to leave.

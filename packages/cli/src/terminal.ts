@@ -20,7 +20,7 @@ With no Skills or MCP server, echo is the default tool. --workspace allows readi
 --allow-write enables write and edit. Repeat --allow-bash for each exact read-only check (requires bwrap).
 --mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
-Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS and ~/.agents/skills. --skill NAME loads one for this turn.
+Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS, ~/.rill/skills and ~/.agents/skills. --skill NAME loads one for this turn.
 Pipe a prompt on stdin or pass one argument. Ctrl+C cancels the request.
 Reply text goes to stdout and turn details go to stderr.`;
 

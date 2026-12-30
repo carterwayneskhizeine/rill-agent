@@ -212,6 +212,38 @@ test("skill discovery honors scope order, trust, collisions, extra directories a
   assert.equal(resourceSummary(untrusted).projectSkillsSkipped, true);
 });
 
+test("skill discovery includes ~/.rill/skills after extra directories and before ~/.agents/skills", async t => {
+  const { base, home, workspace, root } = await tempTree(t);
+  const extra = join(base, "extra-skills");
+  addSkill(join(home, ".rill", "skills", "shared"), { name: "shared", description: "Rill user winner" });
+  addSkill(join(home, ".rill", "skills", "rill-only"), { name: "rill-only", description: "Rill only" });
+  addSkill(join(home, ".agents", "skills", "shared"), { name: "shared", description: "Agents user loser" });
+  addSkill(join(home, ".agents", "skills", "agents-only"), { name: "agents-only", description: "Agents only" });
+  addSkill(join(extra, "shared"), { name: "shared", description: "Extra winner" });
+  const outside = join(base, "outside.md");
+  writeFileSync(outside, "---\nname: linked\ndescription: Linked\n---\n");
+  mkdirSync(join(home, ".rill", "skills", "linked"), { recursive: true });
+  symlinkSync(outside, join(home, ".rill", "skills", "linked", "SKILL.md"));
+
+  const withExtra = loadTurnResources({
+    workspace: { root, path: workspace }, trustProject: false, home, extraDirs: [extra],
+  });
+  assert.deepEqual(withExtra.skills.skills.map(skill => `${skill.name}:${skill.source}`).sort(), [
+    "agents-only:user", "rill-only:user", "shared:extra",
+  ]);
+  assert.equal(withExtra.skills.skills.find(skill => skill.name === "shared")?.description, "Extra winner");
+  assert.ok(withExtra.skills.diagnostics.some(item => item.kind === "symlink" && item.path.includes(".rill/skills/linked")));
+
+  const withoutExtra = loadTurnResources({
+    workspace: { root, path: workspace }, trustProject: false, home, extraDirs: [],
+  });
+  assert.equal(withoutExtra.skills.skills.find(skill => skill.name === "shared")?.description, "Rill user winner");
+  const noProject = loadTurnResources({ trustProject: false, home, extraDirs: [] });
+  assert.deepEqual(noProject.skills.skills.map(skill => `${skill.name}:${skill.source}`).sort(), [
+    "agents-only:user", "rill-only:user", "shared:user",
+  ]);
+});
+
 test("skill bodies, resources, metadata, tool execution and stale files stay bounded and safe", async t => {
   const { base, home, workspace, root } = await tempTree(t);
   const skillDir = join(workspace, ".agents", "skills", "alpha");

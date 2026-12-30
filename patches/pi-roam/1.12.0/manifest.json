@@ -1,0 +1,138 @@
+{
+  "package": "@earendil-works/pi-roam",
+  "version": "1.12.0",
+  "reason": "Configurable discovery roots and picker exclusions for isolated Rill profiles; see patches/pi-roam/1.12.0/README.md.",
+  "files": [
+    {
+      "path": "dist/main.js",
+      "upstream": "3680079958714c0c25c137c608d682ba5028e6bec0cb918979e4a0f3557890c6",
+      "patched": "43f73de45c635e332465823856fd6db49bc45d23e0a3196d2b6fd0e6cd2749ee",
+      "replacements": [
+        {
+          "before": "return kind?ok({name:basename3(path),path,kind,size:stats.size,mtimeMs:stats.mtimeMs}):err(new FileError(\"invalid\",\"Unsupported file type\",path))}",
+          "after": "return kind?ok({name:basename3(path),path,kind,size:stats.size,mtimeMs:stats.mtimeMs,nlink:stats.nlink}):err(new FileError(\"invalid\",\"Unsupported file type\",path))}"
+        },
+        {
+          "before": "NodeDirReader=class{dir;path;done=!1;closed=!1;constructor(dir,path){this.dir=dir,this.path=path}",
+          "after": "NodeDirReader=class{dir;path;exclude;done=!1;closed=!1;constructor(dir,path,exclude=[]){this.dir=dir,this.path=path,this.exclude=new Set(exclude)}"
+        },
+        {
+          "before": "if(entry2===null){this.done=!0;break}let loopAbort=abortResult(context.abortSignal,this.path);",
+          "after": "if(entry2===null){this.done=!0;break}if(this.exclude.has(entry2.name))continue;let loopAbort=abortResult(context.abortSignal,this.path);"
+        },
+        {
+          "before": "async listDir(path,context){let resolved2=resolvePath2(this.cwd,path),signal2=context.abortSignal,aborted3=abortResult(signal2,resolved2);if(aborted3)return aborted3;try{let entries2=await readdir3(resolved2,{withFileTypes:!0}),infos=[];for(let entry2 of entries2){let loopAbort=abortResult(signal2,resolved2);if(loopAbort)return loopAbort;let entryPath=resolve2(resolved2,entry2.name);try{let info=fileInfoFromStats(entryPath,await lstat3(entryPath));info.ok&&infos.push(info.value)}catch(error){if(isNodeError2(error)&&error.code===\"ENOENT\")continue;return err(toFileError(error,entryPath))}}return ok(infos)}catch(error){return err(toFileError(error,resolved2))}}async openDirReader(path,context){let resolved2=resolvePath2(this.cwd,path),aborted3=abortResult(context.abortSignal,resolved2);if(aborted3)return aborted3;try{let dir=await opendir(resolved2),afterOpenAbort=abortResult(context.abortSignal,resolved2);return afterOpenAbort?(await dir.close().catch(()=>{}),afterOpenAbort):ok(new NodeDirReader(dir,resolved2))}catch(error){return err(toFileError(error,resolved2))}}",
+          "after": "async listDir(path,context,options){let resolved2=resolvePath2(this.cwd,path),signal2=context.abortSignal,aborted3=abortResult(signal2,resolved2);if(aborted3)return aborted3;try{let entries2=await readdir3(resolved2,{withFileTypes:!0}),exclude=new Set(options?.exclude??[]),infos=[];for(let entry2 of entries2){if(exclude.has(entry2.name))continue;let loopAbort=abortResult(signal2,resolved2);if(loopAbort)return loopAbort;let entryPath=resolve2(resolved2,entry2.name);try{let info=fileInfoFromStats(entryPath,await lstat3(entryPath));info.ok&&infos.push(info.value)}catch(error){if(isNodeError2(error)&&error.code===\"ENOENT\")continue;return err(toFileError(error,entryPath))}}return ok(infos)}catch(error){return err(toFileError(error,resolved2))}}async openDirReader(path,context,options){let resolved2=resolvePath2(this.cwd,path),aborted3=abortResult(context.abortSignal,resolved2);if(aborted3)return aborted3;try{let dir=await opendir(resolved2),afterOpenAbort=abortResult(context.abortSignal,resolved2);return afterOpenAbort?(await dir.close().catch(()=>{}),afterOpenAbort):ok(new NodeDirReader(dir,resolved2,options?.exclude))}catch(error){return err(toFileError(error,resolved2))}}"
+        }
+      ]
+    },
+    {
+      "path": "dist/worker.js",
+      "upstream": "0041b12b059bbe4f105f066516c2130a30574c60d901c298c727e75257034509",
+      "patched": "39a04f834d157581120b7f993378e6d023341c269a2e83faf8ae3800243e9279",
+      "replacements": [
+        {
+          "before": "return kind?ok({name:basename3(path),path,kind,size:stats.size,mtimeMs:stats.mtimeMs}):err(new FileError(\"invalid\",\"Unsupported file type\",path))}",
+          "after": "return kind?ok({name:basename3(path),path,kind,size:stats.size,mtimeMs:stats.mtimeMs,nlink:stats.nlink}):err(new FileError(\"invalid\",\"Unsupported file type\",path))}"
+        },
+        {
+          "before": "NodeDirReader=class{dir;path;done=!1;closed=!1;constructor(dir,path){this.dir=dir,this.path=path}",
+          "after": "NodeDirReader=class{dir;path;exclude;done=!1;closed=!1;constructor(dir,path,exclude=[]){this.dir=dir,this.path=path,this.exclude=new Set(exclude)}"
+        },
+        {
+          "before": "if(entry2===null){this.done=!0;break}let loopAbort=abortResult(context.abortSignal,this.path);",
+          "after": "if(entry2===null){this.done=!0;break}if(this.exclude.has(entry2.name))continue;let loopAbort=abortResult(context.abortSignal,this.path);"
+        },
+        {
+          "before": "async listDir(path,context){let resolved=resolvePath2(this.cwd,path),signal=context.abortSignal,aborted3=abortResult(signal,resolved);if(aborted3)return aborted3;try{let entries2=await readdir4(resolved,{withFileTypes:!0}),infos=[];for(let entry2 of entries2){let loopAbort=abortResult(signal,resolved);if(loopAbort)return loopAbort;let entryPath=resolve4(resolved,entry2.name);try{let info=fileInfoFromStats(entryPath,await lstat2(entryPath));info.ok&&infos.push(info.value)}catch(error){if(isNodeError2(error)&&error.code===\"ENOENT\")continue;return err(toFileError(error,entryPath))}}return ok(infos)}catch(error){return err(toFileError(error,resolved))}}async openDirReader(path,context){let resolved=resolvePath2(this.cwd,path),aborted3=abortResult(context.abortSignal,resolved);if(aborted3)return aborted3;try{let dir=await opendir(resolved),afterOpenAbort=abortResult(context.abortSignal,resolved);return afterOpenAbort?(await dir.close().catch(()=>{}),afterOpenAbort):ok(new NodeDirReader(dir,resolved))}catch(error){return err(toFileError(error,resolved))}}",
+          "after": "async listDir(path,context,options){let resolved=resolvePath2(this.cwd,path),signal=context.abortSignal,aborted3=abortResult(signal,resolved);if(aborted3)return aborted3;try{let entries2=await readdir4(resolved,{withFileTypes:!0}),exclude=new Set(options?.exclude??[]),infos=[];for(let entry2 of entries2){if(exclude.has(entry2.name))continue;let loopAbort=abortResult(signal,resolved);if(loopAbort)return loopAbort;let entryPath=resolve4(resolved,entry2.name);try{let info=fileInfoFromStats(entryPath,await lstat2(entryPath));info.ok&&infos.push(info.value)}catch(error){if(isNodeError2(error)&&error.code===\"ENOENT\")continue;return err(toFileError(error,entryPath))}}return ok(infos)}catch(error){return err(toFileError(error,resolved))}}async openDirReader(path,context,options){let resolved=resolvePath2(this.cwd,path),aborted3=abortResult(context.abortSignal,resolved);if(aborted3)return aborted3;try{let dir=await opendir(resolved),afterOpenAbort=abortResult(context.abortSignal,resolved);return afterOpenAbort?(await dir.close().catch(()=>{}),afterOpenAbort):ok(new NodeDirReader(dir,resolved,options?.exclude))}catch(error){return err(toFileError(error,resolved))}}"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-durable/dist/env/index.d.ts",
+      "upstream": "589bcc69bba53d4fe0e73d0f83c0d2ed90951aac526206f35897eef6bf22df08",
+      "patched": "92d1ec9558755d896342be8032e7f780325903432d47e8be210bedcb73e2c53a"
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-durable/dist/env/node.js",
+      "upstream": "56db636f7864ab8f6039bd004934a795e10b2b424099d67fee3f45d01d90bc20",
+      "patched": "447607fb3cd4ea847465beca482dcf9ec1f84c89276c46b8bec2f32f0515932d"
+    },
+    {
+      "path": "plugins/discovery-policy.ts",
+      "upstream": null,
+      "patched": "5b05dcf53eefc0d22f75b8038350c9374ac6f9dd5a72d902e647e2944170c16b"
+    },
+    {
+      "path": "plugins/files/complete.ts",
+      "upstream": "831a66af8d8468f6fb1aa082ea5b70d487fdd8149158605e84972caf1c916a0b",
+      "patched": "78a31a006bd109b1d54b980fc152c289c4776cc2903e0c148a2ad97b77b052f4"
+    },
+    {
+      "path": "plugins/files/file-expansion.ts",
+      "upstream": "8e2b7aea42dd0bc29a9dbd20141176e575a8fabb8757cad385865e272c106388",
+      "patched": "fb272ed1d12b4d8ad77fab19057634790fc10db509b4c6b8e5a11ee2ff89688f"
+    },
+    {
+      "path": "plugins/files/file-index.ts",
+      "upstream": "aeac1b90a8335c8afdee1513dacb96244c3eda6902c5b75ff381c6a726f80e94",
+      "patched": "c296f2728c522a9daa4ae0818bab71a12ca48c1d932ac1c6bd3828f83a12bd51"
+    },
+    {
+      "path": "plugins/files/folder-listing.ts",
+      "upstream": "93834174dc01ed440e6af9c54873738868c5d37962b3a4013c7cfc7db65b61f9",
+      "patched": "fdfa130b8770b59258c29154afd379b0031ae6d584d8c6f86b8c4658417b5c1e"
+    },
+    {
+      "path": "plugins/files/search.ts",
+      "upstream": "42f199a450ce8f43efccedf8cfec4bb48c926018b5912efe21ed3e08cbc827cd",
+      "patched": "ad137e206a855d410ce005a9f0cbcec4eda7395bda2d3441e93e23268586a2d9"
+    },
+    {
+      "path": "plugins/mcp/file-servers.ts",
+      "upstream": "958651bbb272bd846abc79dbb4002c7d1eb7f9724496c5398eb2dff14130bd3e",
+      "patched": "b64dd0b1c70286e4afd0712ff8e5e9791eaeee2228d8436ca9f3f073ea18e8f3"
+    },
+    {
+      "path": "plugins/mcp/server.ts",
+      "upstream": "990dbff37414035352aaabad0b97b054623fe78767f1f59d2abd435b5eafe99b",
+      "patched": "9e4509f6e99ae567198b189dca8c8babcbfa3e4ca2561c7cdab1c9e4144d932c"
+    },
+    {
+      "path": "plugins/mcp/worker.ts",
+      "upstream": "10e205e8d3432b2d6017796104a9da7d3ca55f9f0058359e70c1f0339a36577f",
+      "patched": "a7c03c7c739057cff92507ec1762e5b6dce5844c473a10fb6dd0444cac32bcbc"
+    },
+    {
+      "path": "plugins/prompt/agents-files-found.ts",
+      "upstream": "4641827e91c955c9a548d2230ac983b758c08b9e1b6a22c2d0b2c1a20bfa63b1",
+      "patched": "c6930fa4f2629325944b4b3f324d62e13bade1b9ffa056e1027e469794a64da3"
+    },
+    {
+      "path": "plugins/prompt/loads.ts",
+      "upstream": "774c45e506a53dcc2f8355ec4de2ee6dbae6d658289f66e71125292c18b0dd6b",
+      "patched": "d052013090ff5da481e578e5ad3c03e7005e1427fc6c5bcc3a7aec83ec9e74d4"
+    },
+    {
+      "path": "plugins/prompt/machine-paths.ts",
+      "upstream": "00e40f23bd48c3a18d1a59452ed773d506eaf921cee228fdd2247594a822ee63",
+      "patched": "3fd5b7aae376f467061235cb0a1ee3124630cf8901ee00a1c9503236d63b8b82"
+    },
+    {
+      "path": "plugins/prompt/project-context.ts",
+      "upstream": "ba8080fd069c069126fcf51382febd7cc1fb756689539ce27d67783df0776aa1",
+      "patched": "c0e8c36fbc204f8be61dd3d0942d01065bf73273c69448ab8cf139574bb8eba4"
+    },
+    {
+      "path": "plugins/prompt/skills-found.ts",
+      "upstream": "6bed7d96f62eb5b9a655d1579e40ed6baaaebc92afc3a6e05ccda69c72735e10",
+      "patched": "4e54e06e25e4885a8c3d220317d87e955b1aa4a41c1a25a4651bf6b0650ec154"
+    },
+    {
+      "path": "plugins/prompt/templates-found.ts",
+      "upstream": "34f5b74f2bfd090715548de2baec935169a6e31f2254af9087d44c80bf637e6b",
+      "patched": "e77751245e1f3710b836eda5c3144e9e435d3bd588a1542ef59adf7e8a2bdfa8"
+    }
+  ]
+}

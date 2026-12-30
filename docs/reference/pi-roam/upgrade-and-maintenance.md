@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | A. Consume the published distribution | [npm](https://www.npmjs.com/package/@earendil-works/pi-roam) supplies the server command and plugin SDK. The [official installer](https://pi.dev/roam/install.sh) has install and upgrade modes. | Stage a fresh application prefix with its compatible Node and dependencies. Check actual declarations and binary support. No source merge. Distribution alone offers no complete profile policy or shell branding. |
 | B. Run a separately managed application | `src/bin.ts` controls instances. `src/api/v1/` and `plugins/*/contract*.ts` support in-process plugins. | Preferred with A. Upgrade host and selected plugin artifacts independently in staging, release them together after tests. Maintain the launcher, own facets and acceptance cases. Keep upstream UI and updater ownership clear. |
-| C. Small upstream or downstream change | The [path audit](storage-and-profile.md#what-escapes-the-server-directory) identifies concrete gaps. No existing full override was found. | Seek upstream support first. If approved, build from a clean upstream checkout with a reviewed discovery-root change. Reapply and inspect the diff on every update. This loses the convenience of the untouched npm executable until upstream ships the change. |
+| C. Reviewed downstream patch on the official release | The [patch directory](../../../patches/pi-roam/1.12.0/README.md) carries a manifest, full changed source files and exact bundle replacements for the policy and picker changes. | Apply it to a separate staged copy with `rill midi patch apply`; the official npm prefix stays unchanged and fails closed on a version or hash mismatch. Each update needs the manifest files, hashes and replacements regenerated and the isolation traces rerun. Remove the patch when a released upstream equivalent passes. |
 | D. Fork or vendor the application | Source available under the [Pi repository license](https://github.com/earendil-works/pi/blob/main/LICENSE). | Complete shell control, plus recurring responsibility for server, clients, migrations, security fixes, release packaging and divergent plugin behavior. No need for this scope has been established. |
 
 A and B answer different questions. A supplies the executable. B defines how Rill uses it. Prefer a dedicated install prefix and an absolute executable path so the operator can switch builds without affecting other global installations. Do not add Roam's server to the existing Rill runtime.
@@ -20,9 +20,9 @@ A and B answer different questions. A supplies the executable. B defines how Ril
 - The [npm registry record for the inspected release](https://registry.npmjs.org/@earendil-works%2Fpi-roam/1.12.0) identifies a tarball and integrity digest. It supplied no `gitHead` in the metadata examined. Record the archive identity separately from the Git tag. The [main versus release comparison](public-interfaces.md#release-versus-main) shows why.
 - The Pi repository carries MIT terms. Preserve applicable notices if redistributing. The inspected Roam registry record omitted a license field. Six plugin checkouts include their own LICENSE files and declare MIT. Approvals had neither a top-level license file nor an explicit package license in this checkout. Resolve permission before distributing it. Review native assets, browsers, images and trademarks independently. Prefer installing directly from upstream. Plugin code and install steps are trusted executable inputs.
 
-## Release procedure for a future deployment
+## Release procedure
 
-These are future operator steps. No command below was run against a Rill instance in this study.
+Use these operator steps for an independent release or patch update.
 
 ```mermaid
 flowchart TD
@@ -65,7 +65,7 @@ Run the CLI under the intended Node executable on PATH. The published bin starts
 "$NEW" plugin check "$PLUGIN" --json
 ```
 
-`plugin check` is offline and accepts no `--dir` (`src/bin.ts` `pluginVerb`). Repeat it for each selected checkout. Compare the candidate's `exports` with the actual files, repeat the [named-import audit](plugins-and-skills.md#what-the-release-declarations-establish), then type-check the plugins against its actual declarations and run their own tests. Check the peer ranges, manifest requirements, stored schema changes and any downstream patch. Inspect the effective discovery policy before opening projects. Missing symbols, unexpected plugins or forbidden paths reject the build.
+`plugin check` is offline and accepts no `--dir` (`src/bin.ts` `pluginVerb`). Repeat it for each selected checkout. Compare the candidate's `exports` with the actual files, repeat the [named-import audit](plugins-and-skills.md#what-the-release-declarations-establish), then type-check the plugins against its actual declarations and run their own tests. Check the peer ranges, manifest requirements, stored schema changes and any downstream patch. For a Pi Roam release, update the repository patch directory to the candidate version, regenerate every upstream and patched hash and exact bundle replacement from that candidate, and run `rill midi patch apply` and `rill midi patch status` in a disposable home. Run the unit tests and the isolated project-access traces; a missing file, changed upstream hash, replacement that does not match once or a `.pi` access rejects the build. Inspect the effective discovery policy before opening projects. Missing symbols, unexpected plugins or forbidden paths reject the build.
 
 ### 3. Rehearse in isolation
 
@@ -87,7 +87,7 @@ Use a previous-release fixture with a saved conversation, dormant worker, cancel
 
 Pause new requests, timers and outbound effects. Record any uncertain tool actions and wait for active work to settle. Confirm the backup target is current. Stop the old process with `"$OLD" stop --dir "$D"` and verify workers and supervisor are gone. For an externally supervised foreground service, stop automatic restarts first. Keep an immutable, consistent snapshot of the whole stopped profile including SQLite sidecars, plugin sources, configuration, Rill knowledge and external assets in scope. Verify separate access to the matching vault key. Do not depend on a continuously synchronized backup for a point-in-time rollback.
 
-Switch the service to the tested prefix and plugin set while stopped. Start only that build on the original profile with deliveries blocked. Repeat status, config, source, migration and access checks. Check restored credentials using a controlled operation. Confirm the chosen primary session, permissions and due work before enabling traffic. Reconcile pending effects and resume schedules once. Record the release outcome.
+Switch the service to the tested prefix and plugin set while stopped. If the staged patched copy belongs to the previous release, replace it with the new verified patch stage using `rill midi patch apply` after the new official prefix is installed; never edit the installed package. Start only that build on the original profile with deliveries blocked. Repeat status, config, source, migration and access checks. Check restored credentials using a controlled operation. Confirm the chosen primary session, permissions and due work before enabling traffic. Reconcile pending effects and resume schedules once. Record the release outcome.
 
 ### 5. Recover on failure
 
@@ -101,7 +101,7 @@ Stop the candidate, preserve the failed state and block all writers. Restore the
 | --- | --- |
 | `package.json`, `src/{bin,files,install,daemons}.ts`, `packages/env/src/paths.ts` | Launcher, release metadata and forbidden-path tests |
 | `src/api/v1/`, `plugins/{sessions,harness,providers}/contract*.ts`, Durable hooks | Rill plugin imports, role checks, input correlation, prompt and evidence |
-| `plugins/{prompt,mcp}/`, Pi Env agent state and plugin-specific paths | Discovery policy and any remaining downstream changes |
+| `plugins/{prompt,mcp,files}/`, `dist/{main,worker}.js`, Pi Durable `dist/env/node.js`, Pi Env agent state and plugin-specific paths | Review and regenerate the [patch manifest](../../../patches/pi-roam/1.12.0/README.md), replacements and hashes; rerun patch tests and isolation traces; reject an incompatible release until the patch is updated |
 | `plugins/{transcript,coding,chrome}/`, `docs/ui-extension-points.md` | Optional UI contributions, mobile layout and accessibility |
 | `src/plugin-sources/`, `plugins/{backup,secrets}/`, `packages/chord/src/store/` | Reproducible plugin recovery, schema and key restoration tests |
 
