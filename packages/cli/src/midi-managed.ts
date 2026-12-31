@@ -8,7 +8,7 @@ export const MIGRATED_LEGACY_REGISTRY_FILE = ".rill-managed-plugins.migrated.jso
 type LegacyRecord = { id?: unknown; link?: unknown; source?: unknown; request?: unknown; pluginName?: unknown; version?: unknown };
 
 /**
- * The old Rill-managed registry described Coordinator before Roam owned plugin sources. Once every recorded
+ * The old Rill-managed registry existed before Roam owned plugin sources. Once every recorded
  * source link exists in Roam's native plugin-sources directory, keep the file as migration evidence and stop
  * treating it as control state. A profile without native links keeps the old file untouched.
  */
@@ -88,7 +88,17 @@ export function readPluginSourceLinks(data: string): PluginSourceLink[] {
 
 function pluginNamesIn(packageDir: string): string[] {
   const names: string[] = [];
-  const visit = (dir: string, depth: number) => {
+  const addManifest = (path: string) => {
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.isSymbolicLink()) return;
+    try {
+      const parsed = JSON.parse(readFileSync(path, "utf8")) as { name?: unknown };
+      if (typeof parsed.name === "string" && parsed.name && !names.includes(parsed.name)) names.push(parsed.name);
+    } catch {
+      // Native plugin loading reports malformed manifests after startup.
+    }
+  };
+  const view = (dir: string, depth: number) => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -100,17 +110,29 @@ function pluginNamesIn(packageDir: string): string[] {
       const path = join(dir, entry.name);
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
-        if (depth < 3) visit(path, depth + 1);
+        if (depth < 3) view(path, depth + 1);
         continue;
       }
       if (entry.name !== "plugin.json" || !entry.isFile()) continue;
-      try {
-        const parsed = JSON.parse(readFileSync(path, "utf8")) as { name?: unknown };
-        if (typeof parsed.name === "string" && parsed.name && !names.includes(parsed.name)) names.push(parsed.name);
-      } catch {
-        // Native plugin loading reports malformed manifests after startup.
-      }
+      addManifest(path);
     }
+  };
+  const visit = (dir: string, depth: number) => {
+    try {
+      const parsed = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { chord?: { plugins?: unknown } };
+      if (Array.isArray(parsed.chord?.plugins)) {
+        for (const entry of parsed.chord.plugins) {
+          if (typeof entry !== "string" || entry === "" || entry.includes("\0")) continue;
+          const target = resolve(dir, entry);
+          const rel = relative(packageDir, target);
+          if (rel.startsWith("..") || rel.startsWith(sep) || rel.startsWith("/")) continue;
+          addManifest(join(target, "plugin.json"));
+        }
+      }
+    } catch {
+      // A package without a readable package.json falls back to plugin.json scanning.
+    }
+    view(dir, depth);
   };
   visit(packageDir, 0);
   return names;

@@ -170,6 +170,32 @@ test("profile validation accepts native plugin links and package-manager links w
   checkTree(layout.data, { profileData: true });
 });
 
+test("installed plugin sources read native package chord.plugins manifests", t => {
+  const base = mkdtempSync(join(tmpdir(), "rill-native-package-"));
+  chmodSync(base, 0o700);
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const data = join(base, "roam");
+  privateDir(data);
+  privateDir(join(data, "plugin-sources"));
+  privateDir(join(data, "plugin-copies"));
+  const packageDir = join(data, "plugin-copies/npm-package/package");
+  privateDir(join(packageDir, "dist/pc/example"));
+  writePrivate(join(packageDir, "package.json"), JSON.stringify({
+    name: "example-package",
+    version: "1.0.0",
+    chord: { plugins: ["dist/pc/example", "../outside"] },
+  }) + "\n");
+  writePrivate(join(packageDir, "dist/pc/example/plugin.json"), JSON.stringify({
+    name: "example.native",
+    version: "1.0.0",
+  }) + "\n");
+  writePrivate(join(data, "plugin-copies/npm-package/outside/plugin.json"), JSON.stringify({ name: "example.outside" }) + "\n");
+  symlinkSync(packageDir, join(data, "plugin-sources/npm-example"));
+  const sources = readInstalledPluginSources(data);
+  assert.equal(sources.length, 1);
+  assert.deepEqual(sources[0].pluginNames, ["example.native"]);
+});
+
 test("legacy managed plugin registry migrates only when native source links exist", t => {
   const layout = makeNativeProfile();
   t.after(() => rmSync(layout.base, { recursive: true, force: true }));

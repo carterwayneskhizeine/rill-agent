@@ -285,25 +285,15 @@ function writeOfficialPackage(root: string, version: string, options: {
     writeFile(root, `dist/src/api/v1/${path}.js`, "export {};\n");
   }
   writeFile(root, "dist/src/api/v1/index.d.ts", `export type SessionId = string;
-export type ViewId = string;
-export type WorkspaceId = string;
-export type RequestView = any;
-export type RolePlaceRow = any;
-export type ThingId = any;
 export const SessionId: any;
 export const nul: any;
-export const PI_WORKSPACE: any;
-export const RolePlaces: any;
-export const RequestInbox: any;
-export const sessionOf: any;
-export const uuidv7: any;
 export function union(values: any[]): any;
-export function plugin(name: string): { preference<T = any>(name: string, options: any): any; id(short: string): string; app(short: string): any; messages(catalog: any): { message(key: string): any } };
+export function plugin(name: string): { preference<T = any>(name: string, options: any): any; id(short: string): string };
 export function defineFacet(fn: (host: any, self: any) => any): any;
 `);
   writeFile(root, "dist/src/api/v1/server.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\n");
   writeFile(root, "dist/src/api/v1/worker.d.ts", "export function defineExtension(value: any): any;\nexport function section(name: string, fn: (context: any) => any): any;\nexport function wrapSection(name: string, fn: (base: any) => { render: (input: any, context: any) => any }): any;\n");
-  writeFile(root, "dist/src/api/v1/web.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\nexport const Apps: any;\nexport const ErrorLine: any;\nexport const PageConnection: any;\nexport const RequestCard: any;\nexport function appView(self: any, app: any): void;\nexport function homePath(pieces: readonly string[], app?: any): string;\nexport function useAction(of?: any): { run(fn: (ctx: any) => any): Promise<any>; overlap(fn: (ctx: any) => any): Promise<any>; pending: boolean; error: any };\nexport function useHeld(contract: any, params?: any, read?: readonly string[]): any;\nexport function useLinkHref(): (path: string) => string;\nexport function useLinks(): { href(options: any, to?: any): string };\nexport function useRegistry(token: any): any;\nexport type WorkspaceChildRow = { kind: string; name: string; workspace: any; presence: { kind: string; touchedAt: number; access: { private: boolean }; summary: any } };\nexport function useWorkspace(workspace?: any, read?: readonly string[]): { kind: string; error?: string; why?: string; held: { data: { info: { name: string }; activity: { summary: any; touchedAt: number }; children: { rows: WorkspaceChildRow[] } } } };\n");
+  writeFile(root, "dist/src/api/v1/web.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\nexport const ErrorLine: any;\nexport function useAction(of?: any): { run(fn: (ctx: any) => any): Promise<any>; pending: boolean; error: any };\nexport function useLinks(): { href(options: any, to?: any): string };\n");
   for (const path of ["web-kit", "testing", "testing-component", "testing-register"]) {
     writeFile(root, `dist/src/api/v1/${path}.d.ts`, "export {};\n");
   }
@@ -332,7 +322,6 @@ export function defineFacet(fn: (host: any, self: any) => any): any;
     harness: ["contract.ts", "contract.worker.ts"],
     coding: ["contract.ts", "contract.web.ts"],
     transcript: ["contract.ts", "contract.web.ts"],
-    sessions: ["contract.ts"],
   };
   for (const [plugin, files] of Object.entries(contracts)) {
     for (const name of files) {
@@ -346,7 +335,6 @@ export function defineFacet(fn: (host: any, self: any) => any): any;
       if (plugin === "harness" && facet === "worker") declaration = "export const HarnessPlugins: any;\n";
       if (plugin === "coding" && facet === "web") declaration = "export const CodingRailSections: any;\n";
       if (plugin === "transcript" && facet === "web") declaration = "export type ComposerButtonProps = { where: { session?: any } };\nexport function composerPart(self: any, part: any): any;\n";
-      if (plugin === "sessions" && facet === "") declaration = "export const AgentConversation: any;\nexport const ROOT_MAIN: any;\nexport const SessionWorkspace: any;\n";
       writeFile(root, `${base}.d.ts`, declaration);
     }
   }
@@ -354,8 +342,8 @@ export function defineFacet(fn: (host: any, self: any) => any): any;
     name: "@earendil-works/elanor-react", version: "0.1.0", type: "module",
     exports: { ".": { types: "./index.d.ts", default: "./index.js" } },
   }));
-  writeFile(root, "node_modules/@earendil-works/elanor-react/index.d.ts", "export const ButtonLink: any;\nexport const IconButton: any;\nexport const Tooltip: { Root: any; Trigger: any; Portal: any; Positioner: any; Popup: any };\n");
-  writeFile(root, "node_modules/@earendil-works/elanor-react/index.js", "export const ButtonLink = () => null;\nexport const IconButton = () => null;\nexport const Tooltip = {};\n");
+  writeFile(root, "node_modules/@earendil-works/elanor-react/index.d.ts", "export const IconButton: any;\nexport const Tooltip: { Root: any; Trigger: any; Portal: any; Positioner: any; Popup: any };\n");
+  writeFile(root, "node_modules/@earendil-works/elanor-react/index.js", "export const IconButton = () => null;\nexport const Tooltip = {};\n");
   writeFile(root, "node_modules/react/package.json", JSON.stringify({
     name: "react", version: "19.0.0", type: "module",
     exports: { ".": { types: "./index.d.ts", default: "./index.js" }, "./jsx-runtime": { types: "./jsx-runtime.d.ts", default: "./jsx-runtime.js" } },
@@ -371,7 +359,6 @@ export function useEffect(effect: () => void | (() => void), deps?: readonly unk
   export interface IntrinsicAttributes { key?: any; }
   export interface ElementChildrenAttribute { children: Record<string, never>; }
   export interface IntrinsicElements {
-    textarea: { onChange?: (event: { target: { value: string } }) => void; [key: string]: any };
     [name: string]: any;
   }
 }

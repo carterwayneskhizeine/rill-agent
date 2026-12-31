@@ -310,6 +310,10 @@ test("Midi forwards arbitrary native plugin commands and keeps a separate entry 
   assert.deepEqual(JSON.parse(install.stdout).args, ["apply", "--dir", data]);
   assert.equal(JSON.parse(readFileSync(join(folder, "plugin.json"), "utf8")).name, "rill.midi");
   assert.match(readFileSync(join(folder, "logo.ts"), "utf8"), /data:image\/png;base64,/);
+  for (const name of ["coordinator.ts", "activity.ts", "activity-view.tsx", "messages.ts"]) {
+    assert.equal(existsSync(join(folder, name)), false);
+  }
+  assert.doesNotMatch(readFileSync(join(folder, "web.tsx"), "utf8"), /Coordinator|data-midi-activity|data-midi-coordinator/);
   writeFileSync(join(folder, "identity.ts"), "old");
   assert.equal(run("rill", "update").status, 0);
   assert.equal(readFileSync(join(folder, "identity.ts"), "utf8"), readFileSync("packages/midi/identity.ts", "utf8"));

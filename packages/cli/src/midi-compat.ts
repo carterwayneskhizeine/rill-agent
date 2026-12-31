@@ -482,7 +482,7 @@ export function stagePluginRepository(target: string, candidatePackageRoot: stri
   writeFileSync(join(target, "tsconfig.json"), JSON.stringify({
     extends: `${ROAM_PACKAGE}/tsconfig.plugin.json`,
     compilerOptions: { skipLibCheck: true },
-    files: ["plugin.ts", "contract.ts", "coordinator.ts", "activity.ts", "activity-view.tsx", "messages.ts", "server.ts", "worker.ts", "prompt.ts", "identity.ts", "web.tsx", "logo.ts"],
+    files: ["plugin.ts", "contract.ts", "server.ts", "worker.ts", "prompt.ts", "identity.ts", "web.tsx", "logo.ts"],
     include: [],
   }, null, 2) + "\n");
   mkdirSync(join(target, "node_modules/@earendil-works"), { recursive: true });
