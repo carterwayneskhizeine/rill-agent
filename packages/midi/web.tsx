@@ -14,6 +14,7 @@ function Shortcut() {
   return <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 8 }}>
     <img alt="" src={logo} width={24} height={24} />
     <strong>Midi Rill</strong>
+    <details><summary>Memory</summary>Personal memory is disabled until Roam can prevent request replay. No sources can be connected.</details>
     {session && <a style={{ color: "inherit", marginLeft: "auto" }} href={links.href({ kind: "workspace", workspace: session })}>Main chat</a>}
   </div>;
 }

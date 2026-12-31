@@ -4,6 +4,8 @@ This guide documents Rill CLI and its saved records. The [global terminal comman
 
 ## Midi Rill
 
+The Memory notice explains why personal recall is unavailable. Midi offers no source connection or memory commands. The [offline store](reference/long-term-memory/evaluation.md#offline-store) is outside the installed plugin and the Roam backup.
+
 Install the [official npm application](https://www.npmjs.com/package/@earendil-works/pi-roam) separately on Linux. Check the current Node requirement before installing. The [installation check](evaluation.md#midi-rill-installation) records the tested release.
 
 ```sh

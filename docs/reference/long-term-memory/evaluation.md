@@ -72,3 +72,13 @@ Run [Phase 4 scenarios 1 and 2](../../phase.md#personal-assistant-acceptance-sce
 | Restore an export without the original provider, then switch providers in Midi | Verify real answers and sources, missing linked files, grant renewal and the absence of old permissions. Deny personal reads from a shared session, subagent and unauthorized client. |
 
 Compare core-only, tool-only, automatic and combined retrieval on identical turns. Log supported answers, false claims, abstentions, missed evidence, irrelevant opens, unauthorized disclosures, model and tool calls, cache usage, tokens, latency and index maintenance cost. Separate model errors from search errors. No live provider, full candidate deployment, embedding comparison, end-to-end export, Roam restart or production test was run in this study.
+
+## Offline store
+
+Run `node --test packages/cli/test/memory.test.ts` with synthetic records. The [offline module](../../../packages/midi/memory.ts) uses Chord's Node SQLite adapter directly. The plugin bundle excludes the module. The test opens private temporary directories and checks scoped lookup, current and historical amounts, Chinese substrings, stale edits, independent imports, linked originals, exclusions and restore. An additional check inspects the plugin entry points for accidental registration.
+
+The catalog points to the active Markdown file for each note, plan or preference. Corrections allocate new files to avoid overwriting external edits. Forgetting removes the active row and keeps an ID and version. Inactive files, interrupted writes, original sources and earlier exports may still contain text. The store never scans for files to reactivate. Safe cleanup, rename reconciliation, source grants and prevention of deliberate reimport under a new ID remain open.
+
+Snapshots omit linked bodies and contain no access grants. Restore needs a separately trusted current snapshot to reject obsolete versions. The test supplies that snapshot directly. Production recovery still needs a durable independent record of removals and a way to verify freshness. Do not use this module for real data.
+
+The [request restriction](integration-design.md#edits-deletion-and-recovery) blocks live acceptance. The offline tests measure neither model recall nor provider traffic. Web management, authenticated access, natural-language tools, session recovery and provider switching remain unverified.
