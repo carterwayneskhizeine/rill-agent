@@ -96,6 +96,17 @@ These notes come from the same earlier research project, which designed a platfo
 | [OpenMausBot](openmausbot/README.md) | [Source](https://github.com/milind-soni/OpenMausBot) | 2026-11-27 | ACP client, approval plugin, and client tests. |
 | [PiBot](pibot/README.md) | [Source](https://github.com/w01fb0ss/PiBot) | 2026-11-28 | Contract packages and import boundaries. |
 
+## Long-term memory
+
+The [Phase 4 study](long-term-memory/README.md) compares [packages and public interfaces](long-term-memory/options.md), proposes a [Midi integration](long-term-memory/integration-design.md) and reports a [synthetic retrieval trial](long-term-memory/evaluation.md). The following sources were read on 2026-12-31. The package comparison links each inspected distribution.
+
+| Area | Public sources |
+|---|---|
+| Host and storage | [Pi Roam](https://github.com/earendil-works/pi/tree/main/apps/roam), [Durable](https://github.com/earendil-works/pi/tree/main/packages/durable), [Chord](https://github.com/earendil-works/pi/tree/main/packages/chord), [Node SQLite](https://nodejs.org/api/sqlite.html), [SQLite FTS5](https://www.sqlite.org/fts5.html) |
+| Personal assistants | [Hermes](https://github.com/NousResearch/hermes-agent), [OpenClaw](https://github.com/openclaw/openclaw), [Letta Code](https://github.com/letta-ai/letta-code), [Batty](https://github.com/jeffton/batty), [Mira](https://github.com/contrueCT/mira) |
+| Libraries and services | [Letta Agent SDK](https://github.com/letta-ai/letta-agent-sdk), [Mem0](https://github.com/mem0ai/mem0), [Hindsight](https://github.com/hindsightai/hindsight), [AgentMemory](https://www.npmjs.com/package/@agentmemory/agentmemory) |
+| Plugin discovery | [Roam plugin registry search](https://www.npmjs.com/search?q=keywords%3Api-roam-plugin), [Roam memory search](https://www.npmjs.com/search?q=pi-roam%20memory), [Pi Hermes Memory](https://www.npmjs.com/package/pi-hermes-memory) |
+
 ## Memory benchmarks
 
 | Notes | Public source | Read | What to test |
