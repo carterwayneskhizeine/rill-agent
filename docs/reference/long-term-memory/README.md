@@ -6,7 +6,7 @@ Research for [Phase 4, Step 1.2](../../phase.md#phase-4--personal-memory-and-lea
 
 - [Options and upstream evidence](options.md) compares native storage, existing memory systems and the selected combination.
 - [Integration design](integration-design.md) traces authorization, retrieval, corrections, deletion, recovery and future CLI access.
-- [Evaluation](evaluation.md) reports the isolated experiments, synthetic acceptance and the checks still needed in a real conversation.
+- [Evaluation](evaluation.md) reports the isolated experiments, synthetic acceptance, a small owner-approved real-data acceptance and the checks still needed in a real conversation.
 
 ## Why this combination
 
@@ -18,9 +18,9 @@ In the [13 synthetic queries](evaluation.md#retrieval-results), scoped substring
 
 The [record types](integration-design.md#one-authority-per-record) determine which source owns each value. The Midi server and worker use the public Roam interfaces with the independent store in route C. Direct lookup and substring search come first. Indexes and embeddings depend on measured misses.
 
-Sources and grants start empty. The owner selects read-only files or explicitly imports passages. Only approved private sessions and providers receive personal evidence. Only preferences the owner approves for recurring use enter the core. The [withdrawal rules](../../behavior.md#memory-and-preferences) distinguish live evidence from existing conversations. Synthetic acceptance precedes any use of real material.
+Sources and grants start empty. The owner selects read-only files or explicitly imports passages. Only approved private sessions and providers receive personal evidence. Only preferences the owner approves for recurring use enter the core. The [withdrawal rules](../../behavior.md#memory-and-preferences) distinguish live evidence from existing conversations. Synthetic acceptance precedes any use of real material; the first small owner-approved real-data acceptance is recorded in the [evaluation](evaluation.md#real-data-acceptance).
 
-The [assistant behavior](../../behavior.md#memory-and-preferences), [architecture](../../architecture.md#memory-architecture) and [integration design](integration-design.md) describe Step 1.2b. The [synthetic acceptance](evaluation.md#synthetic-acceptance) passed; acceptance with owner-approved local material remains separate. Automatic learning, scheduled review, proactive work and cross-client delivery remain later steps.
+The [assistant behavior](../../behavior.md#memory-and-preferences), [architecture](../../architecture.md#memory-architecture) and [integration design](integration-design.md) describe Step 1.2b. The [synthetic acceptance](evaluation.md#synthetic-acceptance) and the small [real-data acceptance](evaluation.md#real-data-acceptance) passed. Automatic learning, scheduled review, proactive work and cross-client delivery remain later steps.
 
 ## Evidence and scope
 

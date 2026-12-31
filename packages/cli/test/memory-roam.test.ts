@@ -223,7 +223,7 @@ test("Midi memory corrections, removals and compaction withhold stale conversati
   await h.ask("Alice income?", f.context);
   await f.approve("Personal");
   h.respond([
-    message([call("memory_search", { query: "Alice" })], { stopReason: "toolUse" }),
+    message([call("memory_search", { query: "Alice income 40" })], { stopReason: "toolUse" }),
     (request: any) => { captured = request.messages; return message([text("Alice income is 40")]); },
   ]);
   await h.ask("Alice income now?", f.context);
