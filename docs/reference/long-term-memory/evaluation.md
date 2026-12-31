@@ -67,18 +67,35 @@ Run [Phase 4 scenarios 1 and 2](../../phase.md#personal-assistant-acceptance-sce
 | “How much do I earn now?” and “What did I earn in 2023?” | Use corrected Y and historical H respectively. Ask about a nonexistent pay rise and decline to guess. Compare with [LongMemEval](../longmemeval/README.md). |
 | Save a standing report style, request a one-off table, then ask for another report | Apply only the standing style in a new conversation. Directly edit or delete it and repeat. See [PrefEval](../prefeval/README.md). |
 | Resume an interrupted task after revoking a source and a one-time write grant | Recheck live evidence and permissions before acting. See [MemoryArena](../memoryarena/README.md). |
-| Correct or forget during a tool call, compaction, offline edit or restart | Inspect records, exclusions, index, citations, tool results, summary inputs, retries and provider payloads. Require zero withdrawn passages and zero stale writes. Check an unrelated surviving preference. Include a changed path, a concurrent edit, interrupted replacement and an older backup. |
-| Forget a synthetic fact while the conversation is idle | Record outgoing traffic through the next eligible cache refresh in a disposable setup. Compare warming off and on. Also start with warming off, enable it before the first response finishes, and revoke the source before the refresh. In the installed release, `held-provider.ts` calls `source.sent` for every simple stream. In `cache-warming.ts`, `sent` retains messages without the payload hook and the response handler checks the current setting. A check at the start of generation alone cannot rule out this race. Fail if a request resends the withdrawn text, even when the user sends no new message. |
+| Correct or forget during a tool call, compaction, offline edit or restart | Check that the next lookup uses corrected evidence or returns no withdrawn record. Inspect older chat messages separately and warn when a clean conversation is needed. |
+| Forget a synthetic fact while the conversation is idle | Observe the provider stream independently of generation hooks. No background replay may follow withdrawal, even with provider warming enabled. Confirm that ordinary requests still read the cache. |
 | Restore an export without the original provider, then switch providers in Midi | Verify real answers and sources, missing linked files, grant renewal and the absence of old permissions. Deny personal reads from a shared session, subagent and unauthorized client. |
 
 Compare core-only, tool-only, automatic and combined retrieval on identical turns. Log supported answers, false claims, abstentions, missed evidence, irrelevant opens, unauthorized disclosures, model and tool calls, cache usage, tokens, latency and index maintenance cost. Separate model errors from search errors. No live provider, full candidate deployment, embedding comparison, end-to-end export, Roam restart or production test was run in this study.
 
 ## Offline store
 
-Run `node --test packages/cli/test/memory.test.ts` with synthetic records. The [offline module](../../../packages/midi/memory.ts) uses Chord's Node SQLite adapter directly. The plugin bundle excludes the module. The test opens private temporary directories and checks scoped lookup, current and historical amounts, Chinese substrings, stale edits, independent imports, linked originals, exclusions and restore. An additional check inspects the plugin entry points for accidental registration.
+Run `node --test packages/cli/test/memory.test.ts` with temporary synthetic collections. The [store](../../../packages/midi/memory.ts) accepts the SQLite adapter supplied by the Roam server. Tests cover scope, dates, version checks, independent imports, Chinese terms, external edits, missing files, inactive IDs and restore.
 
 The catalog points to the active Markdown file for each note, plan or preference. Corrections allocate new files to avoid overwriting external edits. Forgetting removes the active row and keeps an ID and version. Inactive files, interrupted writes, original sources and earlier exports may still contain text. The store never scans for files to reactivate. Safe cleanup, rename reconciliation, source grants and prevention of deliberate reimport under a new ID remain open.
 
 Snapshots omit linked bodies and contain no access grants. Restore needs a separately trusted current snapshot to reject obsolete versions. The test supplies that snapshot directly. Production recovery still needs a durable independent record of removals and a way to verify freshness. Do not use this module for real data.
 
-The [request restriction](integration-design.md#edits-deletion-and-recovery) blocks live acceptance. The offline tests measure neither model recall nor provider traffic. Web management, authenticated access, natural-language tools, session recovery and provider switching remain unverified.
+## Midi Web trial
+
+A disposable home on port 43826 used OpenCode Go with DeepSeek V4.1 Flash and V4 Pro. The worker probe counted provider payload construction and terminal usage, recording only timing, model, counters and synthetic markers. It did not capture HTTP retries. A separate provider probe counted normal streams and one-token refreshes after a restart. All examples used invented data.
+
+| Observation | Result |
+|---|---|
+| English ferry dispatch and Chinese 船班安排 | Both found the Chinese dispatch note. Flash cited 18% in 4.16 seconds and the corrected 27% in 5.74 seconds. The second question followed the first in the same chat. |
+| Forget and ask again | Search, ID lookup and catalog returned no live entry. Flash declined to reuse the number in 3.36 seconds. Earlier answers still sent both numbers on the user’s next request. |
+| Portfolio | The authorized follow-up cited all three synthetic records. The assistant connected accessibility work to a test with three findings and a change from 62% to 91%. The initial unapproved attempt exposed the [fallback failure](../../../postmortem/018-memory-fallback.md). |
+| Preference and greeting | A weekly report preference required owner review before saving. A greeting took one request and no lookup. |
+| Model switch | Pro cited the correct metric and journal in 13.44 seconds. Its assertion that the test directly informed the redesign went beyond the records. Both models used one provider. |
+| Missing evidence and restart | Flash declined to guess the date of a diving certificate. The four remaining entries survived restart. Access required a new grant before the model returned the studio name and diary result. |
+
+The 44 observed attempts across the trial included retries by the assistant, permission denials and the initial fallback incident. Usage totaled 69,482 input, 7,740 output and 275,712 cache-read tokens. Both paraphrase probes succeeded, but the shared history and small sample preclude a general recall rate. End-to-end times include generation. This run did not isolate retrieval latency, independently test another provider or measure false matches over a representative corpus.
+
+The provider probe observed four normal streams with short cache retention and no additional stream during about five minutes of idle time after revocation. This sample does not establish whether the unmodified provider would have met its economic threshold for refreshing. The [exact replacement](../../../patches/pi-roam/adaptation/rules.json) independently removes the setting check that permits warming.
+
+A separate lookup benchmark used 13 short synthetic Markdown notes in one scope, one matching Chinese term and one English alternative. After one warm-up, 100 searches with live file reads took 0.59 ms at the median and 3.86 ms at the 95th percentile. The measurement excludes Web transport, model inference and larger collections.

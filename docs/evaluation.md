@@ -291,7 +291,7 @@ A mock-up demonstrates an interaction, not an implemented capability. A successf
 
 ## Memory retrieval
 
-Run the [offline store checks](reference/long-term-memory/evaluation.md#offline-store) before testing model requests. A local lookup cannot establish that a provider received only authorized evidence.
+Run the [offline store checks](reference/long-term-memory/evaluation.md#offline-store) before testing model requests. The [Midi Web trial](reference/long-term-memory/evaluation.md#midi-web-trial) separates active evidence from old replies and checks provider dispatches after revocation.
 
 These checks apply to [Phase 4](phase.md#phase-4--personal-memory-and-learning). Use a fixed sample knowledge base with dated facts, changed preferences, similar project names, relevant past experiences, and unrelated private records. Include Chinese and mixed-language names, paraphrases, exact dates and identifiers, and questions for which the archive has no answer. Label the expected sources and allowed scope before running the queries.
 

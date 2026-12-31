@@ -1,22 +1,123 @@
 import { IconButton, Tooltip } from "@earendil-works/elanor-react";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
-import { ErrorLine, useAction, useLinks } from "@earendil-works/pi-roam/v1/web";
+import { ErrorLine, useAction, useHeld, useLinks } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { primary } from "./contract.ts";
+import { useState } from "react";
+import type { Entry } from "./memory.ts";
+import { type Grant, memory, permissions, primary } from "./contract.ts";
 import { midi } from "./plugin.ts";
 import { logo } from "./logo.ts";
+
+type Kind = "note" | "fact" | "plan" | "event" | "preference";
+type Operation = "list" | "save" | "correct" | "forget" | "link" | "import" | "export";
+
+function MemoryPanel() {
+  const hold = useHeld(memory, {}, []);
+  const access = useHeld(permissions, {}, []);
+  const [grants, setGrants] = useState<[string, Grant][]>([]);
+  function change(key: string, actionName: "allow" | "remove" | "core" | "dismiss", row?: Entry) {
+    if (access.kind !== "ready") return;
+    action.run(async ctx => setGrants(JSON.parse(await access.held.plain.access({ action: actionName, key, scope, id: row?.id ?? "", revision: row?.revision ?? "" }, ctx))));
+  }
+  const action = useAction();
+  const [rows, setRows] = useState<Entry[]>([]);
+  const [scope, setScope] = useState("Personal");
+  const [kind, setKind] = useState<Kind>("note");
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [text, setText] = useState("");
+  const [editing, setEditing] = useState<Entry | null>(null);
+  function run(operation: Operation, entry?: Entry) {
+    action.run(async ctx => {
+      if (hold.kind !== "ready") return;
+      if (access.kind === "ready") setGrants(JSON.parse(await access.held.plain.access({ action: "list", key: "", scope: "", id: "", revision: "" }, ctx)));
+      const ref = hold.held.plain;
+      const result = await ref.manage({ action: operation, kind, scope, date, text,
+        id: entry?.id ?? "", revision: entry?.revision ?? "", version: String(entry?.version ?? 0) }, ctx);
+      if (operation === "export") {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([result], { type: "application/json" }));
+        link.download = "memory.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        return;
+      }
+      setRows(JSON.parse(result));
+      if (operation !== "list") setGrants([]);
+      setEditing(null);
+      setText("");
+    });
+  }
+  if (hold.kind !== "ready") return null;
+  return <details style={{ width: "100%", overflowWrap: "anywhere" }} onToggle={event => {
+    if (event.currentTarget.open) run("list");
+    else { setRows([]); setText(""); setEditing(null); }
+  }}>
+    <summary>Memory</summary>
+    <p>Owner only. Chat access requires approval. Start a fresh chat after a correction or removal. Forgetting removes active records. Original files, chats, backups and past provider requests may remain.</p>
+    <fieldset disabled={action.pending} style={{ display: "grid", gap: 6, minWidth: 0 }}>
+      {!editing && <>
+        <input aria-label="Scope" value={scope} onChange={e => setScope(e.target.value)} />
+        <input aria-label="Date" type="date" value={date} onChange={e => setDate(e.target.value)} />
+        <select aria-label="Kind" value={kind} onChange={e => setKind(e.target.value as Kind)}>
+          {["note","fact","plan","event","preference"].map(k => <option key={k}>{k}</option>)}
+        </select>
+      </>}
+      <textarea aria-label="Memory text or Markdown path" placeholder="Text or absolute .md path" value={text} onChange={e => setText(e.target.value)} />
+      {editing ? <>
+        <button onClick={() => run("correct", editing)}>Save correction as local record</button>
+        <button onClick={() => { setEditing(null); setText(""); }}>Cancel</button>
+      </> : <>
+        <button onClick={() => run("save")}>Save text</button>
+        <button onClick={() => run("link")}>Authorize read-only file</button>
+        <button onClick={() => run("import")}>Import file copy</button>
+        <button onClick={() => run("export")}>Export local records</button>
+        <button onClick={() => run("list")}>Refresh</button>
+      </>}
+      {grants.map(([key, grant]) => <div key={key}>
+        <p>Session {grant.session} · Provider {grant.provider} · {grant.scope || "No access"}</p>
+        <button onClick={() => change(key, "allow")}>Allow {scope}</button>
+        <button onClick={() => change(key, "remove")}>Revoke</button>
+        {grant.core && <button onClick={() => change(key, "core")}>Stop including preference</button>}
+        {rows.filter(row => row.kind === "preference" && row.scope === grant.scope && new TextEncoder().encode(row.text).length <= 256).map(row =>
+          <button key={row.id} onClick={() => change(key, "core", row)}>Include every turn: {row.text}</button>)}
+        {grant.proposal && <div>
+          <p>Review {grant.proposal.action} · {grant.proposal.text}</p>
+          <button onClick={() => {
+            const proposal = grant.proposal!;
+            const row = rows.find(r => r.id === proposal.id && r.revision === proposal.revision);
+            if (proposal.action === "forget") {
+              if (row && window.confirm("Forget " + row.text + "?")) run("forget", row);
+            } else if (row || proposal.action === "remember") {
+              setScope(grant.scope);
+              setEditing(row ?? null);
+              setText(proposal.text);
+            }
+          }}>Review change</button>
+          <button onClick={() => change(key, "dismiss")}>Dismiss</button>
+        </div>}
+      </div>)}
+      {rows.map(row => <div key={row.id}>
+        <strong>{row.scope} · {row.kind}</strong>
+        <p>{row.date} · {row.source} · v{row.version}</p>
+        <p>{row.text || "Source unavailable"}</p>
+        <button disabled={!row.text} onClick={() => { setEditing(row); setText(row.text); }}>Edit</button>
+        <button onClick={() => { if (window.confirm("Forget this memory and stop reading its source?")) run("forget", row); }}>Forget</button>
+      </div>)}
+    </fieldset>
+    <ErrorLine text={action.error} />
+  </details>;
+}
 
 function Shortcut() {
   const [session] = usePreference(primary);
   const links = useLinks();
-  return <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 8 }}>
+  return <><div style={{ display: "flex", alignItems: "center", gap: 8, padding: 8 }}>
     <img alt="" src={logo} width={24} height={24} />
     <strong>Midi Rill</strong>
-    <details><summary>Memory</summary>Personal memory is disabled until Roam can prevent request replay. No sources can be connected.</details>
     {session && <a style={{ color: "inherit", marginLeft: "auto" }} href={links.href({ kind: "workspace", workspace: session })}>Main chat</a>}
-  </div>;
+  </div><MemoryPanel /></>;
 }
 
 function Choose({ where }: ComposerButtonProps) {

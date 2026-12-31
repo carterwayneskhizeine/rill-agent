@@ -135,6 +135,16 @@ test("repository adaptation rules are version-independent and keep their source 
     }
   }
   assert.equal(byPath.get("plugins/discovery-policy.ts")?.action, "add");
+  const policy = byPath.get("plugins/providers/worker.ts");
+  assert.equal(policy?.action, "replacements");
+  if (policy?.action === "replacements") {
+    assert.equal(policy.replacements.length, 1);
+    const { before, after } = policy.replacements[0]!;
+    assert.match(before, /new CacheWarming/);
+    assert.match(before, /promptCache.value.warm/);
+    assert.equal(after, before.replace(/warm: .*/, "warm: () => false, // Midi never resends an idle request. Normal cache retention is unchanged."));
+    assert.doesNotMatch(before, /cacheRetention:/);
+  }
   assert.equal(rules.manifest.files.filter((file) => file.action === "diff").length, 16);
   for (const file of rules.manifest.files) {
     if (file.action === "add") {

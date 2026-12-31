@@ -1,7 +1,7 @@
 {
   "format": 1,
   "package": "@earendil-works/pi-roam",
-  "reason": "Configurable discovery roots and picker exclusions for isolated Rill profiles; see patches/pi-roam/adaptation/README.md.",
+  "reason": "No background prompt cache warming, configurable discovery roots and picker exclusions for isolated Rill profiles; see patches/pi-roam/adaptation/README.md.",
   "files": [
     {
       "path": "dist/main.js",
@@ -148,6 +148,16 @@
       "action": "diff",
       "diff": "diffs/plugins/prompt/templates-found.ts.diff",
       "sha256": "1ed1df897dacb85fcb56899d59de6148e436f51ed25efa999c4fd9458f49738b"
+    },
+    {
+      "path": "plugins/providers/worker.ts",
+      "action": "replacements",
+      "replacements": [
+        {
+          "before": "\t\tconst warming = new CacheWarming({\n\t\t\twarm: (provider) => usable.find(({ thing }) => thing === provider)?.ref.promptCache.value.warm === true,",
+          "after": "\t\tconst warming = new CacheWarming({\n\t\t\twarm: () => false, // Midi never resends an idle request. Normal cache retention is unchanged."
+        }
+      ]
     }
   ]
 }

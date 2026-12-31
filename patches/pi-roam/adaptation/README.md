@@ -4,17 +4,17 @@
 
 Midi Rill applies one version-independent rule set to a staged copy of the official `@earendil-works/pi-roam` package. The official npm installation is never modified. The rules keep the isolated profile, native project instructions, Skills and Settings MCP while preventing folder listing, path completion and search from reading `.pi` metadata.
 
-Pi Roam 1.12.0 and the inspected main branch have no public configuration or environment setting for discovery roots, template roots, MCP file sources or listing exclusions. This rule set supplies only those missing hooks through `PI_ROAM_DISCOVERY`. It does not change the runner, database, model loop, page framework, MCP transport, prompt parser or Skill parser. Rill supplies the same policy schema on every release; upstream behavior when `PI_ROAM_DISCOVERY` is unset is unchanged.
+Pi Roam 1.12.0 and the inspected main branch have no public configuration or environment setting for discovery roots, template roots, MCP file sources or listing exclusions. The discovery rules supply those missing hooks through `PI_ROAM_DISCOVERY`. It does not change the runner, database, model loop, page framework, MCP transport, prompt parser or Skill parser. Rill supplies the same policy schema on every release; discovery keeps upstream behavior when `PI_ROAM_DISCOVERY` is unset.
 
 ## Files and actions
 
 - `rules.json` is the single manifest. It names the package, the reason and every changed path. Its SHA-256 is recorded in the staged marker, so `rill midi patch status` reports when the rules changed after staging.
-- A `replacements` entry rewrites one exact string in a generated bundle (`dist/main.js` and `dist/worker.js`). Each `before` string must occur exactly once and each `after` string is applied without fuzzy matching.
+- A `replacements` entry rewrites one exact string in a generated bundle or the provider worker. Each `before` string must occur exactly once and each `after` string is applied without fuzzy matching.
 - A `diff` entry is a unified diff relative to the file's upstream content. Every context and removed line must match exactly; line offsets may shift. The diff SHA-256 is in the manifest.
 - An `add` entry installs a new file from `files/` only when the target path does not already exist. The source SHA-256 is in the manifest.
 - `rules.json` has no release version. `rill midi patch apply` verifies the official layout and copies the package to the staged prefix, applies the rules to that copy, records the upstream and patched hash of every touched file in `.rill-patch.json`, and swaps the staged prefix atomically. A changed upstream file whose exact context no longer matches fails the whole apply; the old stage stays in place.
 
-The current rules touch 19 paths: two generated bundles (four exact replacements each), 16 TypeScript or generated Node files with exact-context diffs, and the added `plugins/discovery-policy.ts` policy module. The touched surfaces are discovery policy and prompt file roots, MCP file configuration, file listing and expansion, and the local Node directory reader. No third-party plugin source is patched.
+The [provider worker replacement](rules.json) makes the host's warming predicate always return false. The provider checks that predicate before starting or refreshing a run. This covers every Midi session, even when the provider's editable setting says warming is on. Ordinary requests keep their cache retention, including provider cache reads. An upgrade must match the same constructor and callback before the staged copy can run.
 
 ## Applying and verifying
 

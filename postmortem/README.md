@@ -43,3 +43,4 @@ Use these headings; omit a field only when it does not apply.
 | [015](015-roam-folder-picker.md) | Roam inspected a hidden project directory while listing folders | Midi Rill | Mitigated for sessions without a project |
 | [016](016-bare-launcher.md) | Bare global launcher printed help instead of opening chat | CLI launcher | Resolved by a zero-argument regression test |
 | [017](017-minimal-root-bash.md) | Bash tool ran in a minimal Bubblewrap root instead of on the host | Workspace tools | Resolved by host Bash and permission-mode tests |
+| [018](018-memory-fallback.md) | The model tried shell searches after a denied lookup | Midi memory | Tool gate verified in an isolated chat |

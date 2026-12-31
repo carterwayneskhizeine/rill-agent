@@ -4,7 +4,9 @@ This guide documents Rill CLI and its saved records. The [global terminal comman
 
 ## Midi Rill
 
-The Memory notice explains why personal recall is unavailable. Midi offers no source connection or memory commands. The [offline store](reference/long-term-memory/evaluation.md#offline-store) is outside the installed plugin and the Roam backup.
+Open **Memory** in the Coding sidebar. Choose a scope, date and record type. Save text, authorize one absolute Markdown path for live reads, or import a separate copy. Editing a linked record creates a local replacement. Forget removes the active entry and ends that link. Export downloads local records and exclusions. Store the download privately. See [restore limits](reference/long-term-memory/evaluation.md#offline-store).
+
+Ask a personal question in chat. If access is missing, open Memory, refresh, match the session ID to the address and verify the provider ID. Allow only the intended scope and ask again. Revoke removes that permission. A short preference can accompany every eligible turn only after you choose **Include every turn**. After asking to remember, correct or forget, refresh Memory, review the proposal and save or confirm it. A new chat needs its own grant. Start one if earlier answers contain information you no longer want to send.
 
 Install the [official npm application](https://www.npmjs.com/package/@earendil-works/pi-roam) separately on Linux. Check the current Node requirement before installing. The [installation check](evaluation.md#midi-rill-installation) records the tested release.
 

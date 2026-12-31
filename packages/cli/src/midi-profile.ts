@@ -286,6 +286,7 @@ export function buildRoamEnvironment(paths: RoamPaths, policyHome: string, rawSk
   return {
     ...env,
     HOME: paths.childHome,
+    RILL_MEMORY_ROOT: join(paths.root, "memory"),
     PATH: env.PATH?.trim() ? env.PATH : `${dirname(process.execPath)}:/usr/bin:/bin`,
     TMPDIR: paths.tmp,
     XDG_RUNTIME_DIR: paths.tmp,

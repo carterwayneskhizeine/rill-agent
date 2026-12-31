@@ -3,13 +3,14 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
 import { openMemory } from "../../midi/memory.ts";
 
-test("offline memory checks scope, external edits, corrections and restore exclusions", async t => {
+test("memory checks scope, external edits, corrections and restore exclusions", async t => {
   const root = mkdtempSync(join(tmpdir(), "rill-memory-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, "store");
-  const store = await openMemory(dir);
+  const store = await openMemory(dir, openNodeSqliteDatabase);
   const input = { kind: "fact", scope: "Port", date: "2023-01-01" } as const;
   const old = await store.remember({ ...input, text: "income 20" });
   const now = await store.remember({ ...input, date: "2026-01-01", text: "income 40" });
@@ -24,13 +25,19 @@ test("offline memory checks scope, external edits, corrections and restore exclu
   await store.forget(old);
   assert.equal(await store.read("Port", now), undefined);
   assert.equal(await store.read("Port", old), undefined);
+  assert.equal(await store.byId("Port", old.id), undefined);
+  assert.deepEqual(await store.byId("Port", now.id), corrected);
+  assert.equal(await store.byId("Port West", now.id), undefined);
   const file = join(root, "source.md");
   writeFileSync(file, "码头 Alpha");
   const link = await store.fromFile(input, file, "link");
   writeFileSync(file, "船班 Beta");
   assert.equal((await store.search("Port", ["船班"]))[0]?.version, 2);
   await assert.rejects(store.correct(link, "stale"));
-  const imported = await store.fromFile({ ...input, kind: "note" }, file, "import");
+  await assert.rejects(store.fromFile(input, file, "import"), /already in memory/);
+  const other = join(root, "import.md");
+  writeFileSync(other, "船班 Beta");
+  const imported = await store.fromFile({ ...input, kind: "note" }, other, "import");
   const note = join(dir, readdirSync(dir).find(f => f.endsWith(".md"))!);
   writeFileSync(note, "日记 Gamma");
   await assert.rejects(store.correct(imported, "overwrite"));
@@ -42,19 +49,31 @@ test("offline memory checks scope, external edits, corrections and restore exclu
   assert.deepEqual(latest.omitted, [link.id]);
   assert.doesNotMatch(JSON.stringify(latest), /income 20|income 40|船班/);
   await store.close();
-  const restored = await openMemory(join(root, "restored"));
+  const restored = await openMemory(join(root, "restored"), openNodeSqliteDatabase);
   await restored.restore(backup, latest);
   assert.deepEqual(await restored.search("Port", ["income"]), []);
   await restored.close();
-  const fresh = await openMemory(join(root, "fresh"));
+  const fresh = await openMemory(join(root, "fresh"), openNodeSqliteDatabase);
   await fresh.restore(latest, latest);
   assert.deepEqual(await fresh.search("Port", ["income"]), [corrected]);
   await fresh.close();
 });
 
-test("Midi does not load offline memory or register model memory hooks", () => {
-  for (const name of ["server.ts", "worker.ts", "contract.ts", "web.tsx"]) {
-    assert.doesNotMatch(readFileSync(new URL("../../midi/" + name, import.meta.url), "utf8"),
-      /memory\.ts|openMemory|beforeProviderRequest|beforeRequest|defineTool/);
-  }
+test("only the owner service opens memory and workers resolve references per request", () => {
+  const source = (file: string) => readFileSync(new URL("../../midi/" + file, import.meta.url), "utf8");
+  assert.doesNotMatch(source("worker.ts"), /memory\.ts|openMemory|node:fs/);
+  assert.match(source("server.ts"), /admit: admitOwner/);
+  assert.match(source("server.ts"), /principal.kind === "worker"/);
+  assert.match(source("worker.ts"), /beforeRequest/);
+});
+
+test("an inference never becomes a confirmed search hit and grants are not exported", async t => {
+  const root = mkdtempSync(join(tmpdir(), "rill-memory-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = await openMemory(root, openNodeSqliteDatabase);
+  const hint = await store.remember({ kind: "inference", scope: "A", date: "2025-03-01", text: "unknown" });
+  assert.deepEqual(await store.search("A", ["unknown"]), []);
+  assert.equal(await store.read("A", hint), undefined);
+  assert.deepEqual(Object.keys(await store.snapshot()).sort(), ["excluded", "omitted", "records", "schema"]);
+  await store.close();
 });

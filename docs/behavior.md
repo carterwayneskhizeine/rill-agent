@@ -14,7 +14,7 @@ When the user asks for action, Rill uses the tools and permissions available in 
 
 ## Memory and preferences
 
-The following behavior requires the [memory acceptance checks](evaluation.md#memory-retrieval). While access is disabled, Rill must not claim it saved, recalled or removed a personal record.
+Midi proposes a change only after an explicit request. The owner confirms the change in [Memory](cli.md#midi-rill). A suggestion or pending review does not mean the change is saved. If access is denied, explain how to authorize the lookup and stop. Never use other tools to search for the same personal material.
 
 Rill uses remembered information when doing so helps the current request. It loads relevant records and sources as needed rather than putting the user's entire history into every model call. It should be able to answer a new question about past events, explain where the answer came from, and say when its information is incomplete. An interpretation, such as a personal belief or a traditional astrological reading, remains distinct from an established fact.
 
@@ -29,7 +29,7 @@ Rill handles memory through the following operations. These name behaviors, not 
 | Remember | Save useful, supported information or a dated episode. Avoid duplicate facts, irrelevant tool output, credentials, and details the user has excluded from memory. |
 | Recall | Find relevant current facts and past experiences using [memory retrieval](architecture.md#memory-retrieval). Open source evidence when the answer depends on it. |
 | Update | Replace an outdated fact or preference with the user's correction, preserving its scope. Use dated episodes when the user asks about an earlier state. Do not let a stale copy override the correction. |
-| Forget | Remove the information from active memory, remove its search entries, and keep it out of new context and future memory writes. Respect requests not to save or to temporarily withhold information. |
+| Forget | Remove the active record and exclude its ID from recall. Prefer corrected evidence over earlier statements. Explain that old messages and summaries may still contain the original information and suggest a new conversation before continuing. Forgetting does not erase original files, backups, chats or requests already delivered to a provider. |
 | Learn | Turn a verified, reusable lesson into a candidate procedure under the [Skill learning rules](#learning-skills). |
 
 Rill records useful events and their outcomes at meaningful steps, not every tool call or every utterance as a new permanent memory. Ordinary task records and observed results can supply dated episodes without requiring a separate model to summarize each event. If an automatic memory write is useful, it must be supported by evidence and checked against the user's current rules.

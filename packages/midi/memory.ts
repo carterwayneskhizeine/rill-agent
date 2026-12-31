@@ -1,13 +1,22 @@
-// Offline only. Neither the worker nor the server imports this module.
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
-import type { SqliteExecutor } from "@earendil-works/chord/sqlite";
+type Value = string | number | null;
+interface SqliteExecutor {
+  run(sql: string, ...params: Value[]): Promise<void>;
+  runCounted(sql: string, ...params: Value[]): Promise<number>;
+  get<T extends object>(sql: string, ...params: Value[]): Promise<T | undefined>;
+  all<T extends object>(sql: string, ...params: Value[]): Promise<T[]>;
+}
+interface Database extends SqliteExecutor {
+  exec(sql: string): Promise<void>;
+  close(): Promise<void>;
+  transaction<T>(body: (tx: SqliteExecutor) => Promise<T>): Promise<T>;
+}
 
 const kinds = ["fact", "event", "plan", "preference", "note", "inference"] as const;
 type Input = { kind: typeof kinds[number]; scope: string; date: string; text: string };
-type Entry = Input & { id: string; version: number; source: string; originRevision: string; revision: string };
+export type Entry = Input & { id: string; version: number; source: string; originRevision: string; revision: string };
 type Row = Omit<Entry, "text"> & { body: string | null; file: string | null; linked: number };
 type Exclusion = { id: string; version: number };
 type Snapshot = { schema: 1; records: Entry[]; excluded: Exclusion[]; omitted: string[] };
@@ -30,7 +39,7 @@ function read(path: string) {
   return readFileSync(path, "utf8");
 }
 
-export async function openMemory(directory: string) {
+export async function openMemory(directory: string, openNodeSqliteDatabase: (path: string) => Promise<Database>) {
   const root = resolve(directory);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   if (realpathSync(root) !== root || (lstatSync(root).mode & 0o077)) throw Error("Use a private memory directory");
@@ -85,16 +94,37 @@ export async function openMemory(directory: string) {
         source: "owner", originRevision: hash(input.text), revision: hash(input.text) }));
     },
     fromFile(input: Omit<Input, "text">, filename: string, mode: "link" | "import") {
-      return db.transaction(tx => {
+      return db.transaction(async tx => {
         const source = resolve(filename);
+        if (await tx.get("SELECT id FROM records WHERE source=?", source)) throw Error("Source already in memory");
         const text = read(source);
         return insert(tx, { ...input, text, id: randomUUID(), version: 1, source,
           originRevision: hash(text), revision: hash(text) }, mode === "link");
       });
     },
+    list() {
+      return db.transaction(async tx => {
+        const entries: Entry[] = [];
+        for (const row of await tx.all<Row>("SELECT * FROM records ORDER BY date DESC,id")) {
+          try { entries.push(await current(tx, row)); }
+          catch (error) {
+            if (!row.file) throw error;
+            const { file, body, linked, ...entry } = row;
+            entries.push({ ...entry, text: "" });
+          }
+        }
+        return entries;
+      });
+    },
     catalog(scope: string) {
       return db.all<Pick<Entry, "id" | "kind" | "date" | "scope" | "source">>(
-        "SELECT id,kind,date,scope,source FROM records WHERE scope=? ORDER BY date DESC,id", scope);
+        "SELECT id,kind,date,scope,source FROM records WHERE scope=? AND kind<>'inference' ORDER BY date DESC,id", scope);
+    },
+    byId(scope: string, id: string) {
+      return db.transaction(async tx => {
+        const row = await tx.get<Row>("SELECT * FROM records WHERE scope=? AND id=?", scope, id);
+        return row && row.kind !== "inference" ? current(tx, row) : undefined;
+      });
     },
     read(scope: string, reference: Pick<Entry, "id" | "version" | "revision">) {
       return db.transaction(async tx => {
@@ -106,14 +136,17 @@ export async function openMemory(directory: string) {
     },
     search(scope: string, terms: string[]) {
       return db.transaction(async tx => {
-        const hits: Entry[] = [];
+        const hits: { entry: Entry; score: number }[] = [];
         const queries = terms.slice(0, 4).map(t => t.trim().toLowerCase()).filter(Boolean);
         for (const row of await tx.all<Row>("SELECT * FROM records WHERE scope=? ORDER BY date DESC,id", scope)) {
           if (row.kind === "inference") continue;
           const entry = await current(tx, row);
-          if (queries.some(q => entry.id === q || entry.date === q || entry.text.toLowerCase().includes(q))) hits.push(entry);
+          const body = entry.text.toLowerCase();
+          const score = queries.reduce((sum, q) =>
+            sum + (entry.id === q ? 100 : entry.date === q ? 10 : body.includes(q) ? 1 : 0), 0);
+          if (score) hits.push({ entry, score });
         }
-        return hits.sort((a,b) => Number(queries.includes(b.id)) - Number(queries.includes(a.id))).slice(0, 3);
+        return hits.sort((a, b) => b.score - a.score).slice(0, 3).map(hit => hit.entry);
       });
     },
     correct(expected: Entry, text: string) {

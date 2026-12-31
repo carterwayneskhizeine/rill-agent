@@ -18,7 +18,7 @@ In the [13 synthetic queries](evaluation.md#retrieval-results), scoped substring
 
 The [record types](integration-design.md#one-authority-per-record) determine which source owns each value. The Midi server uses the public Roam interfaces in route A with the independent store in route C. Direct lookup and substring search come first. Indexes and embeddings depend on measured misses.
 
-Sources and grants start empty. The owner selects read-only files or explicitly imports passages. Only approved private sessions and providers receive personal evidence. Only preferences the owner approves for recurring use enter the core. If the host cannot exclude withdrawn material, the affected request must stop. Synthetic acceptance precedes any use of real material.
+Sources and grants start empty. The owner selects read-only files or explicitly imports passages. Only approved private sessions and providers receive personal evidence. Only preferences the owner approves for recurring use enter the core. The [withdrawal rules](../../behavior.md#memory-and-preferences) distinguish live evidence from existing conversations. Synthetic acceptance precedes any use of real material.
 
 The [assistant behavior](../../behavior.md#memory-and-preferences) and [architecture](../../architecture.md#memory-architecture) describe the target. Implementing it and accepting it in Midi Rill are separate work. Automatic learning, scheduled review, proactive work and cross-client delivery remain later steps.
 

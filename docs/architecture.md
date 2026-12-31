@@ -194,6 +194,8 @@ The owner uses the same assistant through Roam's supported web, desktop and mobi
 
 ## Memory architecture
 
+Midi stores each owner’s records under `~/.rill/memory/<owner hash>/`, outside the Roam profile and CLI runtime. The [request flow](reference/long-term-memory/integration-design.md#roam-integration) limits model access to approved evidence. The [worker policy](../patches/pi-roam/adaptation/README.md#files-and-actions) excludes idle replay while retaining normal prompt caching.
+
 The following design guides [Phase 4](phase.md#phase-4--personal-memory-and-learning). Midi Rill is the first client. The [approved scope](reference/long-term-memory/README.md#approved-scope) keeps personal records separate from both runtime stores. CLI access belongs to a later phase.
 
 Rill distinguishes three kinds of memory according to what they are used for, not according to how many databases the application runs.
@@ -222,7 +224,7 @@ Roam owns its conversation and task records, and the [terminal runtime](#storage
 
 ## Portable memory files
 
-The user chooses where their records are stored. Personal source material, records, credentials, and backups do not belong in this public repository. Imported data and saved memory have a documented layout; the user can read, edit, delete, export, back up, and restore them with ordinary tools, without an account at the original provider. The later memory design uses Markdown for authoritative narrative facts, preferences, and notes, and SQLite for authoritative structured records and episodes. A configurable personal knowledge directory can contain an index of topics, personal notes, project notes, and Skills. The personal database stores dated events and structured data separately from saved tasks. The search index is derived from the active records. Each datum has one authoritative home. For example, use SQLite to calculate totals from structured transactions, not estimates from vector search or from a separately maintained prose total. Markdown may link to the query or report rather than duplicate the ledger.
+The user chooses where their records are stored. Personal source material, records, credentials, and backups do not belong in this public repository. Imported data and saved memory have a documented layout; the user can read, edit, delete, export, back up, and restore them with ordinary tools, without an account at the original provider. Midi uses Markdown for authoritative narrative facts, preferences, and notes, and SQLite for authoritative structured records and episodes. A configurable personal knowledge directory can contain an index of topics, personal notes, project notes, and Skills. The personal database stores dated events and structured data separately from saved tasks. The search index is derived from the active records. Each datum has one authoritative home. For example, use SQLite to calculate totals from structured transactions, not estimates from vector search or from a separately maintained prose total. Markdown may link to the query or report rather than duplicate the ledger.
 
 The personal directory and SQLite database are separate from the public source checkout. A backup includes the authoritative files and database, identifiers and source references needed to interpret them, and records of user corrections or removals. The search index can be rebuilt after a restore. The memory design does not require a separate memory server.
 
