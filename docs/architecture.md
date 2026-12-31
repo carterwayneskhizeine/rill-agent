@@ -194,7 +194,7 @@ The owner uses the same assistant through Roam's supported web, desktop and mobi
 
 ## Memory architecture
 
-The following design guides [Phase 4](phase.md#phase-4--personal-memory-and-learning). Rill's personal knowledge is accessible from both interfaces. Host-specific adapters obtain relevant conversation and task evidence and supply current knowledge to each model. Storage, retrieval and cross-host interfaces remain subject to the owner’s review before implementation.
+The following design guides [Phase 4](phase.md#phase-4--personal-memory-and-learning). Midi Rill is the first client. The [approved scope](reference/long-term-memory/README.md#approved-scope) keeps personal records separate from both runtime stores. CLI access belongs to a later phase.
 
 Rill distinguishes three kinds of memory according to what they are used for, not according to how many databases the application runs.
 

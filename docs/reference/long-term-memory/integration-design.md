@@ -1,6 +1,6 @@
-# Proposed memory flow
+# Memory flow
 
-This proposal depends on the [owner's decisions](README.md#decisions-for-the-owner). The [options](options.md) identify the available APIs. The following operations describe Rill behavior. They are not published endpoints or new user commands.
+The [approved scope](README.md#approved-scope) defines which records Midi can disclose. The [options](options.md) identify the available APIs. The following operations describe Rill behavior. They are not published endpoints or new user commands.
 
 ```mermaid
 flowchart TD
@@ -21,7 +21,7 @@ flowchart TD
 
 ## One authority per record
 
-The owner selects a private directory outside the source checkout and both runtime stores. A possible layout has `notes/` for saved facts and decisions, `preferences/` for standing preferences, and a personal SQLite file for structured data, events and the source catalog. All paths are illustrative. Existing topic folders can stay in place. No collection-wide copy or Git repository is required.
+The owner selects a private directory outside the source checkout and both runtime stores. The store under `~/.rill/memory/` has `notes/` for saved facts and decisions, `preferences/` for standing preferences, and `memory.sqlite` for structured data, events and the source catalog. Existing topic folders can stay in place. No collection-wide copy or Git repository is required.
 
 | Input | Authority and behavior |
 |---|---|
@@ -42,7 +42,7 @@ A current fact has a subject, field and scope. A correction identifies what it s
 | Always include a small core | Predictable recurring tokens and a stable prefix until an edit. | Fast for preferences. Misses detailed history. Every included value reaches every eligible provider request. |
 | Let the agent search on demand | Tool schemas occupy context. Evidence appears only when requested. | Selective and easy to cite. The model may skip lookup or choose poor terms. Each tool round can require another model request. |
 | Search automatically before a request | Variable passages can change the cached prefix. Keep results near the current input. | Local matching needs no extra model. Searching every utterance can leak unrelated details and miss indirect questions. Repeating it after every tool result wastes work. |
-| Small core plus tools, proposed | Keep instructions stable and cap approved preferences separately from passages. Refresh affected values before dispatch. | Works in ordinary speech and keeps unrelated conversations cheap. Measure skipped searches. Test narrow automatic lookup for explicit IDs or dates only if it improves grounded answers. |
+| Small core plus tools, selected | Keep instructions stable and cap approved preferences separately from passages. Refresh affected values before dispatch. | Works in ordinary speech and keeps unrelated conversations cheap. Measure skipped searches. Test narrow automatic lookup for explicit IDs or dates only if it improves grounded answers. |
 
 Start with a core budget of 256 estimated tokens and at most three passages totaling 1,200 estimated tokens per question as trial settings. Measure actual provider usage before adopting limits. Never truncate a quotation so that a date, negation or scope is lost. Return a shorter complete passage or ask to narrow the question. The initial core can be empty.
 

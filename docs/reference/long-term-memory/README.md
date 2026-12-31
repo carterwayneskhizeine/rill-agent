@@ -1,10 +1,10 @@
 # Personal memory for Midi Rill
 
-Research for [Phase 4, Step 1.2](../../phase.md#phase-4--personal-memory-and-learning), read on 2026-12-31. The owner has yet to choose the design. This study adds no memory capability to either client.
+Research for [Phase 4, Step 1.2](../../phase.md#phase-4--personal-memory-and-learning), read on 2026-12-31. This study adds no memory capability to either client.
 
-**Recommendation. Use Roam's public plugin interfaces and Chord's SQLite adapter with a separate, owner-controlled collection of Markdown and structured records.** Start with direct lookup and bounded substring search. Give an eligible conversation a small set of approved preferences and let the assistant open evidence when a question needs it. The same records should answer “Which project did I work on at the harbor?” after a provider change and “What am I planning now?” after the owner edits a file.
+**Route C uses Roam's public plugin interfaces and Chord's SQLite adapter with a separate, owner-controlled collection of Markdown and structured records.** Start with direct lookup and bounded substring search. Give an eligible conversation a small set of approved preferences and let the assistant open evidence when a question needs it. The same records should answer “Which project did I work on at the harbor?” after a provider change and “What am I planning now?” after the owner edits a file.
 
-- [Options and upstream evidence](options.md) compares native storage, existing memory systems and the proposed combination.
+- [Options and upstream evidence](options.md) compares native storage, existing memory systems and the selected combination.
 - [Integration design](integration-design.md) traces authorization, retrieval, corrections, deletion, recovery and future CLI access.
 - [Evaluation](evaluation.md) reports the isolated experiment and the checks still needed in a real conversation.
 
@@ -14,11 +14,11 @@ Roam already supplies the conversation, plugin lifecycle, access checks, model h
 
 In the [13 synthetic queries](evaluation.md#retrieval-results), scoped substring lookup and a trigram index with a fallback for short queries each returned nine correct passages and correctly declined two questions. Both missed two paraphrases. The first implementation should measure those misses on realistic questions before adding an index or model. The largest unresolved risk is stale information in an old conversation, including ordinary assistant prose. A correct search result alone cannot settle that risk.
 
-## Decisions for the owner
+## Approved scope
 
-1. **Authority.** Approve or amend the [division of records](integration-design.md#one-authority-per-record) between linked originals, editable saved notes and SQLite. Decide which sources may be linked or copied. The safe initial grant is empty.
-2. **Technology.** Approve or amend route C using the public parts of A, with no new SDK or service. Defer FTS5 and embeddings pending measurements.
-3. **Disclosure.** Decide which preferences, if any, may accompany every eligible request and which conversations and providers may receive personal passages. Require a clean context when a resumed conversation cannot exclude removed material.
+The [record types](integration-design.md#one-authority-per-record) determine which source owns each value. The Midi server uses the public Roam interfaces in route A with the independent store in route C. Direct lookup and substring search come first. Indexes and embeddings depend on measured misses.
+
+Sources and grants start empty. The owner selects read-only files or explicitly imports passages. Only approved private sessions and providers receive personal evidence. Only preferences the owner approves for recurring use enter the core. If the host cannot exclude withdrawn material, the affected request must stop. Synthetic acceptance precedes any use of real material.
 
 The [assistant behavior](../../behavior.md#memory-and-preferences) and [architecture](../../architecture.md#memory-architecture) describe the target. Implementing it and accepting it in Midi Rill are separate work. Automatic learning, scheduled review, proactive work and cross-client delivery remain later steps.
 

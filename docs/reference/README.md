@@ -98,7 +98,7 @@ These notes come from the same earlier research project, which designed a platfo
 
 ## Long-term memory
 
-The [Phase 4 study](long-term-memory/README.md) compares [packages and public interfaces](long-term-memory/options.md), proposes a [Midi integration](long-term-memory/integration-design.md) and reports a [synthetic retrieval trial](long-term-memory/evaluation.md). The following sources were read on 2026-12-31. The package comparison links each inspected distribution.
+The [Phase 4 study](long-term-memory/README.md) compares [packages and public interfaces](long-term-memory/options.md), describes the [Midi integration](long-term-memory/integration-design.md) and reports a [synthetic retrieval trial](long-term-memory/evaluation.md). The following sources were read on 2026-12-31. The package comparison links each inspected distribution.
 
 | Area | Public sources |
 |---|---|
