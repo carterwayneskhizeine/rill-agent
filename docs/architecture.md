@@ -17,7 +17,8 @@ flowchart TD
     Telegram[Telegram adapter] --> Roam
     Roam --> Durable[Pi Durable and Chord]
     Roam --> Plugins[Roam plugins and tools]
-    Plugins --> Coordination[Coordinator and Automation]
+    Plugins --> Coordination[Background work and Automation]
+    Plugins -. optional .-> Coordinator[Coordinator and Activity]
     Plugins --> Machines[Browser, Computer Use and remote machines]
     Plugins --> Rill[Rill identity, personal memory and learning]
     Rill --> Knowledge[(Owner-controlled personal knowledge)]
@@ -30,7 +31,7 @@ flowchart TD
 | Responsibility | Owner |
 |---|---|
 | Conversation, context, model and tools | Each host: existing Pi-based terminal runtime or Roam and its Pi libraries |
-| Background work, coordination and schedules | Terminal runtime for its existing tasks; Roam with Coordinator and Automation for Roam work |
+| Background work, coordination and schedules | Terminal runtime for its existing tasks; Roam scheduling and supported session mechanisms for Midi Rill; Coordinator is optional |
 | Browser, machines, files and clients | Roam and supported plugins |
 | Assistant identity, preferences, personal knowledge and automatic learning | Rill extensions and owner-controlled records |
 | Task-specific procedures, verification, external agent integration and useful follow-up rules | Rill where existing Roam mechanisms do not supply the behavior |
@@ -50,6 +51,8 @@ Rill runs in a dedicated LXD container for each user. The container is the main 
 The CLI imports the [shared instructions](../packages/midi/identity.ts) into its [turn prompt](../packages/agent/src/system-prompt.ts). The [Midi Rill plugin](../packages/midi/plugin.json) uses the same source. Its worker wraps the identity section supplied by `pi.docs`, retains the rendered documentation and machine guidance, and reads the model ID from each resolved agent in a separate section. Roam supplies tool declarations, context updates and compaction. The [source study](reference/ultimate/README.md) identifies the release-sensitive text boundary.
 
 The server registers one nullable session ID with Roam's Preferences registry. The Web plugin uses the signed-in person's preference and Roam's workspace link to open the selected session under current permissions. Roam owns the session and chooses its active conversation. Selecting a different session changes only the preference. The plugin creates no sessions, copies no messages and grants no access.
+
+The main conversation is the personal assistant entry point. It owns the user-facing goal, ordinary conversation, follow-up and result delivery. Independent work sessions and external agents are implementation choices; the owner does not need to open a separate coordination app to use them. The [planned main conversation and background services](phase.md#phase-4--personal-memory-and-learning) extend the existing plugin through supported interfaces. Do not introduce a second Roam task store or assume a plugin can dispatch or wake a session until its actual public API has been checked. Reuse existing Skills and CLIs for Rill-specific services when practical rather than duplicating tool infrastructure.
 
 ### Rill data directory
 
@@ -77,7 +80,7 @@ Midi Rill's Pi Roam compatibility pass uses native mechanisms first: it runs Roa
 
 ### Coordinator from the Midi Rill conversation
 
-The `rill.midi` Web plugin adds two links to the native Coordinator app. Its sidebar header shows **Coordinator** while Roam's app registry contains `badlogic.coordinator.app`; the composer of the starred main chat also shows a **Coordinator** button, and only that chat does. Both links resolve through Roam's public app registry and home path APIs. The plugin does not import Coordinator, create workspaces or sessions, copy messages or grant access. When Coordinator is absent or off, the links disappear and its stored data stays in the Roam profile.
+Coordinator is an optional Roam plugin, not the required main conversation or the default way to request work. The `rill.midi` Web plugin adds two links to the native Coordinator app when it is available. Its sidebar header shows **Coordinator** while Roam's app registry contains `badlogic.coordinator.app`; the composer of the starred main chat also shows a **Coordinator** button, and only that chat does. Both links resolve through Roam's public app registry and home path APIs. The plugin does not import Coordinator, create workspaces or sessions, copy messages or grant access. When Coordinator is absent or off, the links disappear and its stored data stays in the Roam profile.
 
 ```mermaid
 flowchart TD

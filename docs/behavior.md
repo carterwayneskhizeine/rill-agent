@@ -35,7 +35,7 @@ The user can look at what Rill knows, ask why a detail was used, correct it in c
 3. Perform work, inspect the actual results, and change course if the evidence requires it. Do not treat a successful model response as proof that a tool succeeded.
 4. Check the requested outcome, then deliver the result with enough evidence to inspect it. State what remains unresolved.
 
-For a simple question, the assistant answers directly. A longer task has a durable record. A task can start from conversation, an authorized schedule, or a supported event from a connected service.
+For a simple question, the assistant answers directly. The main conversation feels like talking to one personal assistant, not managing a fleet of agents. It may dispatch a longer task to a separate work session and retain its durable record while the owner continues the conversation. The assistant routes questions, progress and verified results back to the owner and remains responsible for work it delegates; a separate coordination screen is optional. A task can start from conversation, an authorized schedule, or a supported event from a connected service.
 
 ## Activity
 
@@ -54,6 +54,8 @@ The user can stop a task, change its scope, continue it, send follow-up instruct
 ## Follow-ups
 
 Rill can watch a user-authorized source or return to a task on a schedule. A follow-up states the source, the condition to check, what to report or do when it changes, and when to stop. The assistant retains the last observed result and reports meaningful changes without repeatedly sending the same information. The user can view, pause, or cancel a follow-up. A meaningful change can wake the assistant and be delivered to the chosen channel even when the user has not sent a new message.
+
+The assistant also uses its knowledge of the owner and the current task to decide whether a routine check produced anything worth saying. An unchanged or irrelevant result stays quiet; a material blocker or meaningful change merits a concise update. Periodic review should not become a stream of generic check-ins.
 
 A follow-up does not gain extra permissions merely because the user is away. Missing access or an expired credential is a blocker, not a reason to invent a result.
 
@@ -75,7 +77,7 @@ Rill delivers useful outputs, not only summaries of work. An Activity entry iden
 
 ## Coding workflow
 
-Rill helps discuss requirements, plan changes, edit code, run checks, and deliver results. It follows each project's instructions, preserves unrelated edits, and verifies the diff and relevant tests. It reports checks that were skipped. The user can use an integrated coding capability or an existing specialized coding agent without moving the assistant's personal memory into that agent's private system.
+Rill helps discuss requirements, plan changes, edit code, run checks, and deliver results. It follows each project's instructions, preserves unrelated edits, and verifies the diff and relevant tests. It reports checks that were skipped. For substantial coding work, prefer an existing specialized coding agent when one is available and appropriate, and keep the same assignment under review until verified. The owner can choose direct execution or an external agent for a particular job. The personal assistant does not need to become a professional coding harness or copy its personal memory into that agent's private system.
 
 ## Learning Skills
 

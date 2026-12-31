@@ -1,6 +1,6 @@
 # Development roadmap
 
-Rill is a self-hosted personal assistant with two maintained products: Rill CLI and Midi Rill, built on [Pi Roam](https://pi.dev/roam). The product goal remains the everyday experience described in the [OpenAI Dot reference](reference/openai/README.md#dot-a-personal-assistant-that-follows-up). The [target architecture](architecture.md#target-architecture) defines the boundary between Roam and Rill. The next implementation step is direct adoption of Roam, not another standalone experiment.
+Rill is a self-hosted personal assistant with two maintained products: Rill CLI and Midi Rill, built on [Pi Roam](https://pi.dev/roam). The product goal remains the everyday experience described in the [OpenAI Dot reference](reference/openai/README.md#dot-a-personal-assistant-that-follows-up). The [target architecture](architecture.md#target-architecture) defines the boundary between Roam and Rill. The Roam foundation is complete. The next implementation work is [Phase 4](#phase-4--personal-memory-and-learning): improve the main conversation, add personal memory, learn from ordinary use and follow up proactively. Coding is one service the assistant offers, not its product identity.
 
 ## Product capabilities
 
@@ -10,9 +10,9 @@ No Midi Rill feature is marked complete until it works in the actual deployment.
 |---|---|---|
 | Long-lived primary conversation | Saved conversations and resume | Roam sessions, one designated primary conversation |
 | Always-on runtime | Resident Linux process | Self-hosted Roam server |
-| Background tasks | Separate worker conversations | Roam Coordinator |
-| Multiple agent coordination | Worklines and parallel workers | Roam Coordinator |
-| Activity | Task list and saved reports | Roam session and task views; add missing result and progress views |
+| Background tasks | Separate worker conversations | Optional Roam Coordinator verified; direct dispatch from the main chat is planned |
+| Multiple agent coordination | Worklines and parallel workers | Optional Roam Coordinator; no separate coordination screen is required for ordinary use |
+| Activity | Task list and saved reports | Optional Coordinator Activity view verified; lightweight main-chat progress and result delivery are planned |
 | External agents | Not implemented | Supported adapters for Codex and other coding agents |
 | Proactive follow-ups | Not implemented | Roam Automation and Rill's follow-up rules |
 | Long-term personal memory | Not implemented | Phase 4 personal knowledge and retrieval |
@@ -25,7 +25,7 @@ No Midi Rill feature is marked complete until it works in the actual deployment.
 
 The release targets one owner. Voice, phone calls, wearable inputs, shared multi-user hosting, additional messaging channels and a general integration platform are out of scope. Use supported browser automation (including the existing graphical browser if useful); do not build a browser engine, remote desktop or separate native clients.
 
-## Next implementation · Adopt Pi Roam directly
+## Roam adoption · Completed foundation
 
 | Step | Runnable result | Acceptance |
 |---|---|---|
@@ -36,14 +36,16 @@ The release targets one owner. Voice, phone calls, wearable inputs, shared multi
 | 1.5. Project instructions, Skills and MCP ([complete](evaluation.md#midi-rill-project-access-skills-and-mcp)) | Enable native discovery and tools only within approved Rill and project roots through the staged Pi Roam patch and its discovery policy, following the [profile audit](reference/pi-roam/storage-and-profile.md) and [project access policy](reference/pi-roam/project-access.md). | Load an approved AGENTS.md and Skill, invoke a synthetic MCP tool and verify the results. Trace discovery, watches, subprocesses and writes to confirm forbidden Pi paths are untouched. A disabled discovery feature does not pass its acceptance check. |
 | 1.6. Independent upgrades and recovery ([complete](evaluation.md#midi-rill-independent-upgrades-and-recovery)) | Use the [release procedure](reference/pi-roam/upgrade-and-maintenance.md) to manage Roam independently of Rill's plugin. Preserve the previous executable, plugin content, data and vault key recovery. | Check a candidate's actual published API and plugin compatibility, rehearse restart and restoration on disposable data, and demonstrate rollback without losing the saved conversation. Do not update a live profile before the candidate passes. |
 | 2. Sessions, workers and Activity | See [2.1–2.4](#step-2--sessions-workers-and-activity) below. | See each step below. |
-| 3. External agents | Use a supported external agent interface for Codex first; add others only as needed. Reuse existing integrations where suitable. | Resume and steer the same external session, inspect the actual changes and tests, and handle termination or uncertain effects independently of the primary session. |
-| 4. Proactive follow-ups | Use Roam Automation for scheduled work and add condition checks, reporting rules and supported event triggers where needed. | Restart before a scheduled check; report a meaningful result once without another message from the owner. Check silence for unchanged results, cancellation and duplicate prevention. |
+| 3. External agents (deferred) | See Phase 4 Step 4. | Not implemented. |
+| 4. Proactive follow-ups (deferred) | See Phase 4 Step 3. | Not implemented. |
 
-Complete Steps 1.1–1.6 in order. Each is a separate implementation and acceptance task; do not implement later steps just to finish the current one. Keep the terminal source, records and features as a permanent part of Rill. Roam adoption must not replace or remove the CLI. The [integration design](reference/pi-roam/rill-integration-design.md) describes the ownership boundary.
+Steps 1.1–1.6 and 2.1–2.4 establish the verified foundation. Their historical acceptance records remain below. Continue with Phase 4 rather than building another harness or requiring a coordination workspace. Keep the terminal source, records and features as a permanent part of Rill. Roam adoption must not replace or remove the CLI. The [integration design](reference/pi-roam/rill-integration-design.md) describes the ownership boundary.
 
 These are product implementation steps with ordinary acceptance checks, not a separate feasibility experiment. Use Roam's documented interfaces and retain upstream mechanisms for state, scheduling, tools, transport and UI. Do not port terminal internals into Roam or duplicate Roam's task store. A supported extension is preferred over a core fork. If an interface cannot meet a requirement, identify the gap before extending the host.
 
 ### Step 2 · Sessions, workers and Activity
+
+Coordinator and its Activity view are optional integrations. The owner has chosen to use Midi Rill without Coordinator for now. Their completed implementation and acceptance do not imply that the plugin is installed or required in production. The main conversation must remain usable without it; do not reinstall it as a prerequisite for Phase 4.
 
 The [Coordinator source study](reference/pi-roam-coordinator/README.md) found that the official `badlogic.coordinator` plugin already provides the main-conversation and worker runtime: independent thread sessions, start/tell/stop/resolve tools, worker questions through Roam requests, report delivery with deduplication and recovery, concurrency limits and native thread views. Its source is compatible with Pi Roam 1.12.0. Step 2.1 adds the narrow Midi Rill lifecycle that installs and maintains it, Step 2.2 verifies real conversation and worker cooperation, and Step 2.3 adds a small public-API Activity view for the status clarity, direct actions and result links the native views do not provide.
 
@@ -177,7 +179,7 @@ The [release task](evaluation.md#release-task) records the terminal implementati
 
 ## Phase 3 · Tasks and coordination
 
-The existing terminal completed the first three steps. It uses a shared Pi Durable runtime, independent worker conversations and task verification. The terminal retains these capabilities; Roam's coordination, external agent, follow-up and Activity work follows [Roam adoption](#next-implementation--adopt-pi-roam-directly).
+The existing terminal completed the first three steps. It uses a shared Pi Durable runtime, independent worker conversations and task verification. The terminal retains these capabilities; Roam's optional coordination and Activity work is recorded in the [completed foundation](#roam-adoption--completed-foundation); the next personal assistant capabilities are in Phase 4.
 
 ### Step 1 · Task records and recovery
 
@@ -189,17 +191,22 @@ The [worker flow](architecture.md#background-workers) and [worker checks](evalua
 
 ### Step 3 · Worklines and delegation
 
-The [coordination checks](evaluation.md#workline-checks) cover bounded parallel work, individual cancellation, waiting, recovery and separate delivery. These outcomes remain useful acceptance scenarios even though Roam supplies the target coordination mechanism.
+The [coordination checks](evaluation.md#workline-checks) cover bounded parallel work, individual cancellation, waiting, recovery and separate delivery. These outcomes remain useful acceptance scenarios even though Midi Rill uses Roam and optional integrations rather than the terminal task runtime.
 
 ## Phase 4 · Personal memory and learning
 
-Rill's distinctive work is understanding its owner through ordinary use. Provide the same personal knowledge to Rill CLI and Midi Rill through supported host interfaces, using [memory architecture](architecture.md#memory-architecture) and [memory behavior](behavior.md#memory-and-preferences). Do not treat every transcript or tool result as permanent personal knowledge.
+Rill's distinctive work is understanding its owner through ordinary use and taking responsibility for useful work. The owner talks to one personal assistant in Midi Rill; long work may use independent sessions without requiring the owner to operate a coordination screen. Study the [Alma personal agent](reference/alma/README.md#the-personal-agent-and-scheduled-work) for its main conversation, background dispatch and quiet follow-ups, not as a replacement for Roam.
+
+All steps below are planned. Begin with 1.1, then implement and accept one step at a time. Use existing Roam APIs and plugins where they fit; choose memory libraries only after reviewing real source and published interfaces. Keep the existing Rill CLI and its independent runtime usable throughout.
 
 | Step | Runnable result | Acceptance |
 |---|---|---|
-| 1. Long-term memory | Import or reference the owner's local knowledge, retrieve relevant records across conversations, and support remembering, correction, forgetting and portable export. | Pass the [memory retrieval checks](evaluation.md#memory-retrieval) and scenarios 1–2 below with synthetic and then owner-approved local material. |
-| 2. Automatic learning | Review relevant conversations and verified work in bounded background tasks; retain supported facts, lasting preferences and lessons without requiring a special command. | Express a preference naturally, finish a task, open another conversation and see the preference and lesson applied. Correct or delete each; ensure neither is restored by stale context. |
-| 3. Cross-interface continuity | Connect Rill CLI and Midi Rill through supported APIs or a narrow authenticated plugin adapter. Share relevant personal knowledge, Skills and preferences; carry project context, selected conversation references, assignments, progress and deliverables between the two hosts. | Start a task in the CLI, inspect its progress and result in Midi Rill, then send a follow-up from Midi Rill that the CLI can continue. Verify shared preferences and corrections in both, clear ownership of each task, no duplicate external effects on reconnect, and no direct writes to the other host's database. |
+| 1.1. Main conversation behavior | Extend the existing Rill identity plugin with personal-assistant behavior for the designated main conversation. Answer everyday questions directly, use available tools when needed, and communicate in the owner's language. Make the main chat the ordinary entry point, without requiring Coordinator or adding a new runtime. | Use the actual Midi Rill Web UI without Coordinator: set and reopen a main chat, switch model and restart; verify identity and that routine requests, research and project discussions are handled naturally without claiming unavailable capabilities. |
+| 1.2. Long-term memory | Import or reference owner-approved local knowledge and retrieve relevant records across conversations; support remembering, correction, forgetting and portable export. Use the [memory architecture](architecture.md#memory-architecture) and [memory behavior](behavior.md#memory-and-preferences). Start with Midi Rill and keep records accessible through a future supported CLI interface. | Pass the [memory retrieval checks](evaluation.md#memory-retrieval) and scenarios 1–2 below with synthetic and then owner-approved local material. No manual memory command is required for recall. |
+| 2. Automatic learning and memory maintenance | Review relevant conversations and verified work in bounded background tasks; retain supported facts, lasting preferences and reusable lessons without special commands. Periodically consolidate duplicates, reconcile corrections, and distinguish dated events from current facts. Keep changes inspectable and reversible. | Express a lasting preference naturally, finish a task, open another conversation and see the preference and lesson applied. Correct or delete each; ensure neither is restored by stale context. Check that routine or irrelevant exchanges do not generate unnecessary memory writes. |
+| 3. Proactive follow-ups and background work | Reuse Roam Automation for scheduled checks, bounded background work and supported event triggers. Bring useful progress, questions and results back to the main conversation, with Activity available on demand. Assess whether an outcome deserves a message; do not require Coordinator. | From the main chat arrange a check or bounded job, continue chatting, close the client and restart the service. Deliver a verified result once, stay quiet when nothing changes, preserve a task reference, and handle cancellation and uncertain effects without replay. Verify actual upstream interfaces before choosing how to dispatch and return results. |
+| 4. External agents | Use a supported external agent interface for Codex first, adding others only as needed. The personal assistant owns the goal and follows the same external session until it can verify the outcome; the owner can inspect and guide the professional agent when useful. | From the main chat delegate a sample coding task, continue unrelated conversation, steer and resume the same external session, inspect the actual changes and tests, and handle termination or uncertain effects without duplicate work. |
+| 5. Cross-interface continuity | Connect Rill CLI and Midi Rill through supported APIs or a narrow authenticated plugin adapter. Share relevant personal knowledge, Skills and preferences; carry project context, selected conversation references, assignments, progress and deliverables between the two hosts. Coordinate this step with Phase 5 device and client access where needed. | Start a task in the CLI, inspect its progress and result in Midi Rill, then send a follow-up from Midi Rill that the CLI can continue. Verify shared preferences and corrections in both, clear ownership of each task, no duplicate external effects on reconnect, and no direct writes to the other host's database. |
 
 Keep personal records portable, inspectable and separate from runtime authority and access grants. Select memory libraries and storage according to the actual memory requirements, not to recreate the earlier terminal's implementation.
 
@@ -215,7 +222,7 @@ Extend the same Roam deployment rather than starting another assistant for each 
 
 ## Next capabilities
 
-The active roadmap includes [Midi Rill adoption](#next-implementation--adopt-pi-roam-directly), followed by personal memory and learning and the remaining computer and client connections.
+The active work is [Phase 4](#phase-4--personal-memory-and-learning), beginning with the main conversation and personal memory, then automatic learning, proactive services and external agents. Phase 5 extends access when needed. The [completed Roam foundation](#roam-adoption--completed-foundation) remains maintained, but more infrastructure work is not a prerequisite unless a verified product requirement needs it.
 
 ### Personal assistant acceptance scenarios
 
