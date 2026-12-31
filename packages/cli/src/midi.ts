@@ -2,8 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { applyRoamPatch, officialPrefix, roamPatchStatus, verifyRoamPatch } from "./midi-patch.ts";
-import { deployMidi } from "./midi-plugin.ts";
-import { installManagedPlugin, switchManagedPlugin, updateManagedPlugin } from "./midi-plugin-lifecycle.ts";
+import { deployMidiPlugin, runNativeApplyCommand, runNativePluginCommand } from "./midi-plugin-lifecycle.ts";
 import {
   assertSafeHome,
   buildRoamEnvironment,
@@ -20,7 +19,12 @@ const usage = `Midi Rill
 
 Usage: rill midi --version | paths [--json] | status
        rill midi patch status|apply
-       rill midi plugin list [--json] | install [coordinator] | on|off [coordinator] | update coordinator
+       rill midi plugin install <source> [--yes]
+       rill midi plugin list|sources|check-updates [--json]
+       rill midi plugin update [<source>] | remove <source> | retry <source>
+       rill midi plugin on|off <plugin-name>... [--only]
+       rill midi rill install|update | on|off
+       rill midi apply
        rill midi login --link
        rill midi start|server [--port N]
        rill midi restart [--port N] [--wait SECONDS]
@@ -28,23 +32,48 @@ Usage: rill midi --version | paths [--json] | status
        rill midi upgrade [--check]
        rill midi rollback [--backup ID]`;
 
+const PLUGIN_ACTIONS = new Set(["install", "list", "sources", "check-updates", "update", "remove", "retry", "on", "off"]);
+const PLUGIN_NAMES = /^[a-z0-9][a-z0-9._-]*$/i;
+
 function checkArguments(command: string, args: string[]) {
   if (command === "patch" && args.length === 1 && ["status", "apply"].includes(args[0])) return;
   if (command === "plugin") {
     const [action, ...rest] = args;
-    if (!action || !["install", "on", "off", "list", "update"].includes(action)) throw new Error(usage);
-    if (action === "list") {
+    if (!action || !PLUGIN_ACTIONS.has(action)) throw new Error(usage);
+    if (rest.some((value) => /^--(?:dir|pi|host)(?:=|$)/.test(value))) throw new Error(usage);
+    if (action === "list" || action === "sources" || action === "check-updates") {
       if (rest.length === 0 || (rest.length === 1 && rest[0] === "--json")) return;
       throw new Error(usage);
     }
-    if (action === "update") {
-      if (rest.length === 1 && /^[a-z0-9][a-z0-9-]*$/.test(rest[0])) return;
+    if (action === "install") {
+      if (rest.length >= 1 && rest.length <= 2 && rest.filter((value) => value === "--yes").length === rest.length - 1 && !rest[0].startsWith("--")) return;
       throw new Error(usage);
     }
-    if (rest.length === 0 || (rest.length === 1 && /^[a-z0-9][a-z0-9-]*$/.test(rest[0]))) return;
+    if (action === "update") {
+      if (rest.length <= 1 && !rest.some((value) => value.startsWith("--"))) return;
+      throw new Error(usage);
+    }
+    if (action === "remove" || action === "retry") {
+      if (rest.length === 1 && !rest[0].startsWith("--")) return;
+      throw new Error(usage);
+    }
+    if (action === "on" || action === "off") {
+      const names = rest.filter((value) => value !== "--only");
+      if (
+        names.length > 0 && names.every((value) => PLUGIN_NAMES.test(value)) &&
+        rest.filter((value) => value === "--only").length <= 1
+      ) return;
+      throw new Error(usage);
+    }
     throw new Error(usage);
   }
+  if (command === "rill") {
+    if (args.length === 1 && ["install", "update", "on", "off"].includes(args[0])) return;
+    throw new Error(usage);
+  }
+  if (command === "apply" && args.length === 0) return;
   if (command === "login" && args.length === 1 && args[0] === "--link") return;
+  if (command === "paths" && args.length === 0) return;
   if (command === "paths" && args.length === 1 && args[0] === "--json") return;
   if (command === "upgrade" && (args.length === 0 || (args.length === 1 && args[0] === "--check"))) return;
   if (command === "rollback" && (args.length === 0 || (args.length === 2 && args[0] === "--backup" && /^[A-Za-z0-9._-]+$/.test(args[1])))) return;
@@ -68,6 +97,7 @@ function checkArguments(command: string, args: string[]) {
 async function run([command, ...args]: string[]) {
   if (!command || command === "--help" || command === "-h") return console.log(usage);
   checkArguments(command, args);
+  const cwd = process.cwd();
   const home = assertSafeHome(process.env.HOME);
   if (command === "upgrade" || command === "rollback") {
     await runMidiUpgradeCommand(command, args, { home });
@@ -76,12 +106,12 @@ async function run([command, ...args]: string[]) {
   if (command === "login" && !process.stdout.isTTY) {
     throw new Error("Request an owner link in a private terminal without output redirection");
   }
-  assertNoIncompleteUpgrade(home);
+  assertNoIncompleteUpgrade(home, { allowServiceStart: command === "server" });
 
   if (command === "patch") {
     if (args[0] === "apply") {
       const applied = applyRoamPatch({ home });
-      console.log(`Applied @earendil-works/pi-roam ${applied.manifest.version} patch to ${applied.prefix}`);
+      console.log(`Applied @earendil-works/pi-roam ${applied.version} adaptation to ${applied.prefix}`);
       return;
     }
     const status = roamPatchStatus({ home });
@@ -106,7 +136,6 @@ async function run([command, ...args]: string[]) {
   const paths = prepareRoamData(home);
   const data = paths.data;
   const env = buildRoamEnvironment(paths, home);
-  process.chdir(paths.childHome);
   const dir = ["--dir", data];
   if (command === "--version" || command === "version") {
     process.execve!(bin, [bin, "--version"], env);
@@ -115,40 +144,31 @@ async function run([command, ...args]: string[]) {
   const pathsJson = verifyRoamPaths(bin, env, data);
   if (command === "paths" && args.length) return process.stdout.write(pathsJson);
 
-  if (["start", "server", "restart", "login", "plugin"].includes(command)) {
+  if (["start", "server", "restart", "login", "plugin", "rill", "apply"].includes(command)) {
     checkVaultDirectories(paths.root);
     checkDevicePolicy();
     checkConfig(data);
     if (command === "plugin") {
-      const action = args[0];
-      const name = args.length > 1 ? args[1] : undefined;
-      if (name !== undefined && action !== "list") {
-        if (action === "install") {
-          const result = await installManagedPlugin({ home, id: name });
-          console.log(result.message);
-          console.log(`Backup: ${result.backupDir}`);
-          return;
-        }
-        if (action === "update") {
-          const result = await updateManagedPlugin({ home, id: name });
-          console.log(result.message);
-          console.log(`Backup: ${result.backupDir}`);
-          return;
-        }
-        if (action === "on" || action === "off") {
-          const result = await switchManagedPlugin({ home, id: name, on: action === "on" });
-          console.log(result.message);
-          return;
-        }
-      }
-      if (action === "install") {
-        execFileSync(bin, ["status", ...dir], { env, stdio: "ignore" });
-        deployMidi(data);
-        process.execve!(bin, [bin, "apply", ...dir], env);
-      }
-      if (action !== "list") args.push("rill.midi");
-      process.execve!(bin, [bin, command, ...args, ...dir], env);
+      const status = await runNativePluginCommand({ home, bin, env, data, args, cwd });
+      if (status !== 0) process.exitCode = status;
+      return;
     }
+    if (command === "apply") {
+      const status = await runNativeApplyCommand({ home, bin, env, data, cwd });
+      if (status !== 0) process.exitCode = status;
+      return;
+    }
+    if (command === "rill") {
+      if (args[0] === "install" || args[0] === "update") {
+        const status = await deployMidiPlugin({ home, bin, env, data });
+        if (status !== 0) process.exitCode = status;
+        return;
+      }
+      const status = await runNativePluginCommand({ home, bin, env, data, args: [args[0], "rill.midi"], cwd });
+      if (status !== 0) process.exitCode = status;
+      return;
+    }
+    process.chdir(paths.childHome);
     args.push("--host", profile.host);
 
     // Native starts print a fresh owner link. Only explicit login may display one.
@@ -162,6 +182,7 @@ async function run([command, ...args]: string[]) {
       process.execve!(bin, [bin, "status", ...dir], env);
     }
   }
+  process.chdir(paths.childHome);
   process.execve!(bin, [bin, command, ...dir, ...args], env);
 }
 

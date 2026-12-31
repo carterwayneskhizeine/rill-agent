@@ -1,0 +1,67 @@
+--- a/plugins/mcp/worker.ts
++++ b/plugins/mcp/worker.ts
+@@ -44,6 +44,7 @@
+ import { McpFileAuth } from "./file-auth.ts";
+ import { serveFileReport } from "./file-report.ts";
+ import { FileServers } from "./file-servers.ts";
++import { discoveryPolicy } from "../discovery-policy.ts";
+ import { fileTools, type ToolEntry } from "./file-tools.ts";
+ import { FILES_TOOLS } from "./files-agent-tools.ts";
+ import { McpFilesKind } from "./files-kind.ts";
+@@ -65,6 +66,8 @@
+ 	// The facet's file servers (a reload's facet has its own): the parts read them, an object of their own follows the
+ 	// open harness for them (a registry is read from an object's `self`).
+ 	const files = new FileServers();
++	const sources = discoveryPolicy()?.mcpFiles;
++	const fileSourcesEnabled = sources === undefined || sources.machine || sources.project;
+ 	thingHarness(self, McpServerKind, (things) => {
+ 		const servers = serversOf(things);
+ 		const taken = new Set(servers.map(({ part }) => part));
+@@ -111,26 +114,28 @@
+ 	// The kinds' own tools: the server's (make, read, configure, reconnect, ask_sign_in) beside its servers' tools, the
+ 	// mcp.json switches' (make, read, set).
+ 	thingTools(self, McpServerKind, AGENT_TOOLS);
+-	thingTools(self, McpFilesKind, FILES_TOOLS);
+-	thingHarness(self, McpFilesKind, (things) => {
+-		// An `override` kind: the nearest held applies (held nearest last), the ones above it don't.
+-		const nearest = things.at(-1);
+-		const read = withTicks(nearest?.ref, "read");
+-		files.want(
+-			nearest === undefined || read === undefined
+-				? undefined
++	if (fileSourcesEnabled) {
++		thingTools(self, McpFilesKind, FILES_TOOLS);
++		thingHarness(self, McpFilesKind, (things) => {
++			// An `override` kind: the nearest held applies (held nearest last), the ones above it don't.
++			const nearest = things.at(-1);
++			const read = withTicks(nearest?.ref, "read");
++			files.want(
++				nearest === undefined || read === undefined
++					? undefined
++					: {
++							thing: nearest.thing,
++							switches: { machineFile: read.machineFile.value, projectFile: read.projectFile.value },
++							signIns: read.signIns.value,
++						},
++			);
++			return read === undefined
++				? {}
+ 				: {
+-						thing: nearest.thing,
+-						switches: { machineFile: read.machineFile.value, projectFile: read.projectFile.value },
+-						signIns: read.signIns.value,
+-					},
+-		);
+-		return read === undefined
+-			? {}
+-			: {
+-					again: againWhen<unknown, unknown>([read.machineFile, read.projectFile, read.signIns], (value) => value),
+-				};
+-	});
++						again: againWhen<unknown, unknown>([read.machineFile, read.projectFile, read.signIns], (value) => value),
++					};
++		});
++	}
+ 	serveFileReport(host, files);
+ 	// The machine part's starter from an object of its own: a worker without the environments plugin (a test's) still
+ 	// follows the locations, its servers' starts refused until a starter is there.

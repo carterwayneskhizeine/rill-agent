@@ -1,0 +1,74 @@
+--- a/plugins/prompt/agents-files-found.ts
++++ b/plugins/prompt/agents-files-found.ts
+@@ -10,7 +10,8 @@
+ import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
+ import type { AgentsFileSource, FoundFile } from "./agents-files-list.ts";
+ import { answered, fromRoot, present } from "./machine-paths.ts";
+-import { GLOBAL_FOLDER, NAMES, type WatchTarget } from "./project-context.ts";
++import { agentsFileNames, GLOBAL_FOLDER, type WatchTarget } from "./project-context.ts";
++import { discoveryPolicy, fileAllowed, policyPath } from "../discovery-policy.ts";
+ 
+ /** Where to look: the server's machine and the location's, and the location's folder. */
+ export type Where = {
+@@ -51,11 +52,12 @@
+ 	context: Context,
+ ): Promise<{ readonly server: readonly WatchTarget[]; readonly machine: readonly WatchTarget[] }> {
+ 	const folders = await candidateFolders(at, context);
++	const names = agentsFileNames();
+ 	const targetsOn = async (fs: ExecutionEnv) => {
+ 		const targets: WatchTarget[] = [];
+ 		for (const folder of folders) {
+ 			if (folder.fs !== fs) continue;
+-			for (const name of NAMES) targets.push({ path: answered(await fs.joinPath([folder.path, name], context)) });
++			for (const name of names) targets.push({ path: answered(await fs.joinPath([folder.path, name], context)) });
+ 		}
+ 		return targets;
+ 	};
+@@ -67,6 +69,25 @@
+ 
+ /** The folders a file may be in, in prompt order, each with its switch. */
+ async function candidateFolders(at: Where, context: Context): Promise<readonly Folder[]> {
++	const policy = discoveryPolicy();
++	if (policy !== undefined) {
++		const found: Folder[] = [];
++		const add = async (
++			fs: ExecutionEnv,
++			source: "serverGlobal" | "machineGlobal" | "workingFolder",
++			folder: string | undefined,
++		) => {
++			for (const root of policy.agentsFiles.roots) {
++				if (root.source !== source) continue;
++				const path = await policyPath(fs, root.path, folder, context);
++				if (path !== undefined) found.push({ fs, path, source });
++			}
++		};
++		await add(at.server, "serverGlobal", undefined);
++		if (!at.ownMachine) await add(at.machine, "machineGlobal", undefined);
++		await add(at.machine, "workingFolder", at.folder);
++		return found;
++	}
+ 	const globalOn = async (fs: ExecutionEnv) => answered(await fs.absolutePath(GLOBAL_FOLDER, context));
+ 	const [serverGlobal, machineGlobal, working] = await Promise.all([
+ 		globalOn(at.server),
+@@ -110,7 +131,7 @@
+ async function nameIn({ fs, path: folder }: Folder, context: Context): Promise<string | undefined> {
+ 	// Every name asked at once: one round trip to a remote machine, not one per name.
+ 	const asked = await Promise.all(
+-		NAMES.map(async (name) => {
++		agentsFileNames().map(async (name) => {
+ 			const path = answered(await fs.joinPath([folder, name], context));
+ 			return { name, size: await fileSize(fs, path, context) };
+ 		}),
+@@ -121,6 +142,12 @@
+ 
+ /** The size of the file at `path`, through a link; `undefined` when it is no file (missing, a folder, a broken link). */
+ async function fileSize(fs: ExecutionEnv, path: string, context: Context): Promise<number | undefined> {
++	const policy = discoveryPolicy();
++	if (policy?.agentsFiles.links === "refuse") {
++		if (!(await fileAllowed(fs, path, context, "refuse"))) return undefined;
++		const info = present(await fs.fileInfo(path, context));
++		return info?.kind === "file" ? info.size : undefined;
++	}
+ 	// Resolved first: `fileInfo` doesn't follow a link.
+ 	const real = present(await fs.canonicalPath(path, context));
+ 	const info = real === undefined ? undefined : present(await fs.fileInfo(real, context));

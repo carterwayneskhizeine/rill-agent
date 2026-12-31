@@ -1,0 +1,43 @@
+--- a/plugins/mcp/server.ts
++++ b/plugins/mcp/server.ts
+@@ -22,10 +22,13 @@
+ import { McpSignInRequest } from "./sign-in-request.ts";
+ import { serveSignIns } from "./sign-ins.ts";
+ import { serveStore } from "./store.ts";
++import { discoveryPolicy } from "../discovery-policy.ts";
+ 
+ export default defineFacet((host, self) => {
++	const sources = discoveryPolicy()?.mcpFiles;
++	const fileSourcesEnabled = sources === undefined || sources.machine || sources.project;
+ 	// This Pi's and its administrator's mcp.json: declared here, kept as server things (`pi-file.ts`).
+-	self.contribute(ConfigFiles, [McpFile]);
++	if (fileSourcesEnabled) self.contribute(ConfigFiles, [McpFile]);
+ 	// The agents' ask for a person's sign-in at a server (`sign-in-request.ts`).
+ 	serveRequestTypes(self, [McpSignInRequest]);
+ 	host.serve(McpSignInSources, {
+@@ -43,16 +46,20 @@
+ 	serveSignIns(host);
+ 	serveConnection(host);
+ 	serveMcpServer(host);
+-	serveMcpPiFile(host);
++	if (fileSourcesEnabled) serveMcpPiFile(host);
+ 	contribute(host, mcpPlugin.id("oauth-sign-in"), (self) => {
+ 		const receiver = self.registry(OAuthReturnReceiver);
+ 		const keep = self.registry(MachineConnections);
+ 		self.contribute(CredentialFlows, [
+ 			mcpSignInFlow(() => receiver.value),
+-			mcpFilesSignInFlow(
+-				() => receiver.value,
+-				() => keep.value,
+-			),
++			...(fileSourcesEnabled
++				? [
++						mcpFilesSignInFlow(
++							() => receiver.value,
++							() => keep.value,
++						),
++					]
++				: []),
+ 		]);
+ 	});
+ 	serveFilesStore(host);

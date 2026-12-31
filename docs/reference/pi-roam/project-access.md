@@ -1,10 +1,10 @@
 # Project access: instructions, Skills and MCP
 
-[Source ledger](README.md#roam-extensions) · [Profile isolation](storage-and-profile.md) · [Native plugin behavior](plugins-and-skills.md#native-instructions-and-skills) · [Patch maintenance](../../../patches/pi-roam/1.12.0/README.md)
+[Source ledger](README.md#roam-extensions) · [Profile isolation](storage-and-profile.md) · [Native plugin behavior](plugins-and-skills.md#native-instructions-and-skills) · [Patch maintenance](../../../patches/pi-roam/adaptation/README.md)
 
-Midi Rill enables Pi Roam's native project instructions, Skills and MCP servers inside the isolated Rill profile. A reviewed downstream patch for Pi Roam 1.12.0 adds a discovery policy read before any path is constructed, stat'ed, read, warm-up scanned or watched. Without the policy the upstream package behaves as before. The patch keeps the native Skill parser and progressive disclosure, instruction parser, template handling and MCP client and Settings flow.
+Midi Rill enables Pi Roam's native project instructions, Skills and MCP servers inside the isolated Rill profile. The version-independent [adaptation rules](../../../patches/pi-roam/adaptation/README.md) add a discovery policy read before any path is constructed, stat'ed, read, warm-up scanned or watched. Without the policy the upstream package behaves as before. The rules keep the native Skill parser and progressive disclosure, instruction parser, template handling and MCP client and Settings flow.
 
-The [patch README](../../../patches/pi-roam/1.12.0/README.md) owns the manifest, exact policy schema, apply commands and maintenance conditions. This page describes what Rill loads and the boundary it enforces.
+The [adaptation guide](../../../patches/pi-roam/adaptation/README.md) owns the manifest, exact policy schema, apply commands and maintenance conditions. This page describes what Rill loads and the boundary it enforces.
 
 ## Who authorizes a project
 
@@ -41,9 +41,9 @@ The native folder picker, file search, file expansion and file index receive the
 
 ## Profile, staging and environment
 
-The launcher verifies the official npm installation and a staged patched copy kept at `~/.local/share/rill-midi-patched/`. The official package is never modified. `rill midi patch apply` builds and verifies the staged copy; every lifecycle command verifies its version, marker and file hashes before starting Roam. The policy is passed to the server, workers and child processes through `PI_ROAM_DISCOVERY`.
+The launcher verifies the official npm installation and a staged adapted copy kept at `~/.local/share/rill-midi-patched/`. The official package is never modified. `rill midi patch apply` builds and verifies the staged copy from the version-independent rule set; every lifecycle command verifies its version, marker and file hashes before starting Roam. The policy is passed to the server, workers and child processes through `PI_ROAM_DISCOVERY`.
 
-The profile's `pi.json` keeps only the host and the unrelated disabled plugins (`pi.shell-env`, `pi.ssh`, `pi.radius`). `pi.prompt` and `pi.mcp` remain enabled. An existing profile containing exactly the previous locked configuration is migrated on launch; any other configuration is refused without copying its contents into an error. The launcher rejects unsafe profile links, hard links, `.pi` entries, a device policy at `/etc/pi`, unsafe homes and unsafe `~/.rill/skills/` entries. Existing `~/.local/share/rill-midi/`, `~/.rill/roam/`, terminal records and the CLI database remain independent.
+The profile's `pi.json` keeps `host` set to `127.0.0.1` and at least the unrelated disabled plugins (`pi.shell-env`, `pi.ssh`, `pi.radius`) off; native plugin sources, switches and other settings are preserved, and missing required defaults are merged on launch. `pi.prompt` and `pi.mcp` remain enabled. The launcher rejects unsafe profile links (except Roam's native plugin source and copy layout), hard links, `.pi` entries, a device policy at `/etc/pi`, unsafe homes and unsafe `~/.rill/skills/` entries. Existing `~/.local/share/rill-midi/`, `~/.rill/roam/`, terminal records and the CLI database remain independent.
 
 The launcher builds the Roam environment from its own process environment: PATH, exported API keys, proxies, locale, version-manager and tool variables reach the server, workers, Bash and MCP children, while Rill overrides HOME, XDG paths, TMPDIR, NODE_COMPILE_CACHE and PI_ROAM_DISCOVERY and removes inherited `PI_*` variables and `NODE_OPTIONS`. The [architecture](../../architecture.md#rill-data-directory) owns the rule, including systemd and Tavily config adaptation; values are not logged or placed in prompts.
 

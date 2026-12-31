@@ -17,12 +17,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { pathToFileURL } from "node:url";
 import { test, type TestContext } from "node:test";
 import { verifyBackup, verifySqliteIntegrity } from "../src/midi-backup.ts";
 import { reservePort } from "../src/midi-compat.ts";
-import { pluginLinkName, pluginRequest, pluginSourceKey, SUPPORTED_PLUGINS } from "../src/midi-managed.ts";
 import { copyMidiPluginSource } from "../src/midi-plugin.ts";
+import { assertNoIncompleteUpgrade } from "../src/midi-upgrade.ts";
 
 const CLI_FILES = [
   "midi.ts", "midi-patch.ts", "midi-plugin.ts", "midi-managed.ts", "midi-plugin-lifecycle.ts", "midi-profile.ts", "midi-compat.ts", "midi-backup.ts", "midi-upgrade.ts",
@@ -50,21 +49,17 @@ const UPSTREAM_FILES = [
 const REQUIRED_PLUGINS = ["docs", "preferences", "coding", "prompt", "mcp", "files", "sessions", "harness", "transcript", "secrets", "backup", "sign-in", "auth"];
 
 const FAKE_BIN = `#!/usr/bin/env node
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { pathToFileURL } from "node:url";
 const pkgRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const pkgVersion = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8")).version;
 const fixture = existsSync(join(pkgRoot, "fixture.json")) ? JSON.parse(readFileSync(join(pkgRoot, "fixture.json"), "utf8")) : {};
 const args = process.argv.slice(2);
 const dirIndex = args.indexOf("--dir");
 const dataDir = dirIndex >= 0 ? args[dirIndex + 1] : undefined;
-const managed = fixture.managed;
-function managedPresent() { return Boolean(managed) && existsSync(join(dataDir, "plugin-sources", managed.link)); }
-function managedOn() { try { return JSON.parse(readFileSync(join(dataDir, "fake-managed-switch.json"), "utf8")).on !== false; } catch { return true; } }
 const portIndex = args.indexOf("--port");
 const port = portIndex >= 0 ? Number(args[portIndex + 1]) : 0;
 function bump(name) { const p = join(pkgRoot, name + ".count"); const n = existsSync(p) ? Number(readFileSync(p, "utf8")) + 1 : 1; writeFileSync(p, String(n)); return n; }
@@ -72,9 +67,41 @@ function failWhen(rule, counter) { if (rule === "always") return true; if (rule 
 function pidPath() { return join(dataDir, "fake-server.pid"); }
 function running() { try { const pid = Number(readFileSync(pidPath(), "utf8")); process.kill(pid, 0); return true; } catch { return false; } }
 function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+function switches() { try { return JSON.parse(readFileSync(join(dataDir, "fake-switches.json"), "utf8")); } catch { return {}; } }
+function pluginNamesAt(root, depth = 0) {
+  const out = [];
+  let entries;
+  try { entries = readdirSync(root, { withFileTypes: true }); } catch { return out; }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+    const path = join(root, entry.name);
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) { if (depth < 3) out.push(...pluginNamesAt(path, depth + 1)); continue; }
+    if (entry.name !== "plugin.json" || !entry.isFile()) continue;
+    try { const name = JSON.parse(readFileSync(path, "utf8")).name; if (typeof name === "string" && name && !out.includes(name)) out.push(name); } catch {}
+  }
+  return out;
+}
+function installedSources() {
+  const sources = join(dataDir, "plugin-sources");
+  if (!existsSync(sources)) return [];
+  return readdirSync(sources).sort().flatMap((name) => {
+    const link = join(sources, name);
+    try {
+      if (!lstatSync(link).isSymbolicLink()) return [];
+      const target = resolve(dirname(link), readlinkSync(link));
+      return [{ name, link, target, names: pluginNamesAt(target) }];
+    } catch { return []; }
+  });
+}
+function sourceKey(source) {
+  if (source === undefined) return "dir:/missing";
+  return source.startsWith("git:") || source.startsWith("npm:") || source.startsWith("dir:") ? source : "dir:" + source;
+}
 if (args[0] === "--version" || args[0] === "version") { console.log(pkgVersion); process.exit(0); }
 if (args[0] === "plugin" && args[1] === "check") {
   if (fixture.pluginCheckError) { console.log(JSON.stringify([{ level: "error", path: "plugin.ts", text: fixture.pluginCheckError }])); process.exit(1); }
+  if (fixture.installedPluginCheckError && !String(args[2]).endsWith("plugin-repo")) { console.log(JSON.stringify([{ level: "error", path: "plugin.json", text: fixture.installedPluginCheckError }])); process.exit(1); }
   console.log("[]"); process.exit(0);
 }
 if (args[0] === "paths") {
@@ -109,61 +136,64 @@ if (args[0] === "apply") { if (failWhen(fixture.failApply, "apply")) process.exi
 if (args[0] === "plugin" && args[1] === "list") {
   const refused = failWhen(fixture.refusePlugin, "list");
   const failedBuiltIn = fixture.failBuiltInPlugin === true || fixture.failBuiltInPlugin === "second";
+  const known = switches();
+  const sourcePlugins = installedSources().flatMap((source) => source.names);
   console.log(JSON.stringify({ v: 1, plugins: [
-    { name: "rill.midi", title: "Midi Rill", state: refused ? "refused" : "loaded", switch: { kind: "free", on: true, from: "default" } },
+    { name: "rill.midi", title: "Midi Rill", state: refused ? "refused" : "loaded", switch: { kind: "free", on: known["rill.midi"] !== false, from: "default" } },
     ...(failedBuiltIn ? [{ name: "pi.prompt", title: "Prompt", state: "failed", switch: { kind: "free", on: true, from: "default" } }] : []),
-    ...(managedPresent() ? [{ name: managed.pluginName, title: "Coordinator", origin: "installed", state: "loaded", switch: { kind: "free", on: managedOn(), from: "app" } }] : []),
+    ...sourcePlugins.map((name) => ({ name, title: name, origin: "installed", state: fixture.failInstalledPlugin === name ? "failed" : "loaded", switch: { kind: "free", on: known[name] !== false, from: "app" } })),
   ] })); process.exit(0);
 }
-if (managed && args[0] === "plugin" && args[1] === "sources") {
-  const rows = managedPresent() ? [{ source: managed.source, label: managed.request, repository: managed.link, plugins: [managed.pluginName], pinned: true, state: { kind: "ready" } }] : [];
+if (args[0] === "plugin" && args[1] === "sources") {
+  const rows = installedSources().map((source) => ({ source: sourceKey(source.target), label: source.target, repository: source.name, plugins: source.names, pinned: false, state: { kind: "ready" } }));
   console.log(JSON.stringify({ v: 1, sources: rows })); process.exit(0);
 }
-if (managed && args[0] === "plugin" && (args[1] === "on" || args[1] === "off")) {
+if (args[0] === "plugin" && (args[1] === "on" || args[1] === "off")) {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(dataDir, "fake-managed-switch.json"), JSON.stringify({ on: args[1] === "on" }));
-  console.log(managed.pluginName + "  " + args[1]); console.log("server  server  reloaded"); console.log("web  web  reloaded"); process.exit(0);
+  const names = args.slice(2).filter((value, index, list) => value !== "--only" && value !== "--dir" && list[index - 1] !== "--dir" && !value.startsWith("--"));
+  const known = switches();
+  for (const name of names) known[name] = args[1] === "on";
+  writeFileSync(join(dataDir, "fake-switches.json"), JSON.stringify(known));
+  for (const name of names) console.log(name + "  " + args[1]);
+  console.log("server  server  reloaded"); console.log("web  web  reloaded"); process.exit(0);
 }
-if (managed && args[0] === "plugin" && args[1] === "remove") {
-  if (args[2] !== managed.source || !managedPresent()) { console.error("pi-roam: ChordError: control: no such plugin source is listed"); process.exit(1); }
-  rmSync(join(dataDir, "plugin-sources", managed.link), { force: true });
-  console.log("removed " + managed.source); process.exit(0);
+if (args[0] === "plugin" && args[1] === "remove") {
+  const wanted = args[2];
+  const sources = installedSources();
+  const match = sources.find((source) => source.name === wanted || source.target === wanted || sourceKey(source.target) === wanted || "dir:" + source.target === wanted);
+  if (!match) { console.error("pi-roam: no such plugin source is listed"); process.exit(1); }
+  rmSync(match.link, { force: true });
+  console.log("removed " + wanted); process.exit(0);
 }
-if (managed && args[0] === "plugin" && args[1] === "install") {
-  if (fixture.failManagedInstallAt !== undefined) {
-    const n = bump("managed-install");
-    if (n >= Number(fixture.failManagedInstallAt)) {
+if (args[0] === "plugin" && (args[1] === "update" || args[1] === "retry")) {
+  console.log((args[1] === "update" ? "updated " : "retried ") + (args[2] ?? "all plugin sources")); process.exit(0);
+}
+if (args[0] === "plugin" && args[1] === "install") {
+  if (fixture.failPluginInstallAt !== undefined) {
+    const n = bump("plugin-install");
+    if (n >= Number(fixture.failPluginInstallAt)) {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       writeFileSync(join(dataDir, "plugin-install-failed.marker"), "partial install\\n", { mode: 0o600 });
-      console.error("synthetic managed plugin install failed");
+      console.error("synthetic plugin install failed");
       process.exit(1);
     }
-  } else {
-    bump("managed-install");
-  }
-  const copies = join(dataDir, "plugin-copies");
+  } else bump("plugin-install");
+  const source = args[2];
+  const target = resolve(source);
+  if (!existsSync(target)) { console.error("pi-roam: plugin source not found: " + source); process.exit(1); }
   const sources = join(dataDir, "plugin-sources");
-  mkdirSync(copies, { recursive: true, mode: 0o700 });
   mkdirSync(sources, { recursive: true, mode: 0o700 });
-  rmSync(join(sources, managed.link), { force: true });
-  const copyDir = join(copies, managed.copyId);
-  rmSync(copyDir, { recursive: true, force: true });
-  mkdirSync(copyDir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(copyDir, ".pi-roam-copy"), JSON.stringify({ source: managed.source, createdAt: Date.now() }), { mode: 0o600 });
-  writeFileSync(join(copyDir, "copy.json"), JSON.stringify({
-    source: managed.source, request: managed.request,
-    artifact: { kind: "git", url: managed.url, ref: { kind: "commit" }, commit: managed.commit },
-    deps: "installed", provisional: false, loadFailed: false,
-  }), { mode: 0o600 });
-  cpSync(managed.packageDir, join(copyDir, "package"), { recursive: true });
-  symlinkSync(join(copyDir, "package"), join(sources, managed.link));
-  console.log("installed " + managed.source + " " + managed.commit.slice(0, 7));
+  const slug = target.split(/[\\/]/).filter(Boolean).pop().toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 12) || "plugin";
+  let linkName = "dir-" + slug + "-installed00000";
+  if (installedSources().some((entry) => entry.target === target)) { console.log(source + " is a plugin source already"); process.exit(0); }
+  symlinkSync(target, join(sources, linkName));
+  console.log("installed " + source);
   console.log("server  server  reloaded"); console.log("web  web  reloaded"); process.exit(0);
 }
 if (args[0] === "plugin") { console.log("ok"); process.exit(0); }
 if (args[0] === "config") { console.log("{}"); process.exit(0); }
 process.exit(0);
-`;
+`
 
 function sha256(value: string | Buffer) {
   return createHash("sha256").update(value).digest("hex");
@@ -181,24 +211,29 @@ function writeFile(root: string, relative: string, content: string, mode = 0o644
 
 function bundleContent(version: string, bundle: string) {
   const tag = bundle === "dist/main.js" ? "M" : "W";
-  const safe = version.replace(/[^0-9A-Za-z]/g, "_");
   const lines = [`const version = ${JSON.stringify(version)};\n`];
   for (let i = 0; i < 4; i += 1) {
-    lines.push(`export const token${i} = "UPSTREAM_${tag}_${safe}_${i}";\n`);
+    lines.push(`export const token${i} = "UPSTREAM_${tag}_${i}";\n`);
   }
   return lines.join("");
 }
 
-function upstreamContent(path: string, version: string) {
-  return `export const source = ${JSON.stringify(`${version}:${path}`)};\n`;
+function upstreamContent(_path: string, version: string) {
+  return [
+    'export const policy = "upstream";',
+    'export const helper = "helper";',
+    'export const helperTwo = "helperTwo";',
+    'export const helperThree = "helperThree";',
+    `export const sourceVersion = ${JSON.stringify(version)};`,
+  ].join("\n") + "\n";
 }
 
-function patchedContent(path: string, version: string) {
-  return `${upstreamContent(path, version)}export const patched = ${JSON.stringify(`${version}:${path}`)};\n`;
+function patchedContent(_path: string, version: string) {
+  return upstreamContent(_path, version).replace('export const policy = "upstream";', 'export const policy = "patched";');
 }
 
-function newFileContent(version: string) {
-  return `export const discoveryPolicyVersion = ${JSON.stringify(version)};\n`;
+function newFileContent() {
+  return 'export const discoveryPolicyVersion = "stable";\n';
 }
 
 function contractFiles(plugin: string, facet: string) {
@@ -362,45 +397,37 @@ export const Fragment: any;
   }
 }
 
-function writePatchVersion(agentRoot: string, version: string, packageRoot: string) {
-  const patchRoot = join(agentRoot, "patches/pi-roam", version);
-  const files = [];
-  const bundleReplacement = (path: string, content: string) => {
-    const safe = version.replace(/[^0-9A-Za-z]/g, "_");
-    const tag = path === "dist/main.js" ? "M" : "W";
-    const replacements = [];
-    let patchedText = content;
-    for (let i = 0; i < 4; i += 1) {
-      const before = `UPSTREAM_${tag}_${safe}_${i}`;
-      const after = `PATCHED_${tag}_${safe}_${i}`;
-      assert.equal(content.split(before).length - 1, 1, `expected one ${before}`);
-      replacements.push({ before, after });
-      patchedText = patchedText.replace(before, after);
-    }
-    return { replacements, patched: sha256(patchedText) };
-  };
+function writeAdaptationRules(agentRoot: string, packageRoot: string) {
+  const patchRoot = join(agentRoot, "patches/pi-roam/adaptation");
+  const files: Record<string, unknown>[] = [];
   for (const bundle of ["dist/main.js", "dist/worker.js"]) {
-    const content = readFileSync(join(packageRoot, bundle), "utf8");
-    const { replacements, patched } = bundleReplacement(bundle, content);
-    files.push({ path: bundle, upstream: sha256(content), patched, replacements });
+    const tag = bundle === "dist/main.js" ? "M" : "W";
+    const replacements = [];
+    for (let i = 0; i < 4; i += 1) {
+      replacements.push({ before: `UPSTREAM_${tag}_${i}`, after: `PATCHED_${tag}_${i}` });
+    }
+    files.push({ path: bundle, action: "replacements", replacements });
   }
   const newPath = "plugins/discovery-policy.ts";
-  const newContent = newFileContent(version);
+  const newContent = newFileContent();
   writeFile(patchRoot, `files/${newPath}`, newContent);
-  files.push({ path: newPath, upstream: null, patched: sha256(newContent) });
+  files.push({ path: newPath, action: "add", source: `files/${newPath}`, sha256: sha256(newContent) });
   for (const path of UPSTREAM_FILES) {
-    const content = readFileSync(join(packageRoot, path), "utf8");
-    const patchedSource = patchedContent(path, version);
-    writeFile(patchRoot, `files/${path}`, patchedSource);
-    files.push({ path, upstream: sha256(content), patched: sha256(patchedSource) });
+    const upstream = readFileSync(join(packageRoot, path), "utf8");
+    const patchedSource = patchedContent(path, "1.12.0");
+    assert.ok(upstream.startsWith('export const policy = "upstream";'));
+    const diff = `--- a/${path}\n+++ b/${path}\n@@ -1,2 +1,2 @@\n-export const policy = "upstream";\n+export const policy = "patched";\n export const helper = "helper";\n`;
+    const diffRel = `diffs/${path}.diff`;
+    writeFile(patchRoot, diffRel, diff);
+    files.push({ path, action: "diff", diff: diffRel, sha256: sha256(diff) });
+    assert.ok(patchedSource.includes('export const policy = "patched";'));
   }
-  writeFile(patchRoot, "manifest.json", JSON.stringify({
+  writeFile(patchRoot, "rules.json", JSON.stringify({
+    format: 1,
     package: "@earendil-works/pi-roam",
-    version,
-    reason: "synthetic upgrade fixture",
+    reason: "synthetic version-independent upgrade fixture",
     files,
   }, null, 2) + "\n");
-  writeFile(patchRoot, "README.md", `# Pi Roam ${version} synthetic patch\n`);
   return patchRoot;
 }
 
@@ -485,7 +512,7 @@ async function createFixture(t: TestContext, options: { version?: string; fixtur
   const oldPackage = join(base, "packages-src", version, "package");
   writeOfficialPackage(oldPackage, version, { fixture: options.fixture });
   installOfficial(home, oldPackage, version);
-  writePatchVersion(agent, version, oldPackage);
+  writeAdaptationRules(agent, oldPackage);
 
   const tarballDir = join(base, "tarballs");
   mkdirSync(tarballDir, { recursive: true });
@@ -605,7 +632,7 @@ process.exit(1);
 
   return {
     base, home, agent, profile, oldPackage, fakeBin, serverPort,
-    run, runWith, setRelease, startOld, writePatchVersion: (v: string, root: string) => writePatchVersion(agent, v, root),
+    run, runWith, setRelease, startOld,
   };
 }
 
@@ -617,7 +644,7 @@ test("upgrade --check reports a same-version independent reinstall without chang
   assert.match(result.stdout, /Latest npm release: 1\.12\.0/);
   assert.match(result.stdout, /No newer official release is published; 1\.12\.0 passed the independent reinstall check/);
   assert.match(result.stdout, /No cross-version migration was performed/);
-  assert.match(result.stdout, /ok patch: 19 files compatible/);
+  assert.match(result.stdout, /ok adaptation: 19 version-independent discovery rules applied/);
   assert.match(result.stdout, /ok rehearsal: Isolated start, plugin load and stop passed/);
   assert.equal(JSON.parse(readFileSync(join(f.home, ".local/share/rill-midi/lib/node_modules/@earendil-works/pi-roam/package.json"), "utf8")).version, "1.12.0");
   assert.equal(existsSync(join(f.home, ".rill/midi-upgrade/backups")), false);
@@ -635,7 +662,6 @@ test("upgrade switches versions, preserves data and vault key, and rollback rest
   const keyBefore = readFileSync(join(f.home, ".rill/.roam.secrets-key-fixture/key"), "utf8");
   const candidate = join(f.base, "packages-src", "1.13.0/package");
   writeOfficialPackage(candidate, "1.13.0");
-  f.writePatchVersion("1.13.0", candidate);
   f.setRelease("1.13.0", candidate);
 
   const check = f.run("upgrade", "--check");
@@ -774,68 +800,56 @@ test("candidate package, interface, patch and plugin incompatibilities are rejec
 
   const enginePkg = join(f.base, "packages-src", "1.13.0/package");
   writeOfficialPackage(enginePkg, "1.13.0", { engines: ">=99.0.0" });
-  f.writePatchVersion("1.13.0", enginePkg);
   rejectCheck("1.13.0", enginePkg, { engines: ">=99.0.0" }, /FAILED node: Release 1\.13\.0 requires Node >=99\.0\.0/);
 
   const exportPkg = join(f.base, "packages-src", "1.13.1/package");
   writeOfficialPackage(exportPkg, "1.13.1", { omitExport: "./v1/web/kit" });
-  f.writePatchVersion("1.13.1", exportPkg);
   rejectCheck("1.13.1", exportPkg, {}, /Candidate package exports \.\/v1\/web\/kit is missing/);
 
   const nativePkg = join(f.base, "packages-src", "1.13.2/package");
   writeOfficialPackage(nativePkg, "1.13.2", { omitPlugin: "backup" });
-  f.writePatchVersion("1.13.2", nativePkg);
   rejectCheck("1.13.2", nativePkg, {}, /Candidate built-in plugin backup is missing/);
 
   const tamperPkg = join(f.base, "packages-src", "1.13.3/package");
   writeOfficialPackage(tamperPkg, "1.13.3");
-  f.writePatchVersion("1.13.3", tamperPkg);
   rejectCheck("1.13.3", tamperPkg, { tamper: true }, /Candidate package integrity check failed: installed package has an unexpected file: dist\/tampered\.js/);
 
   const sriPkg = join(f.base, "packages-src", "1.13.4/package");
   writeOfficialPackage(sriPkg, "1.13.4");
-  f.writePatchVersion("1.13.4", sriPkg);
   rejectCheck("1.13.4", sriPkg, { integrity: "sha512-bad" }, /Tarball integrity mismatch for 1\.13\.4/);
 
   const contractPkg = join(f.base, "packages-src", "1.13.5/package");
   writeOfficialPackage(contractPkg, "1.13.5", { brokenContract: true });
-  f.writePatchVersion("1.13.5", contractPkg);
   rejectCheck("1.13.5", contractPkg, {}, /Rill plugin does not type-check against release/);
 
   const pluginCheckPkg = join(f.base, "packages-src", "1.13.6/package");
   writeOfficialPackage(pluginCheckPkg, "1.13.6", { fixture: { pluginCheckError: "synthetic plugin rule failure" } });
-  f.writePatchVersion("1.13.6", pluginCheckPkg);
   rejectCheck("1.13.6", pluginCheckPkg, {}, /Pi Roam plugin check: plugin\.ts: synthetic plugin rule failure/);
 
   const failedBuiltInPkg = join(f.base, "packages-src", "1.13.9/package");
   writeOfficialPackage(failedBuiltInPkg, "1.13.9", { fixture: { failBuiltInPlugin: true } });
-  f.writePatchVersion("1.13.9", failedBuiltInPkg);
   rejectCheck("1.13.9", failedBuiltInPkg, {}, /FAILED rehearsal: Plugin pi\.prompt failed to load in the rehearsal profile/);
 
-  // No reviewed patch for the release: all 19 files must be reviewed and regenerated.
-  const noPatchPkg = join(f.base, "packages-src", "1.13.7/package");
-  writeOfficialPackage(noPatchPkg, "1.13.7");
-  rejectCheck("1.13.7", noPatchPkg, {}, /No reviewed patch for @earendil-works\/pi-roam 1\.13\.7.*19 patch files/s);
+  // Changed discovery context and a missing bundle replacement fail adaptation before switching.
+  const contextPkg = join(f.base, "packages-src", "1.13.7/package");
+  writeOfficialPackage(contextPkg, "1.13.7");
+  const contextMutated = join(f.base, "packages-src", "1.13.7-mutated/package");
+  cpSync(contextPkg, contextMutated, { recursive: true });
+  writeFileSync(join(contextMutated, "plugins/files/complete.ts"), "export const changed = true;\n");
+  rejectCheck("1.13.7", contextMutated, {}, /Adaptation for Pi Roam 1\.13\.7 failed at plugins\/files\/complete\.ts: adaptation diff hunk.*does not match the release source/s);
 
-  // Patch upstream hash mismatch and bundle replacement mismatch report the affected files.
-  const hashPkg = join(f.base, "packages-src", "1.13.8/package");
-  writeOfficialPackage(hashPkg, "1.13.8");
-  f.writePatchVersion("1.13.8", hashPkg);
-  const hashMutated = join(f.base, "packages-src", "1.13.8-mutated/package");
-  cpSync(hashPkg, hashMutated, { recursive: true });
-  writeFileSync(join(hashMutated, "plugins/files/complete.ts"), "export const changed = true;\n");
-  writeFileSync(join(hashMutated, "dist/main.js"), readFileSync(join(hashMutated, "dist/main.js"), "utf8").replace(/UPSTREAM_M_1_13_8_0/, "CHANGED_TOKEN"));
-  rejectCheck("1.13.8", hashMutated, {}, /plugins\/files\/complete\.ts: Incompatible @earendil-works\/pi-roam 1\.13\.8: installed plugins\/files\/complete\.ts does not match the patch/);
-  f.setRelease("1.13.8", hashMutated);
-  const replacementResult = f.run("upgrade", "--check");
-  assert.equal(replacementResult.status, 1);
-  assert.match(replacementResult.stdout, /dist\/main\.js: Pi Roam patch replacement did not match once in dist\/main\.js/);
+  const tokenPkg = join(f.base, "packages-src", "1.13.8/package");
+  writeOfficialPackage(tokenPkg, "1.13.8");
+  const tokenMutated = join(f.base, "packages-src", "1.13.8-mutated/package");
+  cpSync(tokenPkg, tokenMutated, { recursive: true });
+  writeFileSync(join(tokenMutated, "dist/main.js"), readFileSync(join(tokenMutated, "dist/main.js"), "utf8").replace("UPSTREAM_M_0", "CHANGED_TOKEN"));
+  rejectCheck("1.13.8", tokenMutated, {}, /Adaptation for Pi Roam 1\.13\.8 failed at dist\/main\.js: replacement 1.*matched 0 times/);
 
-  // A full upgrade command also refuses a missing patch and keeps the running old service.
-  f.setRelease("1.13.7", noPatchPkg);
+  // A full upgrade command also refuses an adaptation conflict and keeps the running old service.
+  f.setRelease("1.13.7", contextMutated);
   const rejected = f.run("upgrade");
   assert.equal(rejected.status, 1);
-  assert.match(rejected.stderr, /No reviewed patch for @earendil-works\/pi-roam 1\.13\.7/);
+  assert.match(rejected.stderr, /Adaptation for Pi Roam 1\.13\.7 failed at plugins\/files\/complete\.ts/);
   const state = JSON.parse(readFileSync(join(f.home, ".rill/midi-upgrade/state.json"), "utf8"));
   assert.equal(state.transaction, undefined);
   assert.equal(state.last.status, "rejected");
@@ -854,7 +868,6 @@ test("plugin load and startup failures restore the old version automatically and
 
   const rehearsalFailPkg = join(f.base, "packages-src", "1.13.0/package");
   writeOfficialPackage(rehearsalFailPkg, "1.13.0", { fixture: { refusePlugin: "always" } });
-  f.writePatchVersion("1.13.0", rehearsalFailPkg);
   f.setRelease("1.13.0", rehearsalFailPkg);
   const rehearsalResult = f.run("upgrade");
   assert.equal(rehearsalResult.status, 1);
@@ -863,7 +876,6 @@ test("plugin load and startup failures restore the old version automatically and
 
   const startRehearsalPkg = join(f.base, "packages-src", "1.13.1/package");
   writeOfficialPackage(startRehearsalPkg, "1.13.1", { fixture: { failStart: "always" } });
-  f.writePatchVersion("1.13.1", startRehearsalPkg);
   f.setRelease("1.13.1", startRehearsalPkg);
   const startRehearsal = f.run("upgrade", "--check");
   assert.equal(startRehearsal.status, 1);
@@ -871,7 +883,6 @@ test("plugin load and startup failures restore the old version automatically and
 
   const liveStartPkg = join(f.base, "packages-src", "1.13.2/package");
   writeOfficialPackage(liveStartPkg, "1.13.2", { fixture: { failStart: "second" } });
-  f.writePatchVersion("1.13.2", liveStartPkg);
   f.setRelease("1.13.2", liveStartPkg);
   const liveStart = f.run("upgrade");
   assert.equal(liveStart.status, 1);
@@ -890,7 +901,6 @@ test("plugin load and startup failures restore the old version automatically and
 
   const migrateFailPkg = join(f.base, "packages-src", "1.13.3/package");
   writeOfficialPackage(migrateFailPkg, "1.13.3", { fixture: { mutateOnStart: true, refusePlugin: "second" } });
-  f.writePatchVersion("1.13.3", migrateFailPkg);
   f.setRelease("1.13.3", migrateFailPkg);
   const migrateFail = f.run("upgrade");
   assert.equal(migrateFail.status, 1);
@@ -917,6 +927,28 @@ test("plugin load and startup failures restore the old version automatically and
   assert.equal(status.status, 0);
   assert.match(status.stdout, new RegExp(`port\\s+${port}\\b`));
   assert.equal(verifyBackup(join(f.home, ".rill/midi-upgrade/backups", state.last.backupId)).ok, true);
+});
+
+
+test("service start permission permits only the live operation during an incomplete transaction", t => {
+  const home = mkdtempSync(join(tmpdir(), "rill-service-start-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = join(home, ".rill/midi-upgrade");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "state.json"), JSON.stringify({
+    format: 1,
+    transaction: {
+      id: "upgrade-test", kind: "upgrade", phase: "verifying",
+      fromVersion: "1.12.0", toVersion: "1.12.0", startedAt: new Date().toISOString(), pid: process.pid,
+    },
+  }), { mode: 0o600 });
+  assert.throws(() => assertNoIncompleteUpgrade(home, { allowServiceStart: true }), /is incomplete/);
+  const marker = join(dir, ".service-start");
+  writeFileSync(marker, JSON.stringify({ pid: process.pid }), { mode: 0o600 });
+  assert.doesNotThrow(() => assertNoIncompleteUpgrade(home, { allowServiceStart: true }));
+  assert.throws(() => assertNoIncompleteUpgrade(home), /is incomplete/);
+  writeFileSync(marker, JSON.stringify({ pid: 999999999 }), { mode: 0o600 });
+  assert.throws(() => assertNoIncompleteUpgrade(home, { allowServiceStart: true }), /is incomplete/);
 });
 
 test("same-version reinstall upgrades independently and rolls back to the saved snapshot", async t => {
@@ -987,7 +1019,6 @@ test("rollback refuses tampered backups and incomplete transactions recover expl
   const afterPort = await afterFixture.startOld();
   const candidate = join(afterFixture.base, "packages-src", "1.14.0/package");
   writeOfficialPackage(candidate, "1.14.0");
-  afterFixture.writePatchVersion("1.14.0", candidate);
   afterFixture.setRelease("1.14.0", candidate);
   const upgraded = afterFixture.run("upgrade");
   assert.equal(upgraded.status, 0, upgraded.stdout + upgraded.stderr);
@@ -1061,96 +1092,74 @@ test("rollback refuses tampered backups and incomplete transactions recover expl
   assert.match(statusAfter.stdout, new RegExp(`port\\s+${afterPort}\\b`));
 });
 
-test("managed Coordinator installs, toggles, updates and recovers through native plugin commands", async t => {
-  const coordinator = SUPPORTED_PLUGINS[0];
-  const packageBase = mkdtempSync(join(tmpdir(), "rill-managed-pkg-"));
-  chmodSync(packageBase, 0o700);
-  const packageDir = join(packageBase, "package");
-  writeFile(packageDir, "plugin.json", JSON.stringify({ name: coordinator.pluginName, version: coordinator.version, requires: coordinator.requires }) + "\n", 0o600);
-  writeFile(packageDir, "package.json", JSON.stringify({
-    name: coordinator.packageName,
-    version: coordinator.version,
-    license: coordinator.license,
-    peerDependencies: { "@earendil-works/pi-roam": coordinator.peerRange },
-    dependencies: coordinator.dependencies,
-  }) + "\n", 0o600);
-  writeFile(packageDir, "LICENSE", `${coordinator.license} License\n`, 0o600);
-  writeFile(packageDir, "tsconfig.json", JSON.stringify({
-    compilerOptions: { strict: true, target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", skipLibCheck: true, noEmit: true, types: [] },
-    include: ["index.ts"],
-  }) + "\n", 0o600);
-  writeFile(packageDir, "index.ts", "export const value: number = 1;\n", 0o600);
-  const copyId = "01a2c629-2e8b-773b-a224-2c7d962960fc";
-  const managed = {
-    pluginName: coordinator.pluginName,
-    packageName: coordinator.packageName,
-    version: coordinator.version,
-    url: coordinator.url,
-    commit: coordinator.commit,
-    source: pluginSourceKey(coordinator),
-    request: pluginRequest(coordinator),
-    link: pluginLinkName(coordinator),
-    license: coordinator.license,
-    packageDir,
-    copyId,
-  };
-  const fixture = await createFixture(t, { fixture: { managed } });
-  t.after(() => rmSync(packageBase, { recursive: true, force: true }));
-  const port = await fixture.startOld();
-  assert.ok(port > 0);
-  const runtimeBefore = readFileSync(join(fixture.home, ".rill/runtime.sqlite"), "utf8");
-  const legacySessionBefore = readFileSync(join(fixture.home, ".rill/sessions/old.jsonl"), "utf8");
-  const officialBefore = readFileSync(join(fixture.home, ".local/share/rill-midi/lib/node_modules/@earendil-works/pi-roam/package.json"), "utf8");
-  const { installManagedPlugin, switchManagedPlugin, updateManagedPlugin } = await import(
-    pathToFileURL(join(fixture.agent, "packages/cli/src/midi-plugin-lifecycle.ts")).href
-  );
+test("native plugin sources migrate the legacy registry and stay compatible, backed up and restorable through upgrades", async t => {
+  const f = await createFixture(t);
+  const port = await f.startOld();
+  const runtimeBefore = readFileSync(join(f.home, ".rill/runtime.sqlite"), "utf8");
+  const legacySessionBefore = readFileSync(join(f.home, ".rill/sessions/old.jsonl"), "utf8");
+  const pluginDir = join(f.base, "installed-plugin");
+  writeFile(pluginDir, "plugin.json", JSON.stringify({ name: "example.installed", version: "1.0.0", requires: ["pi.harness"] }) + "\n", 0o600);
+  writeFile(pluginDir, "package.json", JSON.stringify({ name: "example-installed", version: "1.0.0", peerDependencies: { "@earendil-works/pi-roam": "*" } }) + "\n", 0o600);
+  writeFile(pluginDir, "index.ts", "export const value: number = 1;\n", 0o600);
 
-  const managedPlugin = () => {
-    const plugins = JSON.parse(fixture.run("plugin", "list").stdout) as { plugins: { name: string; state?: string; switch?: { on?: boolean } }[] };
-    return plugins.plugins.find((plugin) => plugin.name === "badlogic.coordinator");
-  };
-  const installed = await installManagedPlugin({ home: fixture.home, id: "coordinator" });
-  assert.match(installed.message, /Installed Coordinator \(badlogic\.coordinator 0\.2\.0\)/);
-  assert.equal(verifyBackup(installed.backupDir).ok, true);
-  assert.equal(managedPlugin()?.switch?.on, true);
-  assert.equal(managedPlugin()?.state, "loaded");
+  const installed = f.run("plugin", "install", pluginDir, "--yes");
+  assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+  assert.match(installed.stdout, /installed /);
+  const listed = JSON.parse(f.run("plugin", "list", "--json").stdout) as { plugins: { name: string; state?: string; switch?: { on?: boolean } }[] };
+  assert.equal(listed.plugins.find((plugin) => plugin.name === "example.installed")?.state, "loaded");
+  assert.equal(listed.plugins.find((plugin) => plugin.name === "rill.midi")?.state, "loaded");
+  const sources = JSON.parse(f.run("plugin", "sources", "--json").stdout) as { sources: { repository: string; plugins: string[] }[] };
+  assert.deepEqual(sources.sources[0].plugins, ["example.installed"]);
+  const linkName = sources.sources[0].repository;
 
-  await switchManagedPlugin({ home: fixture.home, id: "coordinator", on: false });
-  assert.equal(managedPlugin()?.switch?.on, false);
-  assert.equal(JSON.parse(fixture.run("plugin", "list").stdout).plugins.find((plugin: { name: string }) => plugin.name === "rill.midi").state, "loaded");
-  await switchManagedPlugin({ home: fixture.home, id: "coordinator", on: true });
-  assert.equal(managedPlugin()?.switch?.on, true);
-  assert.equal(managedPlugin()?.state, "loaded");
+  assert.equal(f.run("plugin", "off", "example.installed").status, 0);
+  let afterSwitch = JSON.parse(f.run("plugin", "list", "--json").stdout) as { plugins: { name: string; switch?: { on?: boolean } }[] };
+  assert.equal(afterSwitch.plugins.find((plugin) => plugin.name === "example.installed")?.switch?.on, false);
+  assert.equal(afterSwitch.plugins.find((plugin) => plugin.name === "rill.midi")?.switch?.on, true);
+  assert.equal(f.run("plugin", "on", "example.installed").status, 0);
+  assert.equal(f.run("plugin", "update", "example.installed").status, 0);
+  assert.equal(f.run("plugin", "retry", "example.installed").status, 0);
 
-  fixture.setRelease("1.12.0", fixture.oldPackage);
-  const check = fixture.run("upgrade", "--check");
-  assert.equal(check.status, 0, check.stderr || check.stdout);
-  assert.match(check.stdout, /ok plugin: Rill and managed plugin \(coordinator\) checks and TypeScript types pass/);
-  assert.match(check.stdout, /ok rehearsal: Isolated start, plugin load and stop passed \(rill\.midi, coordinator\)/);
+  const legacy = { format: 1, plugins: [{ link: linkName }] };
+  writeFileSync(join(f.profile.data, ".rill-managed-plugins.json"), JSON.stringify(legacy, null, 2) + "\n", { mode: 0o600 });
+  assert.equal(f.run("plugin", "list").status, 0);
+  assert.equal(existsSync(join(f.profile.data, ".rill-managed-plugins.json")), false);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.profile.data, ".rill-managed-plugins.migrated.json"), "utf8")), legacy);
 
-  const updated = await updateManagedPlugin({ home: fixture.home, id: "coordinator" });
-  assert.match(updated.message, /Reinstalled Coordinator \(badlogic\.coordinator 0\.2\.0\)/);
-  assert.match(updated.message, /No newer reviewed Coordinator version/);
-  assert.equal(verifyBackup(updated.backupDir).ok, true);
-  assert.equal(managedPlugin()?.switch?.on, true);
+  f.setRelease("1.12.0", f.oldPackage);
+  const check = f.run("upgrade", "--check");
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+  assert.match(check.stdout, /ok plugin: Rill plugin and 1 installed plugin source check\(s\) pass/);
+  assert.match(check.stdout, /ok rehearsal: Isolated start, plugin load and stop passed \(rill\.midi, example\.installed\)/);
 
-  const stagedFixture = join(fixture.home, ".local/share/rill-midi-patched/lib/node_modules/@earendil-works/pi-roam/fixture.json");
-  const stagedConfig = JSON.parse(readFileSync(stagedFixture, "utf8"));
-  stagedConfig.failManagedInstallAt = 6;
-  writeFileSync(stagedFixture, JSON.stringify(stagedConfig, null, 2) + "\n");
-  await assert.rejects(
-    () => updateManagedPlugin({ home: fixture.home, id: "coordinator" }),
-    /synthetic managed plugin install failed[\s\S]*previous plugin state was restored/,
-  );
-  assert.equal(existsSync(join(fixture.profile.data, "plugin-install-failed.marker")), false);
-  assert.equal(managedPlugin()?.switch?.on, true);
-  assert.equal(managedPlugin()?.state, "loaded");
-  assert.equal(JSON.parse(fixture.run("plugin", "list").stdout).plugins.find((plugin: { name: string }) => plugin.name === "rill.midi").switch.on, true);
-  assert.equal(readFileSync(join(fixture.home, ".rill/runtime.sqlite"), "utf8"), runtimeBefore);
-  assert.equal(readFileSync(join(fixture.home, ".rill/sessions/old.jsonl"), "utf8"), legacySessionBefore);
-  assert.equal(readFileSync(join(fixture.home, ".local/share/rill-midi/lib/node_modules/@earendil-works/pi-roam/package.json"), "utf8"), officialBefore);
-  assert.match(fixture.run("patch", "status").stdout, /patch applied/);
-  const state = JSON.parse(readFileSync(join(fixture.home, ".rill/midi-upgrade/state.json"), "utf8"));
-  assert.equal(state.last.status, "failed");
-  assert.match(state.last.recovery, /Previous plugin state restored/);
+  const upgraded = f.run("upgrade");
+  assert.equal(upgraded.status, 0, upgraded.stdout + upgraded.stderr);
+  const state = JSON.parse(readFileSync(join(f.home, ".rill/midi-upgrade/state.json"), "utf8"));
+  const backup = verifyBackup(join(f.home, ".rill/midi-upgrade/backups", state.active.previousBackupId));
+  assert.equal(backup.ok, true, backup.issues.join("; "));
+  assert.equal(backup.manifest?.source.pluginSources?.some((source) => source.link === linkName && source.kind === "external"), true);
+
+  const rolledBack = f.run("rollback");
+  assert.equal(rolledBack.status, 0, rolledBack.stdout + rolledBack.stderr);
+  const afterRollback = JSON.parse(f.run("plugin", "list", "--json").stdout) as { plugins: { name: string; state?: string }[] };
+  assert.equal(afterRollback.plugins.find((plugin) => plugin.name === "example.installed")?.state, "loaded");
+  assert.equal(readFileSync(join(f.home, ".rill/runtime.sqlite"), "utf8"), runtimeBefore);
+  assert.equal(readFileSync(join(f.home, ".rill/sessions/old.jsonl"), "utf8"), legacySessionBefore);
+  const status = spawnSync(join(f.home, ".local/share/rill-midi-patched/bin/pi-roam"), ["status", "--dir", f.profile.data], {
+    encoding: "utf8", env: { ...process.env, HOME: f.home },
+  });
+  assert.equal(status.status, 0);
+  assert.match(status.stdout, new RegExp(`port\\s+${port}\\b`));
+
+  const incompatiblePkg = join(f.base, "packages-src", "1.12.0-incompatible/package");
+  cpSync(f.oldPackage, incompatiblePkg, { recursive: true });
+  writeFileSync(join(incompatiblePkg, "fixture.json"), JSON.stringify({ installedPluginCheckError: "installed plugin is incompatible" }, null, 2) + "\n");
+  f.setRelease("1.12.0", incompatiblePkg);
+  const incompatible = f.run("upgrade", "--check");
+  assert.equal(incompatible.status, 1);
+  assert.match(incompatible.stdout + incompatible.stderr, /installed plugin is incompatible/);
+  assert.equal(JSON.parse(readFileSync(join(f.home, ".local/share/rill-midi/lib/node_modules/@earendil-works/pi-roam/package.json"), "utf8")).version, "1.12.0");
+  assert.equal(f.run("plugin", "remove", linkName).status, 0);
+  const removed = JSON.parse(f.run("plugin", "list", "--json").stdout) as { plugins: { name: string }[] };
+  assert.equal(removed.plugins.some((plugin) => plugin.name === "example.installed"), false);
 });

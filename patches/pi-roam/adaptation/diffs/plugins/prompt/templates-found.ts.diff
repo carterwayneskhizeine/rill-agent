@@ -1,0 +1,40 @@
+--- a/plugins/prompt/templates-found.ts
++++ b/plugins/prompt/templates-found.ts
+@@ -10,6 +10,7 @@
+ import type { WatchTarget } from "./project-context.ts";
+ import { templateFile } from "./template-file.ts";
+ import type { FoundTemplates, Template, TemplateSource } from "./templates-list.ts";
++import { discoveryPolicy, policyPath } from "../discovery-policy.ts";
+ 
+ /**
+  * The prompt templates found at a location, and the targets of the links the look followed (`linked`), which a watch of
+@@ -20,10 +21,11 @@
+ /** The prompt templates at `at`, project ones first (see the file's head). */
+ export async function foundTemplates(at: Where, context: Context): Promise<FoundTemplatesAt> {
+ 	const folders = await foldersOf(at, context);
++	const exclude = discoveryPolicy()?.files.exclude ?? [];
+ 	const entries = (
+ 		await Promise.all(
+ 			folders.map(async ({ path, source }) =>
+-				((await entriesOf(at.env, path, context)) ?? [])
++				((await entriesOf(at.env, path, context, exclude)) ?? [])
+ 					.filter((entry) => entry.kind === "file" && entry.name.endsWith(MD))
+ 					.map((entry) => ({ entry, source })),
+ 			),
+@@ -73,6 +75,16 @@
+ 
+ /** The templates folders at `at`, project first. */
+ async function foldersOf({ env, home, folder }: Where, context: Context): Promise<readonly Folder[]> {
++	const policy = discoveryPolicy();
++	if (policy !== undefined) {
++		const found = await Promise.all(
++			policy.templates.roots.map(async (root): Promise<Folder | undefined> => {
++				const path = await policyPath(env, root.path, folder, context);
++				return path === undefined ? undefined : { path, source: root.source };
++			}),
++		);
++		return found.filter((entry): entry is Folder => entry !== undefined);
++	}
+ 	const join = async (parts: string[]) => answered(await env.joinPath(parts, context));
+ 	return [
+ 		{ path: await join([folder, ".pi", "prompts"]), source: "project" },

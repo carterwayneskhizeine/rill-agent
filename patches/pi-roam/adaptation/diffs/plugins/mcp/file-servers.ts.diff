@@ -1,0 +1,135 @@
+--- a/plugins/mcp/file-servers.ts
++++ b/plugins/mcp/file-servers.ts
+@@ -27,6 +27,7 @@
+ import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+ import type { McpServerKey } from "./contract.ts";
+ import { type McpFileAuth, SIGN_IN } from "./file-auth.ts";
++import { discoveryPolicy } from "../discovery-policy.ts";
+ import {
+ 	type FileConfig,
+ 	type FileProblem,
+@@ -150,6 +151,11 @@
+ 	#closed = false;
+ 	#known = false;
+ 
++	constructor() {
++		const sources = fileSources();
++		if (!sources.machine && !sources.project) this.#wantKnown.resolve();
++	}
++
+ 	/** Takes `harness` (a reload's new one; `undefined`: none) for the environments at the locations. */
+ 	attach(harness: OpenHarness | undefined): void {
+ 		this.#harness = harness;
+@@ -176,7 +182,8 @@
+ 	 */
+ 	want(wanted: Wanted | undefined): void {
+ 		const before = this.#wanted;
+-		this.#wanted = wanted;
++		const sources = fileSources();
++		this.#wanted = sources.machine || sources.project ? wanted : undefined;
+ 		this.#wantKnown.resolve();
+ 		const thingChanged = before?.thing !== wanted?.thing;
+ 		for (const { location, run } of this.runs()) {
+@@ -543,22 +550,27 @@
+ 		const { servers } = this.#parts;
+ 		const own = this.#scope.context;
+ 		const switches = servers.switches;
+-		if (switches === undefined) return this.#idle(OFF);
++		const sources = fileSources();
++		if (switches === undefined || (!sources.machine && !sources.project)) return this.#idle(OFF);
+ 		const env = await servers.harness?.env(this.location, own);
+ 		if (this.#closed) return;
+ 		if (env === undefined) return this.#idle(NO_MACHINE);
+-		const binding = await this.#bound(env);
++		const binding = await this.#bound(env, sources);
+ 		// The switches changed while the environment or binding was awaited: the reconcile scheduled with that change
+ 		// reads under the new ones, never this one under those it began with.
+ 		if (this.#closed || !sameSwitches(servers.switches, switches)) return;
+ 		if (this.#read === undefined) {
+ 			const generation = this.#readGeneration;
+-			const machine = switches.machineFile
+-				? await readMachine(env, binding.paths.machine, own)
+-				: await notRead(env, "machine", binding.paths.machine, own);
+-			const project = switches.projectFile
+-				? await readProject(env, binding.paths.project, machine.config?.servers ?? [], own)
+-				: await notRead(env, "project", binding.paths.project, own);
++			const machine = !sources.machine
++				? EMPTY_FILE
++				: switches.machineFile
++					? await readMachine(env, binding.paths.machine, own)
++					: await notRead(env, "machine", binding.paths.machine, own);
++			const project = !sources.project
++				? EMPTY_FILE
++				: switches.projectFile
++					? await readProject(env, binding.paths.project, machine.config?.servers ?? [], own)
++					: await notRead(env, "project", binding.paths.project, own);
+ 			// Made stale while it read: the next reconcile, scheduled with that change, reads again.
+ 			if (generation !== this.#readGeneration) return;
+ 			this.#read = { machine, project };
+@@ -621,31 +633,38 @@
+ 	 * The binding through `env`, watching both files first: a binding through another environment (another file
+ 	 * namespace), or whose watcher failed once a refresh came, is let go and made anew.
+ 	 */
+-	async #bound(env: ExecutionEnv): Promise<Binding> {
++	async #bound(env: ExecutionEnv, sources: { readonly machine: boolean; readonly project: boolean }): Promise<Binding> {
+ 		const old = this.#binding;
+ 		if (old !== undefined && old.fileSystemId === env.id && !(old.failed && this.#rewatch)) return old;
+ 		this.#rewatch = false;
+ 		await this.#unbind();
+ 		const own = this.#scope.context;
+-		const machine = await env.absolutePath(MACHINE_FILE, own);
+-		const project = await env.joinPath([this.location.folder, ".pi", "mcp.json"], own);
++		const machine = sources.machine ? await env.absolutePath(MACHINE_FILE, own) : undefined;
++		const project = sources.project
++			? await env.joinPath([this.location.folder, ".pi", "mcp.json"], own)
++			: undefined;
+ 		const binding: Binding = {
+ 			fileSystemId: env.id,
+-			paths: { machine: machine.ok ? machine.value : MACHINE_FILE, project: project.ok ? project.value : "" },
++			paths: {
++				machine: sources.machine ? (machine?.ok ? machine.value : MACHINE_FILE) : "",
++				project: sources.project ? (project?.ok ? project.value : "") : "",
++			},
+ 			watcher: undefined,
+ 			failed: false,
+ 		};
+ 		this.#binding = binding;
+ 		this.#stale();
+ 		const targets = [binding.paths.machine, binding.paths.project].filter((path) => path !== "");
+-		const watched = await env.watch(
+-			targets.map((path) => ({ path })),
+-			(change) => this.#filesChanged(binding, change),
+-			own,
+-		);
+-		if (!watched.ok) binding.failed = true;
+-		else if (this.#binding !== binding) await watched.value.stop(BACKGROUND_CONTEXT);
+-		else binding.watcher = watched.value;
++		if (targets.length > 0) {
++			const watched = await env.watch(
++				targets.map((path) => ({ path })),
++				(change) => this.#filesChanged(binding, change),
++				own,
++			);
++			if (!watched.ok) binding.failed = true;
++			else if (this.#binding !== binding) await watched.value.stop(BACKGROUND_CONTEXT);
++			else binding.watcher = watched.value;
++		}
+ 		return binding;
+ 	}
+ 
+@@ -677,6 +696,15 @@
+ /** The machine's own file, before `~` is resolved there (the AGENTS.md files' global folder). */
+ const MACHINE_FILE = "~/.config/pi/mcp.json";
+ 
++/** A file source the policy disables: no path is asked for and no file is read. */
++const EMPTY_FILE: Parsed<never> = { read: undefined, config: undefined };
++
++/** The mcp.json file sources the policy allows (both when no policy is set). */
++function fileSources(): { readonly machine: boolean; readonly project: boolean } {
++	const configured = discoveryPolicy()?.mcpFiles;
++	return configured === undefined ? { machine: true, project: true } : configured;
++}
++
+ /** The largest file read: an `mcp.json` file is a few entries; a larger one is refused, never read whole. */
+ const MAX_FILE_BYTES = 256 * 1024;
+ 

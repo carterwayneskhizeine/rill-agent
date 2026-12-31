@@ -1,0 +1,39 @@
+--- a/plugins/prompt/loads.ts
++++ b/plugins/prompt/loads.ts
+@@ -224,16 +224,18 @@
+ 		if (this.#serverWatch === undefined) {
+ 			const own = this.#own.context;
+ 			this.#serverWatch = watchTargets(this.#server, false, own).then((targets) =>
+-				startWatch(
+-					this.#server,
+-					targets,
+-					this.#serverWatching,
+-					() => {
+-						for (const load of this.#loads.values()) load.changed();
+-					},
+-					() => !this.#closed,
+-					own,
+-				),
++				targets.length === 0
++					? true
++					: startWatch(
++							this.#server,
++							targets,
++							this.#serverWatching,
++							() => {
++								for (const load of this.#loads.values()) load.changed();
++							},
++							() => !this.#closed,
++							own,
++						),
+ 			);
+ 			// A caller that left doesn't wait on it: its failure is never unhandled (the next caller meets it).
+ 			this.#serverWatch.catch(() => {});
+@@ -529,6 +531,7 @@
+ 	context: Context,
+ ): Promise<boolean> {
+ 	if (!live()) return false;
++	if (targets.length === 0) return true;
+ 	const started = await fs.watch(
+ 		targets,
+ 		(change) => {

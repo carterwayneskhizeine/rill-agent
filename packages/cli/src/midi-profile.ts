@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { validateManagedPluginState } from "./midi-managed.ts";
+import { migrateLegacyPluginRegistry } from "./midi-managed.ts";
 
 export const profile = {
   host: "127.0.0.1",
@@ -26,6 +26,8 @@ export const previousProfile = {
   plugins: { off: ["pi.prompt", "pi.mcp", "pi.shell-env", "pi.ssh", "pi.radius"] },
 };
 
+const requiredOff = new Set(profile.plugins.off);
+
 export function privateDirectory(path: string) {
   if (!lstatSync(path, { throwIfNoEntry: false })) mkdirSync(path, { mode: 0o700 });
   const info = lstatSync(path);
@@ -34,8 +36,9 @@ export function privateDirectory(path: string) {
   }
 }
 
-// Check links before descending. Roam can follow configuration links outside --dir. The profile root
-// allows only the validated managed plugin source links and their copies.
+// Check links before descending. Roam owns native plugin links and copies; every other profile entry must
+// remain a regular file or directory without links or .pi metadata. The plugin directories themselves are
+// preserved as Roam created them, including package-manager links and external local-folder links.
 export function checkTree(path: string, options: { profileData?: boolean } = {}) {
   const profileRoot = path;
   const validate = (dir: string) => {
@@ -46,6 +49,16 @@ export function checkTree(path: string, options: { profileData?: boolean } = {})
         if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid!()) {
           throw new Error(`Unsafe Roam profile entry: ${file}`);
         }
+        for (const child of readdirSync(file)) {
+          const childPath = join(file, child);
+          const childInfo = lstatSync(childPath);
+          if (childInfo.uid !== process.getuid!()) throw new Error(`Unsafe Roam profile entry: ${childPath}`);
+          if (entry.name === "plugin-sources") {
+            if (!childInfo.isSymbolicLink()) throw new Error(`Unsafe Roam profile entry: ${childPath}`);
+          } else if (!childInfo.isDirectory() || childInfo.isSymbolicLink()) {
+            throw new Error(`Unsafe Roam profile entry: ${childPath}`);
+          }
+        }
         continue;
       }
       if (entry.isSymbolicLink() || (entry.isFile() && lstatSync(file).nlink > 1) || entry.name === ".pi") {
@@ -54,7 +67,6 @@ export function checkTree(path: string, options: { profileData?: boolean } = {})
       if (entry.isDirectory()) validate(file);
     }
   };
-  if (options.profileData) validateManagedPluginState(path);
   validate(path);
 }
 
@@ -69,6 +81,14 @@ export function writeConfig(path: string, data: unknown) {
   }
 }
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Keeps Rill's loopback host and disabled base plugins while allowing Roam's native Web UI and CLI to store
+ * plugin sources, on/off switches and update checks in pi.json. Unknown settings are preserved.
+ */
 export function checkConfig(data: string) {
   const path = join(data, "pi.json");
   const info = lstatSync(path, { throwIfNoEntry: false });
@@ -76,21 +96,48 @@ export function checkConfig(data: string) {
     writeConfig(path, profile);
     return;
   }
-  if (info.isFile() && info.uid === process.getuid!() && !(info.mode & 0o077)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(path, "utf8"));
-    } catch {
-      // A parser diagnostic could contain private configuration values.
-      throw new Error(`Unverified Pi configuration: ${path}`);
-    }
-    if (isDeepStrictEqual(parsed, profile)) return;
-    if (isDeepStrictEqual(parsed, previousProfile)) {
-      writeConfig(path, profile);
-      return;
+  if (!info.isFile() || info.uid !== process.getuid!() || (info.mode & 0o077)) {
+    throw new Error(`Unverified Pi configuration: ${path}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    // A parser diagnostic could contain private configuration values.
+    throw new Error(`Unverified Pi configuration: ${path}`);
+  }
+  if (isDeepStrictEqual(parsed, profile)) return;
+  if (isDeepStrictEqual(parsed, previousProfile)) {
+    writeConfig(path, profile);
+    return;
+  }
+  if (!isObject(parsed)) throw new Error(`Unverified Pi configuration: ${path}`);
+  if (parsed.host !== undefined && parsed.host !== profile.host) {
+    throw new Error(`Unverified Pi configuration: host must be ${profile.host}`);
+  }
+  if (parsed.plugins !== undefined && !isObject(parsed.plugins)) {
+    throw new Error(`Unverified Pi configuration: plugins must be an object`);
+  }
+  const plugins = (parsed.plugins as Record<string, unknown> | undefined) ?? {};
+  const off = plugins.off;
+  if (off !== undefined && (!Array.isArray(off) || off.some((name) => typeof name !== "string"))) {
+    throw new Error(`Unverified Pi configuration: plugins.off must be a list of plugin names`);
+  }
+  const mergedOff = [...(off as string[] | undefined ?? [])];
+  let changed = false;
+  if (parsed.host !== profile.host) changed = true;
+  for (const name of requiredOff) {
+    if (!mergedOff.includes(name)) {
+      mergedOff.push(name);
+      changed = true;
     }
   }
-  throw new Error(`Unverified Pi configuration: ${path}`);
+  if (!changed) return;
+  writeConfig(path, {
+    ...parsed,
+    host: profile.host,
+    plugins: { ...plugins, off: mergedOff },
+  });
 }
 
 export function ensureSkillsDirectory(root: string) {
@@ -170,6 +217,7 @@ export function prepareRoamData(home: string): RoamPaths {
   if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`Refusing to adopt an existing directory: ${data}`);
   }
+  migrateLegacyPluginRegistry(data);
   const childHome = join(data, "home");
   const tmp = join(data, "tmp");
   privateDirectory(childHome);

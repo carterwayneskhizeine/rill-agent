@@ -11,12 +11,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   checkCandidateCompatibility,
   compareVersions,
-  compatibilityInputForRecord,
   installCandidate,
   queryOfficialRelease,
   reservePort,
@@ -26,9 +25,8 @@ import {
   type ReleaseInfo,
 } from "./midi-compat.ts";
 import {
-  type ManagedPluginRecord,
-  type SupportedPlugin,
-  validateManagedPluginState,
+  readInstalledPluginSources,
+  type InstalledPluginSource,
 } from "./midi-managed.ts";
 import {
   createBackupSnapshot,
@@ -38,29 +36,21 @@ import {
 } from "./midi-backup.ts";
 import {
   applyRoamPatch,
-  availablePatchVersions,
-  checkPatchCompatibility,
   officialPrefix,
-  patchRootForVersion,
-  readPatchManifest,
   readStageMarker,
-  resolvePatchRoot,
   stagedPrefix,
   verifyRoamPatch,
   type PatchIssue,
-  type PatchManifest,
 } from "./midi-patch.ts";
 import {
   buildRoamEnvironment,
   checkConfig,
   checkDevicePolicy,
-  checkTree,
   checkVaultDirectories,
   prepareRoamData,
   privateDirectory,
   verifyRoamPaths,
 } from "./midi-profile.ts";
-import { DatabaseSync } from "node:sqlite";
 
 export type UpgradePhase = "staging" | "checked" | "stopped" | "backed_up" | "switching" | "switched" | "verifying" | "restoring";
 
@@ -73,6 +63,7 @@ export type UpgradeTransaction = {
   backupId?: string;
   wasRunning?: boolean;
   port?: number;
+  serviceUnit?: string;
   startedAt: string;
   pid: number;
 };
@@ -101,6 +92,7 @@ export type UpgradeState = {
     installedAt?: string;
     restoredAt?: string;
     previousBackupId?: string;
+    serviceUnit?: string;
   };
   transaction?: UpgradeTransaction;
   last?: UpgradeLast;
@@ -251,9 +243,35 @@ function acquireLock(home: string, owner: LockOwner, allowStale: boolean) {
   return () => rmSync(dir, { recursive: true, force: true });
 }
 
+function serviceStartMarker(home: string) {
+  return join(upgradeDirectory(home), ".service-start");
+}
+
+function serviceStartAllowed(home: string) {
+  const path = serviceStartMarker(home);
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info?.isFile() || info.isSymbolicLink() || info.uid !== process.getuid!()) return false;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
+    return typeof parsed.pid === "number" && Number.isInteger(parsed.pid) && parsed.pid > 0 && pidAlive(parsed.pid);
+  } catch {
+    return false;
+  }
+}
+
+/** Lets the service manager start the Midi Rill server while this operation holds the lock or transaction. */
+function allowServiceStart(home: string) {
+  const dir = upgradeDirectory(home);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = serviceStartMarker(home);
+  writeFileSync(path, JSON.stringify({ pid: process.pid }), { mode: 0o600 });
+  return () => rmSync(path, { force: true });
+}
+
 /** Refuses ordinary Midi Rill lifecycle commands while an upgrade or rollback is incomplete. */
-export function assertNoIncompleteUpgrade(home: string) {
+export function assertNoIncompleteUpgrade(home: string, options?: { allowServiceStart?: boolean }) {
   if (!lstatSync(upgradeDirectory(home), { throwIfNoEntry: false })) return;
+  if (options?.allowServiceStart && serviceStartAllowed(home)) return;
   const state = readUpgradeState(home);
   if (state?.transaction) {
     throw new Error(
@@ -293,56 +311,53 @@ function readInstalledVersion(prefix: string) {
   }
 }
 
-export type LiveManagedPlugin = {
-  record: ManagedPluginRecord;
-  catalog: SupportedPlugin;
-  packageDir: string;
-  enabled: boolean;
-};
+function systemctlUser(args: string[]) {
+  return spawnSync("systemctl", ["--user", ...args], {
+    env: process.env,
+    encoding: "utf8",
+    timeout: 30_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+}
 
-function pluginSwitchOn(data: string, pluginName: string) {
-  const dbPath = join(data, "server/store.sqlite");
-  if (!lstatSync(dbPath, { throwIfNoEntry: false })?.isFile()) return true;
+function unitMainPid(unit: string) {
+  const result = systemctlUser(["show", unit, "-p", "MainPID", "--value"]);
+  if (result.error || result.status !== 0) return undefined;
+  const pid = Number(result.stdout.trim());
+  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+}
+
+function pidUsesData(pid: number, data: string) {
   try {
-    const db = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      const table = "pi.plugin-state.store:pi.plugin-state.switches";
-      const exists = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
-      if (!exists) return true;
-      const row = db.prepare(`SELECT "on" AS onState FROM "${table}" WHERE plugin = ?`).get(pluginName) as { onState?: number } | undefined;
-      return row?.onState !== 0;
-    } finally {
-      db.close();
+    const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+    for (let i = 0; i < args.length - 1; i += 1) {
+      if (args[i] === "--dir" && resolve(args[i + 1]) === resolve(data)) return true;
     }
+    return false;
   } catch {
-    return true;
+    return false;
   }
 }
 
-export function readLiveManagedPlugins(home: string): LiveManagedPlugin[] {
-  const data = join(home, ".rill/roam");
-  if (!lstatSync(data, { throwIfNoEntry: false })?.isDirectory()) return [];
-  const validated = validateManagedPluginState(data);
-  return validated.entries.map(({ record, catalog, packageDir }) => ({
-    record,
-    catalog,
-    packageDir,
-    enabled: pluginSwitchOn(data, record.pluginName),
-  }));
+/** Finds the running user service whose main process serves this profile, if systemd manages it. */
+function runningSystemdUnit(data: string) {
+  const listed = systemctlUser(["list-units", "--type=service", "--state=running", "--no-legend", "--plain", "--no-pager"]);
+  if (listed.error || listed.status !== 0) return undefined;
+  for (const line of listed.stdout.split("\n")) {
+    const match = /^(\S+\.service)\b/.exec(line.trim());
+    if (!match) continue;
+    const pid = unitMainPid(match[1]);
+    if (pid !== undefined && pidUsesData(pid, data)) return match[1];
+  }
+  return undefined;
 }
 
-export function managedRehearsalSeeds(home: string) {
-  return readLiveManagedPlugins(home)
-    .filter((plugin) => plugin.enabled)
-    .map((plugin) => ({ id: plugin.record.id, pluginName: plugin.record.pluginName, packageDir: plugin.packageDir }));
+function systemdUnitActive(unit: string) {
+  const result = systemctlUser(["is-active", unit]);
+  return !result.error && result.status === 0 && result.stdout.trim() === "active";
 }
 
-type ActiveInfo = {
-  version: string;
-  patchRoot: string;
-  manifest: PatchManifest;
-  manifestHash: string;
-};
+type ActiveInfo = { version: string };
 
 function readActiveInfo(home: string, ready: boolean): ActiveInfo {
   const prefix = officialPrefix(home);
@@ -351,13 +366,8 @@ function readActiveInfo(home: string, ready: boolean): ActiveInfo {
   }
   const version = readInstalledVersion(prefix);
   if (!version) throw new Error(`Unexpected Pi Roam installation at ${prefix}`);
-  const patchRoot = resolvePatchRoot({ prefix, home });
-  const patch = readPatchManifest(patchRoot);
-  if (patch.manifest.version !== version) {
-    throw new Error(`Incompatible @earendil-works/pi-roam release ${version}: patch targets ${patch.manifest.version}`);
-  }
-  if (ready) verifyRoamPatch({ home, patchRoot });
-  return { version, patchRoot, manifest: patch.manifest, manifestHash: patch.hash };
+  if (ready) verifyRoamPatch({ home });
+  return { version };
 }
 
 type RuntimePaths = { root: string; data: string; childHome: string; tmp: string };
@@ -406,97 +416,109 @@ function inspectPluginList(bin: string, env: NodeJS.ProcessEnv, data: string) {
   } catch {
     throw new Error("Midi Rill plugin list did not return JSON after startup");
   }
-  for (const entry of plugins) {
-    if (entry.state === "failed" || entry.state === "error") {
-      throw new Error(`Plugin ${entry.name ?? "unknown"} failed to load after startup`);
-    }
-  }
   const plugin = plugins.find((entry) => entry.name === "rill.midi");
   if (!plugin) throw new Error("Rill plugin rill.midi did not load after startup");
-  if (plugin.state === "refused" || plugin.state === "error" || (plugin.switch?.on === true && plugin.state !== "loaded")) {
+  if (plugin.state === "failed" || plugin.state === "error" || plugin.state === "refused" || (plugin.switch?.on === true && plugin.state !== "loaded")) {
     throw new Error(`Rill plugin rill.midi is not loaded after startup (state ${plugin.state ?? "unknown"})`);
   }
-  const managed = validateManagedPluginState(data).entries;
-  for (const { record } of managed) {
-    const entry = plugins.find((candidate) => candidate.name === record.pluginName);
-    if (!entry) {
-      throw new Error(`Managed plugin ${record.pluginName} (${record.id}) did not load after startup`);
+  for (const entry of plugins) {
+    if (entry.name === "rill.midi") continue;
+    if (entry.state === "failed" || entry.state === "error" || entry.state === "refused") {
+      throw new Error(`Plugin ${entry.name ?? "unknown"} failed to load after startup (state ${entry.state})`);
     }
-    const on = entry.switch?.on !== false;
-    if (on && entry.state !== "loaded") {
-      throw new Error(`Managed plugin ${record.pluginName} (${record.id}) is not loaded after startup (state ${entry.state ?? "unknown"})`);
+    if (entry.switch?.on === true && entry.state !== "loaded") {
+      throw new Error(`Plugin ${entry.name ?? "unknown"} is not loaded after startup (state ${entry.state ?? "unknown"})`);
     }
   }
 }
 
-export async function startAndVerifyService(options: { home: string; port: number; expectedVersion: string }) {
-  const { home, port, expectedVersion } = options;
+export async function startAndVerifyService(options: { home: string; port: number; expectedVersion: string; serviceUnit?: string }) {
+  const { home, port, expectedVersion, serviceUnit } = options;
   const runtime = liveRuntime(home);
-  if (runtime.staged.manifest.version !== expectedVersion) {
-    throw new Error(`Active installation is ${runtime.staged.manifest.version}, expected ${expectedVersion}`);
+  if (runtime.staged.version !== expectedVersion) {
+    throw new Error(`Active installation is ${runtime.staged.version}, expected ${expectedVersion}`);
   }
-  const started = spawnSync(runtime.staged.bin, ["start", "--dir", runtime.paths.data, "--port", String(port), "--host", "127.0.0.1"], {
-    env: runtime.env,
-    stdio: ["ignore", "ignore", "pipe"],
-    timeout: 60_000,
-  });
-  if (started.error) throw new Error(`Midi Rill start did not run: ${started.error.message}`);
-  if (started.status !== 0) throw new Error(`Midi Rill server failed to start on port ${port} (exit ${started.status})`);
-  if (!(await waitForHttp(port, 30_000))) throw new Error(`Midi Rill server did not answer loopback HTTP 200 on port ${port}`);
-  const status = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
-  if (!status.running || status.port !== port) throw new Error("Midi Rill status did not report the started server");
-  verifyLiveDatabases(home);
-  inspectPluginList(runtime.staged.bin, runtime.env, runtime.paths.data);
-  return { bin: runtime.staged.bin, env: runtime.env, paths: runtime.paths, port };
+  const releaseServiceStart = serviceUnit ? allowServiceStart(home) : undefined;
+  try {
+    if (serviceUnit) {
+      systemctlUser(["reset-failed", serviceUnit]);
+      const started = systemctlUser(["start", serviceUnit]);
+      if (started.error) throw new Error(`systemctl start ${serviceUnit} did not run: ${started.error.message}`);
+      if (started.status !== 0) {
+        const detail = `${started.stderr || started.stdout || ""}`.trim().slice(0, 1000);
+        throw new Error(`systemd service ${serviceUnit} failed to start${detail ? `: ${detail}` : ""}`);
+      }
+    } else {
+      const started = spawnSync(runtime.staged.bin, ["start", "--dir", runtime.paths.data, "--port", String(port), "--host", "127.0.0.1"], {
+        env: runtime.env,
+        stdio: ["ignore", "ignore", "pipe"],
+        timeout: 60_000,
+      });
+      if (started.error) throw new Error(`Midi Rill start did not run: ${started.error.message}`);
+      if (started.status !== 0) throw new Error(`Midi Rill server failed to start on port ${port} (exit ${started.status})`);
+    }
+    if (!(await waitForHttp(port, 30_000))) {
+      throw new Error(`Midi Rill server did not answer loopback HTTP 200 on port ${port}`);
+    }
+    const status = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
+    if (!status.running || status.port !== port) throw new Error("Midi Rill status did not report the started server");
+    if (serviceUnit) {
+      const pid = unitMainPid(serviceUnit);
+      if (!pid || !pidUsesData(pid, runtime.paths.data)) {
+        throw new Error(`systemd service ${serviceUnit} is not serving this Midi Rill profile`);
+      }
+    }
+    verifyLiveDatabases(home);
+    inspectPluginList(runtime.staged.bin, runtime.env, runtime.paths.data);
+    return { bin: runtime.staged.bin, env: runtime.env, paths: runtime.paths, port, serviceUnit };
+  } finally {
+    releaseServiceStart?.();
+  }
 }
 
 function inspectActiveService(home: string) {
   const runtime = liveRuntime(home);
   const status = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
-  return { ...runtime, running: status.running, port: status.port };
+  const serviceUnit = status.running ? runningSystemdUnit(runtime.paths.data) : undefined;
+  return { ...runtime, running: status.running, port: status.port, serviceUnit };
 }
+
+type AdaptationResult = {
+  ok: boolean;
+  issues: PatchIssue[];
+  prefix?: string;
+  bin?: string;
+  rulesHash?: string;
+  fileCount?: number;
+};
 
 type PreparedCandidate = {
   release: ReleaseInfo;
   kind: "upgrade" | "reinstall";
   stagingDir: string;
   candidate: InstalledCandidate;
-  patch: {
-    ok: boolean;
-    issues: PatchIssue[];
-    root?: string;
-    manifest?: PatchManifest;
-    hash?: string;
-  };
+  adaptation: AdaptationResult;
   report: Awaited<ReturnType<typeof checkCandidateCompatibility>>;
   patchedPrefix?: string;
   patchedBin?: string;
 };
 
-function candidatePatchCheck(candidateOfficialPrefix: string, version: string, referencePaths: string[]) {
-  const root = patchRootForVersion(version);
-  if (!lstatSync(join(root, "manifest.json"), { throwIfNoEntry: false })?.isFile()) {
-    const available = availablePatchVersions();
-    const paths = referencePaths.length ? referencePaths : [];
-    const detail = paths.length ? `: ${paths.join(", ")}` : "";
+function candidateAdaptationCheck(candidateOfficialPrefix: string, targetPrefix: string): AdaptationResult {
+  try {
+    const applied = applyRoamPatch({ officialPrefix: candidateOfficialPrefix, targetPrefix });
+    return {
+      ok: true,
+      issues: [],
+      prefix: applied.prefix,
+      bin: applied.bin,
+      rulesHash: applied.rulesHash,
+      fileCount: applied.marker.files.length,
+    };
+  } catch (error) {
     return {
       ok: false,
-      issues: [{
-        kind: "version" as const,
-        path: "manifest.json",
-        message:
-          `No reviewed patch for @earendil-works/pi-roam ${version}: patches/pi-roam/${version} is missing` +
-          (available.length ? ` (reviewed: ${available.join(", ")})` : "") +
-          `. Review and regenerate ${paths.length} patch files and both generated server/worker bundle replacements${detail}`,
-      }],
+      issues: [{ kind: "rule", path: "rules.json", message: (error as Error).message }],
     };
-  }
-  try {
-    const patch = readPatchManifest(root);
-    const report = checkPatchCompatibility({ officialPrefix: candidateOfficialPrefix, manifest: patch.manifest, patchRoot: patch.root });
-    return { ok: report.ok, issues: report.issues, root: patch.root, manifest: patch.manifest, hash: patch.hash };
-  } catch (error) {
-    return { ok: false, issues: [{ kind: "layout" as const, path: "manifest.json", message: (error as Error).message }] };
   }
 }
 
@@ -520,50 +542,49 @@ async function prepareCandidate(options: {
   mkdirSync(stagingDir, { mode: 0o700 });
   privateDirectory(stagingDir);
   const candidate = await installCandidate({ release, officialPrefix: join(stagingDir, "official"), stagingDir, env });
-  const patch = candidatePatchCheck(candidate.prefix, release.version, active.manifest.files.map((file) => file.path));
-  let patchedPrefix: string | undefined;
-  let patchedBin: string | undefined;
-  if (patch.ok && patch.root && patch.manifest && patch.hash) {
-    patchedPrefix = join(stagingDir, "patched");
-    applyRoamPatch({ officialPrefix: candidate.prefix, targetPrefix: patchedPrefix, patchRoot: patch.root });
-    patchedBin = join(patchedPrefix, "bin/pi-roam");
-  }
+  const patchedPrefix = join(stagingDir, "patched");
+  const adaptation = candidateAdaptationCheck(candidate.prefix, patchedPrefix);
+  const patchedBin = adaptation.ok ? join(patchedPrefix, "bin/pi-roam") : undefined;
   const data = join(home, ".rill/roam");
-  const liveManaged = readLiveManagedPlugins(home);
-  const managedPlugins = liveManaged.map((plugin) => compatibilityInputForRecord(data, plugin.record, plugin.catalog));
-  const rehearsalManagedPlugins = liveManaged
-    .filter((plugin) => plugin.enabled)
-    .map((plugin) => ({ id: plugin.record.id, pluginName: plugin.record.pluginName, packageDir: plugin.packageDir }));
+  const installedPlugins = readInstalledPluginSources(data);
   const report = await checkCandidateCompatibility({
     candidate,
     stagingDir,
     env,
     rehearsalBin: patchedBin,
-    skipRehearsal: !patch.ok,
-    managedPlugins,
-    rehearsalManagedPlugins,
+    skipRehearsal: !adaptation.ok,
+    installedPlugins,
   });
-  return { release, kind, stagingDir, candidate, patch, report, patchedPrefix, patchedBin };
+  return {
+    release,
+    kind,
+    stagingDir,
+    candidate,
+    adaptation,
+    report,
+    patchedPrefix: adaptation.ok ? patchedPrefix : undefined,
+    patchedBin,
+  };
 }
 
 function summarizePreparation(prepared: PreparedCandidate, active: ActiveInfo) {
   const checks: CheckEntry[] = [];
   checks.push({
-    area: "patch",
-    ok: prepared.patch.ok,
-    detail: prepared.patch.ok
-      ? `${prepared.patch.manifest?.files.length ?? 0} files compatible, including server/worker bundle replacements`
-      : prepared.patch.issues[0]?.message ?? "Patch compatibility failed",
+    area: "adaptation",
+    ok: prepared.adaptation.ok,
+    detail: prepared.adaptation.ok
+      ? `${prepared.adaptation.fileCount ?? 0} version-independent discovery rules applied`
+      : prepared.adaptation.issues[0]?.message ?? "Adaptation rules did not apply",
   });
   checks.push(...prepared.report.checks);
   const issues: CompatibilityIssue[] = [
-    ...prepared.patch.issues.map((issue) => ({
-      area: "patch",
+    ...prepared.adaptation.issues.map((issue) => ({
+      area: "adaptation",
       message: issue.expected && issue.actual ? `${issue.path}: ${issue.message} (expected ${issue.expected}, actual ${issue.actual})` : `${issue.path}: ${issue.message}`,
     })),
     ...prepared.report.issues,
   ];
-  const ok = prepared.patch.ok && prepared.report.ok;
+  const ok = prepared.adaptation.ok && prepared.report.ok;
   const reinstall = prepared.kind === "reinstall";
   const message = ok
     ? reinstall
@@ -658,9 +679,10 @@ function backupPathFor(home: string, id: string) {
   return join(backupsDirectory(home), id);
 }
 
-async function stopCurrentForRecovery(home: string, backupId?: string) {
+async function stopCurrentForRecovery(home: string, backupId?: string, knownUnit?: string) {
   let wasRunning = false;
   let port: number | undefined;
+  const data = join(home, ".rill/roam");
   const candidates: { bin: string; env: NodeJS.ProcessEnv; data: string }[] = [];
   try {
     const runtime = liveRuntime(home);
@@ -679,6 +701,43 @@ async function stopCurrentForRecovery(home: string, backupId?: string) {
   if (runtime && candidates.length === 0) {
     const activeBin = stagedPrefix(home) + "/bin/pi-roam";
     if (lstatSync(activeBin, { throwIfNoEntry: false })) candidates.push({ bin: activeBin, env: runtime.env, data: runtime.paths.data });
+  }
+  const unit = knownUnit ?? runningSystemdUnit(data);
+  if (unit) {
+    wasRunning = systemdUnitActive(unit);
+    for (const candidate of candidates) {
+      try {
+        const status = runStatus(candidate.bin, candidate.env, candidate.data);
+        if (status.running) {
+          wasRunning = true;
+          port = status.port;
+          break;
+        }
+      } catch {
+        // Continue with the other candidates.
+      }
+    }
+    const stopped = systemctlUser(["stop", unit]);
+    if (stopped.error) throw new Error(`systemctl stop ${unit} did not run: ${stopped.error.message}`);
+    if (stopped.status !== 0 && wasRunning) throw new Error(`systemd service ${unit} did not stop: ${(stopped.stderr || "").trim()}`);
+    const deadline = Date.now() + 15_000;
+    while (systemdUnitActive(unit) && Date.now() < deadline) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 250));
+    }
+    if (systemdUnitActive(unit)) throw new Error(`systemd service ${unit} is still running`);
+    for (const candidate of candidates) {
+      try {
+        const status = runStatus(candidate.bin, candidate.env, candidate.data);
+        if (status.running) {
+          runStop(candidate.bin, candidate.env, candidate.data);
+          const after = runStatus(candidate.bin, candidate.env, candidate.data);
+          if (after.running) throw new Error("Midi Rill server did not stop");
+        }
+      } catch (error) {
+        if ((error as Error).message === "Midi Rill server did not stop") throw error;
+      }
+    }
+    return { wasRunning, port, serviceUnit: unit };
   }
   for (const candidate of candidates) {
     let status: ReturnType<typeof runStatus>;
@@ -702,13 +761,17 @@ async function stopCurrentForRecovery(home: string, backupId?: string) {
   return { wasRunning, port };
 }
 
-function activeStateFromBackup(manifest: { source: { officialVersion: string; patchVersion: string; patchManifest: string; pluginVersion: string } }) {
+function activeStateFromBackup(
+  manifest: { source: { officialVersion: string; patchVersion: string; patchManifest: string; pluginVersion: string } },
+  serviceUnit?: string,
+) {
   return {
     version: manifest.source.officialVersion,
     patchVersion: manifest.source.patchVersion,
     patchManifest: manifest.source.patchManifest,
     pluginVersion: manifest.source.pluginVersion,
     restoredAt: new Date().toISOString(),
+    ...(serviceUnit ? { serviceUnit } : {}),
   };
 }
 
@@ -723,7 +786,7 @@ async function recoverFailedSwitch(options: {
   const { home, tx, backupId, error, swap, stagingId } = options;
   const backupDir = backupPathFor(home, backupId);
   const failure = error.message;
-  await stopCurrentForRecovery(home, backupId);
+  await stopCurrentForRecovery(home, backupId, tx.serviceUnit);
   const archiveId = newId("failed");
   const archiveDir = join(archivesDirectory(home), archiveId);
   mkdirSync(archivesDirectory(home), { recursive: true, mode: 0o700 });
@@ -769,7 +832,12 @@ async function recoverFailedSwitch(options: {
   if (tx.wasRunning) {
     try {
       const startPort = port ?? (await reservePort());
-      const health = await startAndVerifyService({ home, port: startPort, expectedVersion: manifest.source.officialVersion });
+      const health = await startAndVerifyService({
+        home,
+        port: startPort,
+        expectedVersion: manifest.source.officialVersion,
+        serviceUnit: tx.serviceUnit,
+      });
       running = true;
       port = health.port;
     } catch (startError) {
@@ -781,7 +849,7 @@ async function recoverFailedSwitch(options: {
     `Post-upgrade state is preserved at ${archiveDir}.${serviceNote}`;
   updateState(home, (state) => ({
     ...state,
-    active: activeStateFromBackup(manifest),
+    active: activeStateFromBackup(manifest, tx.serviceUnit),
     transaction: undefined,
     last: {
       id: tx.id, kind: tx.kind, status: "failed", fromVersion: tx.fromVersion, toVersion: tx.toVersion,
@@ -814,7 +882,7 @@ export async function checkMidiUpgrade(options: { home: string; env?: NodeJS.Pro
       message: summary.message,
       checks: summary.checks,
       issues: summary.issues,
-      patchIssues: prepared.patch.issues,
+      patchIssues: prepared.adaptation.issues,
     };
   } finally {
     cleanupStaging(home, id);
@@ -866,12 +934,13 @@ export async function upgradeMidi(options: { home: string; env?: NodeJS.ProcessE
     update({ kind: prepared.kind, toVersion: prepared.release.version, phase: "checked" });
     swap = prepareSwap(home, id, prepared);
     const service = inspectActiveService(home);
-    update({ wasRunning: service.running, ...(service.port === undefined ? {} : { port: service.port }) });
+    update({
+      wasRunning: service.running,
+      ...(service.port === undefined ? {} : { port: service.port }),
+      ...(service.serviceUnit === undefined ? {} : { serviceUnit: service.serviceUnit }),
+    });
     if (service.running) {
-      const stopped = runStop(service.staged.bin, service.env, service.paths.data);
-      if (!stopped) throw new Error("Midi Rill service did not stop; the switch was not started");
-      const after = runStatus(service.staged.bin, service.env, service.paths.data);
-      if (after.running) throw new Error("Midi Rill service is still running; the switch was not started");
+      await stopCurrentForRecovery(home, undefined, service.serviceUnit);
     }
     update({ phase: "stopped" });
     const backupId = newId("backup");
@@ -891,7 +960,12 @@ export async function upgradeMidi(options: { home: string; env?: NodeJS.ProcessE
     update({ phase: "switched" });
     const healthPort = service.running && service.port !== undefined ? service.port : await reservePort();
     update({ phase: "verifying", port: healthPort });
-    const health = await startAndVerifyService({ home, port: healthPort, expectedVersion: prepared.release.version });
+    const health = await startAndVerifyService({
+      home,
+      port: healthPort,
+      expectedVersion: prepared.release.version,
+      serviceUnit: service.running ? service.serviceUnit : undefined,
+    });
     if (!service.running) {
       const stopped = runStop(health.bin, health.env, health.paths.data);
       if (!stopped) throw new Error("The verified candidate did not stop after the health check");
@@ -901,12 +975,13 @@ export async function upgradeMidi(options: { home: string; env?: NodeJS.ProcessE
     cleanupStaging(home, id);
     const activeState = {
       version: prepared.release.version,
-      patchVersion: prepared.patch.manifest?.version ?? prepared.release.version,
-      patchManifest: prepared.patch.hash ?? "unknown",
+      patchVersion: prepared.release.version,
+      patchManifest: readStageMarker(prepared.patchedPrefix!)?.manifest ?? "unknown",
       pluginVersion: readPluginVersion(),
       integrity: prepared.release.integrity,
       installedAt: new Date().toISOString(),
       previousBackupId: backupId,
+      ...(service.serviceUnit ? { serviceUnit: service.serviceUnit } : {}),
     };
     const message =
       prepared.kind === "reinstall"
@@ -946,12 +1021,18 @@ export async function upgradeMidi(options: { home: string; env?: NodeJS.ProcessE
     if (currentTx) {
       let serviceNote = "";
       if (currentTx.wasRunning && !["switching", "switched", "verifying"].includes(currentTx.phase)) {
+        updateState(home, (latest) => ({ ...latest, transaction: undefined }));
         try {
           const runtime = liveRuntime(home);
           const status = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
           if (!status.running) {
             const startPort = currentTx.port ?? (await reservePort());
-            await startAndVerifyService({ home, port: startPort, expectedVersion: currentTx.fromVersion });
+            await startAndVerifyService({
+              home,
+              port: startPort,
+              expectedVersion: currentTx.fromVersion,
+              serviceUnit: currentTx.serviceUnit,
+            });
             serviceNote = ` The previous service was restored on port ${startPort}.`;
           }
         } catch (restartError) {
@@ -1016,11 +1097,17 @@ async function restartIfNeeded(options: {
   wasRunning: boolean;
   port: number | undefined;
   expectedVersion: string;
+  serviceUnit?: string;
 }) {
   if (!options.wasRunning) return { running: false, port: undefined, note: "" };
   const startPort = options.port ?? (await reservePort());
   try {
-    const health = await startAndVerifyService({ home: options.home, port: startPort, expectedVersion: options.expectedVersion });
+    const health = await startAndVerifyService({
+      home: options.home,
+      port: startPort,
+      expectedVersion: options.expectedVersion,
+      serviceUnit: options.serviceUnit,
+    });
     return { running: true, port: health.port, note: ` The previous service is running on port ${health.port}.` };
   } catch (error) {
     return { running: false, port: undefined, note: ` The previous service did not start: ${(error as Error).message}.` };
@@ -1046,7 +1133,7 @@ export async function rollbackMidi(options: { home: string; env?: NodeJS.Process
       let serviceError: string | undefined;
       if (interrupted.wasRunning && !status.running) {
         const restarted = await restartIfNeeded({
-          home, wasRunning: true, port: interrupted.port, expectedVersion: interrupted.fromVersion,
+          home, wasRunning: true, port: interrupted.port, expectedVersion: interrupted.fromVersion, serviceUnit: interrupted.serviceUnit,
         });
         port = restarted.port;
         running = restarted.running;
@@ -1104,15 +1191,17 @@ export async function rollbackMidi(options: { home: string; env?: NodeJS.Process
       backupId: chosenBackup, startedAt: new Date().toISOString(), pid: process.pid,
     };
     updateState(home, (latest) => ({ ...latest, transaction: rollbackTransaction }));
-    const stopped = await stopCurrentForRecovery(home, chosenBackup);
+    const stopped = await stopCurrentForRecovery(home, chosenBackup, interrupted?.serviceUnit);
     const wasRunning = interrupted?.wasRunning ?? stopped.wasRunning;
     const savedPort = interrupted?.port ?? stopped.port;
+    const serviceUnit = interrupted?.serviceUnit ?? stopped.serviceUnit;
     updateState(home, (latest) => ({
       ...latest,
       transaction: {
         ...rollbackTransaction,
         wasRunning,
         ...(savedPort === undefined ? {} : { port: savedPort }),
+        ...(serviceUnit ? { serviceUnit } : {}),
       },
     }));
     const archiveId = newId("preserved");
@@ -1124,7 +1213,7 @@ export async function rollbackMidi(options: { home: string; env?: NodeJS.Process
       removeIfExists(archiveDir);
       throw new Error(`Could not preserve the current post-upgrade state; nothing was restored: ${(error as Error).message}`);
     }
-    restoreBackup(backupDir, home);
+    const restored = restoreBackup(backupDir, home);
     verifyRoamPatch({ home });
     verifyLiveDatabases(home);
     const restarted = await restartIfNeeded({
@@ -1132,18 +1221,25 @@ export async function rollbackMidi(options: { home: string; env?: NodeJS.Process
       wasRunning,
       port: savedPort,
       expectedVersion: manifest.source.officialVersion,
+      serviceUnit,
     });
     const serviceError = wasRunning && !restarted.running ? restarted.note.trim() : undefined;
+    const externalNote = restored.externalPluginSources.length
+      ? ` External local plugin folders remain in place: ${
+        restored.externalPluginSources.map((source) => `${source.link} -> ${source.target}${source.available ? "" : " (missing)"}`).join(", ")
+      }.`
+      : "";
     const pluginBackup = manifest.kind === "plugin-install-backup" || manifest.kind === "plugin-update-backup";
     const message =
       (pluginBackup
         ? `Rolled back Midi Rill plugin state using backup ${chosenBackup}; @earendil-works/pi-roam ${manifest.source.officialVersion} was kept from the matching snapshot. `
         : `Rolled back @earendil-works/pi-roam from ${activeVersion} to ${manifest.source.officialVersion} using backup ${chosenBackup}. `) +
       `Post-upgrade state is preserved at ${archiveDir}.` +
-      restarted.note;
+      restarted.note +
+      externalNote;
     updateState(home, (latest) => ({
       ...latest,
-      active: activeStateFromBackup(manifest),
+      active: activeStateFromBackup(manifest, serviceUnit),
       transaction: undefined,
       last: {
         id: interrupted?.id ?? id,
@@ -1192,28 +1288,64 @@ export function midiBackupPath(home: string, id: string) {
 export function inspectMidiService(home: string) {
   const runtime = liveRuntime(home);
   const status = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
+  const serviceUnit = status.running ? runningSystemdUnit(runtime.paths.data) : undefined;
   return {
     running: status.running,
     port: status.port,
+    serviceUnit,
     bin: runtime.staged.bin,
     env: runtime.env,
     paths: runtime.paths,
   };
 }
 
-export async function stopMidiServiceForRecovery(home: string, backupId?: string) {
-  return await stopCurrentForRecovery(home, backupId);
+export async function stopMidiServiceForRecovery(home: string, backupId?: string, serviceUnit?: string) {
+  return await stopCurrentForRecovery(home, backupId, serviceUnit);
 }
 
 export function stopMidiService(home: string) {
   const runtime = liveRuntime(home);
   const status = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
   if (!status.running) return { running: false, port: status.port };
-  const stopped = runStop(runtime.staged.bin, runtime.env, runtime.paths.data);
-  if (!stopped) throw new Error("Midi Rill server did not stop");
+  const serviceUnit = runningSystemdUnit(runtime.paths.data);
+  if (serviceUnit) {
+    const stopped = systemctlUser(["stop", serviceUnit]);
+    if (stopped.error) throw new Error(`systemctl stop ${serviceUnit} did not run: ${stopped.error.message}`);
+    if (stopped.status !== 0) throw new Error(`systemd service ${serviceUnit} did not stop: ${(stopped.stderr || "").trim()}`);
+    if (systemdUnitActive(serviceUnit)) throw new Error(`systemd service ${serviceUnit} is still running`);
+  } else {
+    const stopped = runStop(runtime.staged.bin, runtime.env, runtime.paths.data);
+    if (!stopped) throw new Error("Midi Rill server did not stop");
+  }
   const after = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
   if (after.running) throw new Error("Midi Rill server is still running");
-  return { running: true, port: status.port, bin: runtime.staged.bin, env: runtime.env, data: runtime.paths.data };
+  return { running: true, port: status.port, serviceUnit, bin: runtime.staged.bin, env: runtime.env, data: runtime.paths.data };
+}
+
+/** Restarts a systemd-managed Midi Rill unit and verifies the same profile and port answer again. */
+export async function restartMidiService(home: string, serviceUnit: string, expectedPort?: number) {
+  const runtime = liveRuntime(home);
+  const releaseServiceStart = allowServiceStart(home);
+  try {
+    systemctlUser(["reset-failed", serviceUnit]);
+    const restarted = systemctlUser(["restart", serviceUnit]);
+    if (restarted.error) throw new Error(`systemctl restart ${serviceUnit} did not run: ${restarted.error.message}`);
+    if (restarted.status !== 0) {
+      const detail = `${restarted.stderr || restarted.stdout || ""}`.trim().slice(0, 1000);
+      throw new Error(`systemd service ${serviceUnit} failed to restart${detail ? `: ${detail}` : ""}`);
+    }
+    const port = expectedPort ?? runStatus(runtime.staged.bin, runtime.env, runtime.paths.data).port;
+    if (!port) throw new Error(`Midi Rill service ${serviceUnit} did not report a port after restart`);
+    if (!(await waitForHttp(port, 30_000))) throw new Error(`Midi Rill server did not answer loopback HTTP 200 on port ${port}`);
+    const status = runStatus(runtime.staged.bin, runtime.env, runtime.paths.data);
+    if (!status.running || status.port !== port) throw new Error("Midi Rill status did not report the restarted server");
+    const pid = unitMainPid(serviceUnit);
+    if (!pid || !pidUsesData(pid, runtime.paths.data)) throw new Error(`systemd service ${serviceUnit} is not serving this Midi Rill profile`);
+    inspectPluginList(runtime.staged.bin, runtime.env, runtime.paths.data);
+    return { serviceUnit, port };
+  } finally {
+    releaseServiceStart();
+  }
 }
 
 function formatChecks(result: MidiUpgradeCheckResult) {

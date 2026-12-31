@@ -1,0 +1,33 @@
+--- a/plugins/files/folder-listing.ts
++++ b/plugins/files/folder-listing.ts
+@@ -49,6 +49,7 @@
+ import { hiddenName } from "./hidden-names.ts";
+ import { failureOf, must, reached, realPathOn } from "./places.ts";
+ import { filesPlugin } from "./plugin.ts";
++import { excludedNames } from "../discovery-policy.ts";
+ 
+ /** A machine's last change made through this Pi: its path, its folder, its number (0, with no path: none yet). */
+ const Changed = obj({ path: str(), folder: str(), seq: int({ min: 0 }) });
+@@ -369,8 +370,10 @@
+ 			}
+ 			this.folder = folder;
+ 			const listed = await readFolder(at, folder, context);
++			const excluded = excludedNames();
+ 			const rows: FolderEntry[] = [];
+ 			for (const entry of listed) {
++				if (excluded.includes(entry.name)) continue;
+ 				if (this.#shown.folders && entry.kind !== "directory") continue;
+ 				if (!this.#shown.hidden && hiddenName(entry.name)) continue;
+ 				rows.push({ ...entryOf(entry), bucket: entry.kind === "directory" ? 0 : 1 });
+@@ -404,7 +407,10 @@
+ 
+ /** Folder `folder`'s entries on `at`, read whole. */
+ async function readFolder(at: MachineHost, folder: string, context: Context): Promise<Listed[]> {
+-	const reader = must(await at.env.openDirReader(folder, context));
++	const exclude = excludedNames();
++	const reader = must(
++		await at.env.openDirReader(folder, context, exclude.length === 0 ? undefined : { exclude }),
++	);
+ 	const listed: Listed[] = [];
+ 	try {
+ 		for (;;) {

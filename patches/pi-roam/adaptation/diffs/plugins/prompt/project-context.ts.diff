@@ -1,0 +1,130 @@
+--- a/plugins/prompt/project-context.ts
++++ b/plugins/prompt/project-context.ts
+@@ -9,6 +9,7 @@
+ import { type Context, withTicks } from "@earendil-works/pi-roam/v1";
+ import type { ExecutionEnv, PromptSection } from "@earendil-works/pi-roam/v1/worker";
+ import type { HeldThing } from "@earendil-works/pi-roam/v1/worker/harness";
++import { discoveryPolicy, fileAllowed, policyPath, type PolicyLinks } from "../discovery-policy.ts";
+ import type { AgentsFilesKind, AgentsFilesSwitches } from "./contract.ts";
+ import type { AgentsLoads } from "./loads.ts";
+ 
+@@ -116,10 +117,13 @@
+ 	working: boolean,
+ 	context: Context,
+ ): Promise<readonly WatchTarget[]> {
+-	const folders = [...(await resolved(fs, GLOBAL_FOLDER, context)), ...(working ? await walk(fs, context) : [])];
++	const policy = discoveryPolicy();
++	const folders = policy === undefined
++		? [...(await resolved(fs, GLOBAL_FOLDER, context)), ...(working ? await walk(fs, context) : [])]
++		: await policyWatchFolders(fs, working, context);
+ 	const targets: WatchTarget[] = [];
+ 	for (const { path: folder } of folders) {
+-		for (const name of NAMES) {
++		for (const name of agentsFileNames()) {
+ 			const path = await fs.joinPath([folder, name], context);
+ 			if (path.ok) targets.push({ path: path.value });
+ 		}
+@@ -127,6 +131,55 @@
+ 	return targets;
+ }
+ 
++/** The file names a policy root may use, or upstream's names when no policy is set. */
++export function agentsFileNames(): readonly string[] {
++	return discoveryPolicy()?.agentsFiles.names ?? NAMES;
++}
++
++/** The policy folders to watch on `fs`: server globals on a server watch, machine globals and working folder otherwise. */
++async function policyWatchFolders(
++	fs: ExecutionEnv,
++	working: boolean,
++	context: Context,
++): Promise<readonly Folder[]> {
++	const policy = discoveryPolicy()!;
++	const folder = working ? await workingPath(fs, context) : undefined;
++	const sources = working ? ["machineGlobal", "workingFolder"] : ["serverGlobal"];
++	const roots = policy.agentsFiles.roots.filter((root) => sources.includes(root.source));
++	const folders = await Promise.all(
++		roots.map(async (root): Promise<Folder | undefined> => {
++			const path = await policyPath(fs, root.path, folder, context);
++			return path === undefined ? undefined : { fs, path };
++		}),
++	);
++	return folders.filter((entry): entry is Folder => entry !== undefined);
++}
++
++/** The working folder of `env`, or none when the machine cannot answer. */
++async function workingPath(env: ExecutionEnv, context: Context): Promise<string | undefined> {
++	const path = await env.absolutePath(".", context);
++	return path.ok ? path.value : undefined;
++}
++
++/** Policy folders of one source on `fs`, in policy order. */
++async function policyFolders(
++	fs: ExecutionEnv,
++	source: "serverGlobal" | "machineGlobal" | "workingFolder",
++	folder: string | undefined,
++	context: Context,
++): Promise<readonly Folder[]> {
++	const policy = discoveryPolicy()!;
++	const folders = await Promise.all(
++		policy.agentsFiles.roots
++			.filter((root) => root.source === source)
++			.map(async (root): Promise<Folder | undefined> => {
++				const path = await policyPath(fs, root.path, folder, context);
++				return path === undefined ? undefined : { fs, path };
++			}),
++	);
++	return folders.filter((entry): entry is Folder => entry !== undefined);
++}
++
+ /** The global file's folder on the machine, before `~` is resolved. */
+ export const GLOBAL_FOLDER = "~/.config/pi";
+ 
+@@ -137,12 +190,27 @@
+ 	env: ExecutionEnv | undefined,
+ 	context: Context,
+ ): Promise<readonly AgentsFile[]> {
+-	const [serverGlobal, machineGlobal, workingFolder] = await Promise.all([
+-		switches.serverGlobal ? resolved(server, GLOBAL_FOLDER, context) : [],
+-		// On This device the hands' global file is the server's: its own switch decides it alone.
+-		switches.machineGlobal && env !== undefined && env.id !== server.id ? resolved(env, GLOBAL_FOLDER, context) : [],
+-		switches.workingFolder && env !== undefined ? walk(env, context) : [],
+-	]);
++	const policy = discoveryPolicy();
++	let serverGlobal: readonly Folder[];
++	let machineGlobal: readonly Folder[];
++	let workingFolder: readonly Folder[];
++	if (policy === undefined) {
++		[serverGlobal, machineGlobal, workingFolder] = await Promise.all([
++			switches.serverGlobal ? resolved(server, GLOBAL_FOLDER, context) : [],
++			// On This device the hands' global file is the server's: its own switch decides it alone.
++			switches.machineGlobal && env !== undefined && env.id !== server.id ? resolved(env, GLOBAL_FOLDER, context) : [],
++			switches.workingFolder && env !== undefined ? walk(env, context) : [],
++		]);
++	} else {
++		const folder = env === undefined ? undefined : await workingPath(env, context);
++		[serverGlobal, machineGlobal, workingFolder] = await Promise.all([
++			switches.serverGlobal ? policyFolders(server, "serverGlobal", undefined, context) : [],
++			switches.machineGlobal && env !== undefined && env.id !== server.id
++				? policyFolders(env, "machineGlobal", undefined, context)
++				: [],
++			switches.workingFolder && env !== undefined ? policyFolders(env, "workingFolder", folder, context) : [],
++		]);
++	}
+ 	const folders = await distinct([...serverGlobal, ...machineGlobal, ...workingFolder], context);
+ 	const found = await Promise.all(folders.map((folder) => fileIn(folder, context)));
+ 	// A read that failed for the abort counted as no file: the section is not rendered from what was left.
+@@ -197,9 +265,12 @@
+ 
+ /** `folder`'s file: the first of `NAMES` that reads as a text file, its byte-order mark dropped; none: `undefined`. */
+ async function fileIn({ fs, path: folder }: Folder, context: Context): Promise<AgentsFile | undefined> {
+-	for (const name of NAMES) {
++	const policy = discoveryPolicy();
++	const links: PolicyLinks = policy?.agentsFiles.links ?? "follow";
++	for (const name of agentsFileNames()) {
+ 		const path = await fs.joinPath([folder, name], context);
+ 		if (!path.ok) continue;
++		if (links === "refuse" && !(await fileAllowed(fs, path.value, context, links))) continue;
+ 		const read = await fs.readTextFile(path.value, context);
+ 		if (!read.ok) continue;
+ 		return { path: path.value, text: read.value.startsWith(BOM) ? read.value.slice(1) : read.value, fs };

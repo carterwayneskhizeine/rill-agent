@@ -1,0 +1,30 @@
+--- a/plugins/files/file-index.ts
++++ b/plugins/files/file-index.ts
+@@ -23,6 +23,7 @@
+ import { dotted } from "./dotted.ts";
+ import { must } from "./places.ts";
+ import { orderedScores, SEARCH_MAX, type SearchOnly } from "./search.ts";
++import { excludedNames } from "../discovery-policy.ts";
+ 
+ /** The searches of one `Files` object (see the file's head). */
+ export class FileIndex {
+@@ -142,7 +143,9 @@
+ };
+ 
+ /** Names a walk leaves out with everything below them, as `listFiles` does for `search.ts`. */
+-const EXCLUDE = ["node_modules"];
++function excludedWalkNames(): readonly string[] {
++	return ["node_modules", ...excludedNames()];
++}
+ 
+ /**
+  * A walk of `folder` over `env` (one with `openFileSearch`), started now. Opened apart from any caller's
+@@ -150,7 +153,7 @@
+  */
+ function start(env: ExecutionEnv, folder: string): Walk {
+ 	// Called only once `FileIndex.search` found the environment searching.
+-	const search = env.openFileSearch!(folder, { exclude: EXCLUDE }, BACKGROUND_CONTEXT);
++	const search = env.openFileSearch!(folder, { exclude: excludedWalkNames() }, BACKGROUND_CONTEXT);
+ 	return {
+ 		env,
+ 		folder,

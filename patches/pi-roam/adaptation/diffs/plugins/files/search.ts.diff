@@ -1,0 +1,61 @@
+--- a/plugins/files/search.ts
++++ b/plugins/files/search.ts
+@@ -10,6 +10,7 @@
+ import type { FilesFound } from "./contract.ts";
+ import { dotted } from "./dotted.ts";
+ import { joined, must } from "./places.ts";
++import { excludedNames } from "../discovery-policy.ts";
+ 
+ /** How far one search lists: at most this many entries, for at most this long. */
+ export const SEARCH_BOUNDS = { entries: 20_000, ms: 2_000 } as const;
+@@ -87,7 +88,9 @@
+ type Listing = { readonly entries: readonly Listed[]; readonly truncated: boolean };
+ 
+ /** Names a walk never goes into (`listFiles` never lists `.git` and is told to leave out `node_modules`). */
+-const SKIPPED = new Set([".git", "node_modules"]);
++function skipped(): ReadonlySet<string> {
++	return new Set([".git", "node_modules", ...excludedNames()]);
++}
+ 
+ /** Why a listing's context ended when its time bound passed. */
+ const PAST_BOUNDS = new Error("files: the search's time bound passed");
+@@ -102,7 +105,11 @@
+ 	const timer = setTimeout(() => cancel(PAST_BOUNDS), SEARCH_BOUNDS.ms);
+ 	try {
+ 		if (at.env.listFiles !== undefined) {
+-			const options = { exclude: ["node_modules"], maxEntries: SEARCH_BOUNDS.entries, timeoutMs: SEARCH_BOUNDS.ms };
++			const options = {
++				exclude: ["node_modules", ...excludedNames()],
++				maxEntries: SEARCH_BOUNDS.entries,
++				timeoutMs: SEARCH_BOUNDS.ms,
++			};
+ 			const result = await bounded(at.env.listFiles(folder, options, bound), bound, context);
+ 			if (result === undefined) return CUT;
+ 			if (result.ok) return result.value;
+@@ -154,8 +161,13 @@
+ 	let read = 0;
+ 	for (let index = 0; index < folders.length; index++) {
+ 		const next = folders[index]!;
++		const exclude = excludedNames();
+ 		const opened = await bounded(
+-			at.env.openDirReader(next === "" ? folder : joined(folder, next), bound),
++			at.env.openDirReader(
++				next === "" ? folder : joined(folder, next),
++				bound,
++				exclude.length === 0 ? undefined : { exclude },
++			),
+ 			bound,
+ 			caller,
+ 		);
+@@ -180,9 +192,10 @@
+ 					break;
+ 				}
+ 				read += batch.value.entries.length;
++				const skip = skipped();
+ 				for (const { name, kind } of batch.value.entries) {
+ 					const path = next === "" ? name : `${next}/${name}`;
+-					if (SKIPPED.has(name)) continue;
++					if (skip.has(name)) continue;
+ 					entries.push({ path, kind });
+ 					if (kind === "directory") folders.push(path);
+ 				}

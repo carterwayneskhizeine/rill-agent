@@ -5,10 +5,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { readPatchManifest } from "../src/midi-patch.ts";
-
-const BUNDLE_UPSTREAM = "const marker = 'UPSTREAM';\n";
-const BUNDLE_PATCHED = "const marker = 'PATCHED';\n";
+import { applyRoamPatch, readPatchManifest } from "../src/midi-patch.ts";
 
 function installApp(prefix: string) {
   const bin = join(prefix, "bin/pi-roam");
@@ -35,53 +32,18 @@ if (args[0] === "paths") {
   return { bin, entry, packageRoot };
 }
 
-function writePatchFiles(root: string) {
-  const patchRoot = join(root, "patches/pi-roam/1.12.0");
-  mkdirSync(join(patchRoot, "files/plugins"), { recursive: true });
-  const source = "export const patched = true;\n";
-  writeFileSync(join(patchRoot, "files/plugins/a.ts"), source);
-  const sha = (value: string) => createHash("sha256").update(value).digest("hex");
-  writeFileSync(join(patchRoot, "manifest.json"), JSON.stringify({
-    package: "@earendil-works/pi-roam",
-    version: "1.12.0",
-    reason: "test",
-    files: [
-      { path: "plugins/a.ts", upstream: sha("export const upstream = true;\n"), patched: sha(source) },
-      {
-        path: "dist/bundle.js",
-        upstream: sha(BUNDLE_UPSTREAM),
-        patched: sha(BUNDLE_PATCHED),
-        replacements: [{ before: "'UPSTREAM'", after: "'PATCHED'" }],
-      },
-    ],
-  }));
-  return patchRoot;
-}
-
-function stagePatchedApp(prefix: string, patchRoot: string) {
-  const app = installApp(prefix);
-  const patch = readPatchManifest(patchRoot);
-  const manifestHash = createHash("sha256").update(patch.bytes).digest("hex");
-  for (const file of patch.manifest.files) {
-    const relative = file.path.split("/");
-    const target = join(app.packageRoot, ...relative);
-    mkdirSync(dirname(target), { recursive: true });
-    if (file.replacements) {
-      let text = BUNDLE_UPSTREAM;
-      for (const replacement of file.replacements) text = text.replace(replacement.before, () => replacement.after);
-      writeFileSync(target, text);
-    } else {
-      copyFileSync(join(patch.root, "files", ...relative), target);
-    }
-  }
-  writeFileSync(join(prefix, ".rill-patch.json"), JSON.stringify({
+function writeAdaptationFiles(root: string) {
+  const adaptationRoot = join(root, "patches/pi-roam/adaptation");
+  mkdirSync(join(adaptationRoot, "files/plugins"), { recursive: true });
+  const source = "export const adapted = true;\n";
+  writeFileSync(join(adaptationRoot, "files/plugins/a.ts"), source);
+  writeFileSync(join(adaptationRoot, "rules.json"), JSON.stringify({
     format: 1,
-    package: patch.manifest.package,
-    version: patch.manifest.version,
-    manifest: manifestHash,
-    files: patch.manifest.files.map(({ path, patched }) => ({ path, patched })),
-  }, null, 2) + "\n", { mode: 0o600 });
-  return app;
+    package: "@earendil-works/pi-roam",
+    reason: "test",
+    files: [{ path: "plugins/a.ts", action: "add", source: "files/plugins/a.ts", sha256: createHash("sha256").update(source).digest("hex") }],
+  }));
+  return adaptationRoot;
 }
 
 function fixture(t: TestContext) {
@@ -96,8 +58,8 @@ function fixture(t: TestContext) {
     mkdirSync(dirname(join(home, file)), { recursive: true, mode: 0o700 });
     writeFileSync(join(home, file), file);
   }
-  // The launcher resolves its patch beside its source files. Run a temporary copy with a small
-  // synthetic patch so the tests do not depend on the installed Pi Roam release.
+  // The launcher resolves adaptation rules beside its source files. Run a temporary copy with a small
+  // synthetic rule set so the tests do not depend on the installed Pi Roam release.
   const root = join(home, "agent");
   mkdirSync(join(root, "packages/cli/src"), { recursive: true });
   copyFileSync(resolve("rill"), join(root, "rill"));
@@ -108,8 +70,9 @@ function fixture(t: TestContext) {
   symlinkSync(resolve("packages/midi"), join(root, "packages/midi"));
   mkdirSync(join(root, "docs"), { recursive: true });
   symlinkSync(resolve("docs/assets"), join(root, "docs/assets"));
-  const app = stagePatchedApp(staged, writePatchFiles(root));
-  installApp(prefix);
+  const adaptationRoot = writeAdaptationFiles(root);
+  const app = installApp(prefix);
+  applyRoamPatch({ officialPrefix: prefix, targetPrefix: staged, patchRoot: adaptationRoot });
   const syntheticBin = join(home, "synthetic-bin");
   mkdirSync(syntheticBin, { recursive: true });
   function runWith(extra: NodeJS.ProcessEnv, ...args: string[]) {
@@ -127,7 +90,7 @@ function fixture(t: TestContext) {
     return runWith({}, ...args);
   }
   return {
-    run, runWith, home, data, records, prefix, staged, entry: app.entry, syntheticBin,
+    run, runWith, home, data, records, prefix, staged, entry: join(staged, "lib/node_modules/@earendil-works/pi-roam/dist/pi-roam.js"), syntheticBin, project, adaptationRoot,
     packageRoot: join(prefix, "lib/node_modules/@earendil-works/pi-roam"),
   };
 }
@@ -197,7 +160,7 @@ test("midi reuses a private Tavily config through its native variable without lo
 });
 
 test("midi computes ordered Skill roots from project, RILL_SKILLS_DIRS, .rill and .agents", t => {
-  const { run, runWith, home } = fixture(t);
+  const { runWith, home } = fixture(t);
   const first = join(home, "extra-one");
   const second = join(home, "extra-two");
   const result = runWith({ RILL_SKILLS_DIRS: `${first}:${second}:${first}` }, "status");
@@ -217,34 +180,32 @@ test("midi computes ordered Skill roots from project, RILL_SKILLS_DIRS, .rill an
   }
 });
 
-test("midi requires a verified patched copy and rejects package changes", t => {
-  const { run, home, prefix, staged, packageRoot } = fixture(t);
+test("midi requires an adapted copy, applies version-independent rules and rejects source conflicts", t => {
+  const { run, staged, packageRoot, adaptationRoot } = fixture(t);
   assert.equal(run("patch", "status").status, 0);
+  assert.match(run("patch", "status").stdout, /adaptation applied/);
   rmSync(staged, { recursive: true, force: true });
-  assert.match(run("status").stderr, /patch is not ready.*patch apply/i);
+  assert.match(run("status").stderr, /adaptation is not ready.*patch apply/i);
   const notApplied = run("patch", "status");
   assert.equal(notApplied.status, 1);
   assert.match(notApplied.stdout, /not present/);
-  const apply = run("patch", "apply");
-  assert.equal(apply.status, 1);
-  assert.match(apply.stderr, /does not match the patch/);
-  assert.equal(existsSync(staged), false);
+  assert.equal(run("patch", "apply").status, 0);
+  assert.equal(existsSync(join(staged, "lib/node_modules/@earendil-works/pi-roam/plugins/a.ts")), true);
 
   writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ name: "@earendil-works/pi-roam", version: "1.12.1" }));
-  assert.match(run("status").stderr, /Incompatible @earendil-works\/pi-roam release 1\.12\.1/);
-  const incompatible = run("patch", "status");
-  assert.equal(incompatible.status, 1);
-  assert.match(incompatible.stdout, /Incompatible/);
-  const incompatibleApply = run("patch", "apply");
-  assert.equal(incompatibleApply.status, 1);
-  assert.match(incompatibleApply.stderr, /Incompatible @earendil-works\/pi-roam release 1\.12\.1/);
-  assert.equal(existsSync(join(prefix, "bin/pi-roam")), true);
-  assert.equal(existsSync(join(home, ".local/share/rill-midi-patched")), false);
+  assert.equal(run("patch", "apply").status, 0);
+  assert.match(run("patch", "status").stdout, /1\.12\.1: adaptation applied/);
+  mkdirSync(join(packageRoot, "plugins"), { recursive: true });
+  writeFileSync(join(packageRoot, "plugins/a.ts"), "upstream conflict");
+  const conflict = run("patch", "apply");
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr, /already contains plugins\/a\.ts/);
+  assert.equal(readPatchManifest(adaptationRoot).manifest.files.length, 1);
 });
 
 test("midi refuses profile overrides, linked directories, unknown profiles and conflicting paths", t => {
   const { run, home, data, entry, packageRoot } = fixture(t);
-  for (const args of [["list"], ["start", "--pi", "default"], ["stop", "--dir=/tmp"], ["server", "--port", "--dir"]]) {
+  for (const args of [["list"], ["plugin", "list", "--dir", "/tmp"], ["plugin", "install", "x", "--pi", "default"], ["start", "--pi", "default"], ["stop", "--dir=/tmp"], ["server", "--port", "--dir"]]) {
     assert.match(run(...args).stderr, /Usage/);
   }
   symlinkSync(join(home, ".pi"), data);
@@ -255,8 +216,8 @@ test("midi refuses profile overrides, linked directories, unknown profiles and c
   assert.match(run("start").stderr, /Refusing to adopt/);
   rmSync(join(data, "pi.json"));
   assert.equal(run("status").status, 0);
-  writeFileSync(join(data, "pi.json"), "{}");
-  assert.match(run("restart").stderr, /Unverified Pi configuration/);
+  writeFileSync(join(data, "pi.json"), JSON.stringify({ host: "0.0.0.0" }), { mode: 0o600 });
+  assert.match(run("restart").stderr, /Unverified Pi configuration: host must be 127\.0\.0\.1/);
   rmSync(join(data, "pi.json"));
   const vault = join(home, ".rill/.roam.secrets-key-test");
   symlinkSync(join(home, ".pi"), vault);
@@ -272,7 +233,7 @@ test("midi refuses profile overrides, linked directories, unknown profiles and c
   assert.equal(existsSync(join(packageRoot, "dist/pi-roam.js")), true);
 });
 
-test("midi enables prompt and MCP, migrates the old locked profile and rejects changed settings", t => {
+test("midi enables prompt and MCP, migrates old settings and preserves native plugin configuration fields", t => {
   const { run, data } = fixture(t);
   assert.match(run("login").stderr, /Usage/);
   assert.match(run("login", "--radius").stderr, /Usage/);
@@ -280,12 +241,11 @@ test("midi enables prompt and MCP, migrates the old locked profile and rejects c
   assert.match(run("login", "--link").stderr, /private terminal/);
   assert.equal(run("start").status, 0);
   const path = join(data, "pi.json");
-  const config = JSON.parse(readFileSync(path, "utf8"));
   const expected = {
     host: "127.0.0.1",
     plugins: { off: ["pi.shell-env", "pi.ssh", "pi.radius"] },
   };
-  assert.deepEqual(config, expected);
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), expected);
   const previous = {
     host: "127.0.0.1",
     plugins: { off: ["pi.prompt", "pi.mcp", "pi.shell-env", "pi.ssh", "pi.radius"] },
@@ -293,10 +253,22 @@ test("midi enables prompt and MCP, migrates the old locked profile and rejects c
   writeFileSync(path, JSON.stringify(previous));
   assert.equal(run("start").status, 0);
   assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), expected);
+
+  const native = {
+    host: "127.0.0.1",
+    plugins: { sources: ["git:github.com/example/plugin"], on: ["example.plugin"], off: ["pi.ssh"] },
+    updateChecks: false,
+  };
+  writeFileSync(path, JSON.stringify(native));
+  assert.equal(run("start").status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), {
+    ...native,
+    plugins: { ...native.plugins, off: ["pi.ssh", "pi.shell-env", "pi.radius"] },
+  });
   for (const contents of [
-    JSON.stringify({ ...config, host: "0.0.0.0" }),
-    JSON.stringify({ ...config, plugins: { ...config.plugins, on: ["pi.prompt"] } }),
-    JSON.stringify({ ...config, plugins: { off: ["pi.shell-env", "pi.ssh"] } }),
+    JSON.stringify({ ...expected, host: "0.0.0.0" }),
+    JSON.stringify({ ...expected, plugins: "not-an-object" }),
+    JSON.stringify({ ...expected, plugins: { off: [1] } }),
     "private invalid JSON",
   ]) {
     writeFileSync(path, contents);
@@ -330,23 +302,50 @@ test("midi restart preserves native server, worker and vault files", t => {
   }
 });
 
-test("Midi deploys only the bundled plugin and forwards its native switches", t => {
-  const { run, data } = fixture(t);
+test("Midi forwards arbitrary native plugin commands and keeps a separate entry for the bundled rill.midi plugin", t => {
+  const { run, data, project } = fixture(t);
   const folder = join(data, "plugins/rill-midi");
-  const install = run("plugin", "install");
+  const install = run("rill", "install");
   assert.equal(install.status, 0, install.stderr);
   assert.deepEqual(JSON.parse(install.stdout).args, ["apply", "--dir", data]);
   assert.equal(JSON.parse(readFileSync(join(folder, "plugin.json"), "utf8")).name, "rill.midi");
   assert.match(readFileSync(join(folder, "logo.ts"), "utf8"), /data:image\/png;base64,/);
   writeFileSync(join(folder, "identity.ts"), "old");
-  assert.equal(run("plugin", "install").status, 0);
+  assert.equal(run("rill", "update").status, 0);
   assert.equal(readFileSync(join(folder, "identity.ts"), "utf8"), readFileSync("packages/midi/identity.ts", "utf8"));
-  for (const action of ["on", "off", "list"]) {
-    const names = action === "list" ? [] : ["rill.midi"];
-    assert.deepEqual(JSON.parse(run("plugin", action).stdout).args, ["plugin", action, ...names, "--dir", data]);
+
+  const forwarded: [string[], string][] = [
+    [["plugin", "install", "git:github.com/cad0p/pi-tree-navigator", "--yes"], "git:github.com/cad0p/pi-tree-navigator"],
+    [["plugin", "install", "npm:pi-tree-navigator@1.2.3", "--yes"], "npm:pi-tree-navigator@1.2.3"],
+    [["plugin", "install", "plugins/local", "--yes"], "plugins/local"],
+    [["plugin", "list", "--json"], ""],
+    [["plugin", "sources", "--json"], ""],
+    [["plugin", "check-updates", "--json"], ""],
+    [["plugin", "update"], ""],
+    [["plugin", "update", "git:github.com/cad0p/pi-tree-navigator"], "git:github.com/cad0p/pi-tree-navigator"],
+    [["plugin", "on", "example.one", "example.two", "--only"], "example.one"],
+    [["plugin", "off", "example.one"], "example.one"],
+    [["plugin", "remove", "git:github.com/cad0p/pi-tree-navigator"], "git:github.com/cad0p/pi-tree-navigator"],
+    [["plugin", "retry", "git:github.com/cad0p/pi-tree-navigator"], "git:github.com/cad0p/pi-tree-navigator"],
+    [["rill", "on"], "rill.midi"],
+    [["rill", "off"], "rill.midi"],
+  ];
+  for (const [args, source] of forwarded) {
+    const result = run(...args);
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    const output = JSON.parse(result.stdout);
+    assert.deepEqual(output.args, ["plugin", ...(args[0] === "rill" ? [args[1], "rill.midi"] : args.slice(1)), "--dir", data]);
+    assert.equal(output.cwd, project);
+    if (source && args[1] !== "on" && args[1] !== "off") assert.ok(output.args.includes(source));
+    if (source && (args[1] === "on" || args[1] === "off") && args[0] === "rill") assert.ok(output.args.includes("rill.midi"));
   }
-  assert.equal(run("plugin", "on", "pi.prompt").status, 1);
-  assert.equal(run("plugin", "install", "/tmp/another").status, 1);
+  assert.equal(run("plugin", "install").status, 1);
+  assert.match(run("plugin", "install").stderr, /Usage/);
+  assert.equal(run("plugin", "on").status, 1);
+  assert.match(run("plugin", "on").stderr, /Usage/);
+  const apply = run("apply");
+  assert.equal(apply.status, 0, apply.stderr);
+  assert.deepEqual(JSON.parse(apply.stdout).args, ["apply", "--dir", data]);
   rmSync(join(folder, ".rill-plugin"));
-  assert.match(run("plugin", "install").stderr, /unmanaged plugin/);
+  assert.match(run("rill", "install").stderr, /unmanaged plugin/);
 });

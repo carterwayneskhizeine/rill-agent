@@ -1,0 +1,28 @@
+--- a/plugins/files/complete.ts
++++ b/plugins/files/complete.ts
+@@ -20,6 +20,7 @@
+ import { dotted } from "./dotted.ts";
+ import { PlacedFilePath } from "./file-mention.ts";
+ import { must } from "./places.ts";
++import { excludedNames } from "../discovery-policy.ts";
+ 
+ /** How many of a folder's entries one step reads at most. */
+ export const COMPLETE_ENTRIES = 5_000;
+@@ -89,7 +90,8 @@
+ 	bound: Context,
+ 	caller: Context,
+ ): Promise<{ readonly ranked: Ranked[]; readonly partial: boolean }> {
+-	const opening = at.env.openDirReader(folder, bound);
++	const exclude = excludedNames();
++	const opening = at.env.openDirReader(folder, bound, exclude.length === 0 ? undefined : { exclude });
+ 	let opened: Awaited<typeof opening>;
+ 	try {
+ 		opened = await awaitWithContext(opening, bound);
+@@ -128,6 +130,7 @@
+ 			if (read >= COMPLETE_ENTRIES) return { ranked, partial: entries.length > 0 || !done };
+ 			read += entries.length;
+ 			for (const { name, path, kind } of entries) {
++				if (exclude.includes(name)) continue;
+ 				const score = prefix === "" ? 1 : rankLabel(prefix, name);
+ 				if (score > 0) ranked.push({ name, path, kind, score, last: last && dotted(name) });
+ 			}

@@ -1,0 +1,23 @@
+--- a/plugins/files/file-expansion.ts
++++ b/plugins/files/file-expansion.ts
+@@ -17,6 +17,7 @@
+ 	mentionExpander,
+ } from "@earendil-works/pi-roam/v1/worker/mentions";
+ import { FileMention, type FileSubject } from "./file-mention.ts";
++import { excludedNames } from "../discovery-policy.ts";
+ 
+ const READABLE: Availability = { kind: "readable" };
+ const UNAVAILABLE: Availability = { kind: "unavailable" };
+@@ -113,9 +114,11 @@
+ 
+ /** Folder `path`'s entries, folders first (with a `/`), by name, at most `FOLDER_NAMES`. */
+ async function folderOf(env: ExecutionEnv, path: string, attributes: Attributes, context: Context): Promise<Expanded> {
+-	const listed = await env.listDir(path, context);
++	const exclude = excludedNames();
++	const listed = await env.listDir(path, context, exclude.length === 0 ? undefined : { exclude });
+ 	if (!listed.ok) return { kind: "failed", reason: UNREADABLE };
+ 	const names = listed.value
++		.filter(({ name }) => !exclude.includes(name))
+ 		.map(({ name, kind }) => ({ name, folder: kind === "directory" }))
+ 		.sort((a, b) => (a.folder !== b.folder ? (a.folder ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+ 		.map(({ name, folder }) => (folder ? `${name}/` : name));
