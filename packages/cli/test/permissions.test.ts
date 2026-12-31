@@ -55,6 +55,22 @@ test("global rill starts chat in the current directory, keeps the saved model an
   assert.ok(id);
 });
 
+test("bare global rill starts chat while help flags only print usage", { skip: !hasTmux }, async t => {
+  const run = scripted(t);
+  run.install();
+  for (const flag of ["-h", "--help"]) {
+    const help = spawnSync(join(run.home, "rill"), [flag], { cwd: run.workspace, env: run.env, encoding: "utf8", timeout: 5000 });
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /Usage: rill/);
+  }
+  const pane = run.start("global-bare", [], run.workspace, [], ["rill"]);
+  const started = await pane.waitFor(/Ready[\s\S]*~\/knowledge/);
+  assert.match(started, /Read-only/);
+  pane.send("/quit");
+  await pane.waitFor(/Terminal restored, exit 0/);
+  assert.equal(run.requests().length, 0);
+});
+
 test("global rill --trust-project --allow-all loads project instructions with Full Access", { skip: !hasTmux }, async t => {
   const run = scripted(t);
   run.install();

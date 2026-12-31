@@ -41,3 +41,4 @@ Use these headings; omit a field only when it does not apply.
 | [013](013-truncated-tool-request.md) | A truncated tool fragment entered the next provider request | Model history | Resolved for the scripted launcher case |
 | [014](014-worker-reports.md) | A cancellation report carried an earlier answer | Background tasks | Resolved for the scripted case |
 | [015](015-roam-folder-picker.md) | Roam inspected a hidden project directory while listing folders | Midi Rill | Mitigated for sessions without a project |
+| [016](016-bare-launcher.md) | Bare global launcher printed help instead of opening chat | CLI launcher | Resolved by a zero-argument regression test |
