@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { identity } from "../../midi/identity.ts";
 import { delegationInstructions } from "../../agent/src/system-prompt.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -71,21 +72,22 @@ function setupWorkspace(run: ReturnType<typeof scripted>) {
 test("both clients send the current Rill identity and ordered instructions to the model", { skip: !hasTmux }, async t => {
   const run = scripted(t, { RILL_SYSTEM_PROMPT: "Use concise answers." });
   writeFileSync(join(run.workspace, "AGENTS.md"), "RULE_SYNTHETIC\n");
-  addSkill(join(run.workspace, ".agents", "skills", "orca"), {
-    name: "orca", description: "Coding assistant workspace in Orca", body: "BODY_ORCA",
+  addSkill(join(run.workspace, ".agents", "skills", "calendar"), {
+    name: "calendar", description: "Guide to calendar events", body: "BODY_CALENDAR",
   });
-  const args = ["--model", deepseek, "--trust-project", "--skill", "orca"];
+  const args = ["--model", deepseek, "--trust-project", "--skill", "calendar"];
   const headless = run.model(run.workspace, "--workspace", run.workspace, ...args, "PLAIN");
   assert.equal(headless.status, 0, headless.stderr);
   const pane = run.start("same-prompt", ["--model", deepseek, "--trust-project", "--no-suggestions"]);
   await pane.waitFor(/Ready/);
-  pane.send("/skill orca");
-  await pane.waitFor(/Skill "orca" selected/);
+  pane.send("/skill calendar");
+  await pane.waitFor(/Skill "calendar" selected/);
   pane.send("PLAIN");
   await pane.waitFor(/ACK PLAIN[\s\S]*Ready/);
   const [model, chat] = run.requests();
+  assert.equal(chat.system.split(identity).length, 2);
   assert.equal(chat.system, model.system + "\n\n" + delegationInstructions);
-  assert.match(chat.system, /^You are Rill[\s\S]*Use concise answers\.[\s\S]*authorized workspace[^]*read-only this turn[^]*RULE_SYNTHETIC[\s\S]*<available_skills>[\s\S]*<selected_skill[^>]*>[\s\S]*BODY_ORCA/);
+  assert.match(chat.system, /^You are Rill[\s\S]*Use concise answers\.[\s\S]*authorized workspace[^]*read-only this turn[^]*RULE_SYNTHETIC[\s\S]*<available_skills>[\s\S]*<selected_skill[^>]*>[\s\S]*BODY_CALENDAR/);
   assert.deepEqual(chat.tools.map((tool: any) => tool.name), ["echo", "read", "skill", "delegate"]);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);

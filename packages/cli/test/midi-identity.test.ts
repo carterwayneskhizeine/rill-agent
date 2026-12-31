@@ -15,3 +15,13 @@ test("Midi changes only the platform introduction and preserves current runtime 
   assert.doesNotMatch(renderIdentity(intro), /Runtime location/);
   assert.ok(renderIdentity(undefined).startsWith(identity));
 });
+
+test("a cold worker refreshes Rill's instructions without duplicating behavior or losing the runtime suffix", () => {
+  const suffix = " For questions about Pi, read the docs.\n\nPi Roam's code on this machine: /fixture.";
+  const previous = renderIdentity(undefined).replace(identity, "Previous instructions") + suffix;
+  const current = renderIdentity(previous);
+  assert.equal(current, renderIdentity(undefined) + suffix);
+  assert.equal(renderIdentity(current), current);
+  assert.equal(current.split(identity).length, 2);
+  assert.ok(renderIdentity("Unrecognized platform guidance").endsWith("Unrecognized platform guidance"));
+});

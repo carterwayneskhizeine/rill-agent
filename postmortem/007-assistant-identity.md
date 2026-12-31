@@ -14,11 +14,11 @@ The original main prompt could start with Skill metadata and workspace context a
 
 ## Fix
 
-The [shared main prompt](../packages/agent/src/system-prompt.ts) identifies Rill and the selected model, describes Orca as optional, and states the current workspace file access. The runtime enforces the actual tool grants independently.
+The [shared main prompt](../packages/agent/src/system-prompt.ts) identifies Rill and the selected model and states the current workspace file access. The runtime enforces the actual tool grants independently.
 
 ## Verification
 
-Run `node --test packages/cli/test/identity.live.ts` with the OpenCode Go key and tmux. In the final trial, DeepSeek Flash identified Rill, named the configured provider and model, distinguished Pi and Orca, and described only read access in the synthetic workspace. The same session rendered at 40, 60, 80 and 120 columns. The [scripted request test](../packages/cli/test/chat-resources.test.ts) compares the two terminal clients' actual prompts and checks their tool declarations. Live identity trials used one provider and a simulated Skill.
+Run `node --test packages/cli/test/identity.live.ts` with the OpenCode Go key and tmux. The current fixture uses a calendar guide to check the same boundary without naming a development platform. In the original trial, DeepSeek Flash identified Rill, named the configured provider and model, distinguished Pi and Orca, and described only read access in the synthetic workspace. The same session rendered at 40, 60, 80 and 120 columns. The [scripted request test](../packages/cli/test/chat-resources.test.ts) compares the two terminal clients' actual prompts and checks their tool declarations. Live identity trials used one provider and a simulated Skill.
 
 ## Lesson
 

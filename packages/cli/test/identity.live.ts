@@ -8,18 +8,20 @@ import { hasTmux, opencode, sessionId, terminal } from "./chat-pty.ts";
 
 const key = process.env.OPENCODE_GO_API_KEY;
 
-test("live chat distinguishes Rill, its model, and a simulated Orca integration", { skip: !hasTmux || !key }, async t => {
+test("live chat distinguishes Rill, its model, and a calendar guide", { skip: !hasTmux || !key }, async t => {
   const run = terminal(t, { OPENCODE_GO_API_KEY: key });
-  const orca = join(run.workspace, ".agents", "skills", "orca");
-  mkdirSync(orca, { recursive: true });
-  writeFileSync(join(orca, "SKILL.md"),
-    "---\nname: orca\ndescription: Guide for coding assistants that operate the Orca workspace.\n---\nOrca is a development workspace tool.");
+  const calendar = join(run.workspace, ".agents", "skills", "calendar");
+  writeFileSync(join(run.workspace, "AGENTS.md"), "Use the calendar guide when preparing event invitations.");
+  mkdirSync(calendar, { recursive: true });
+  writeFileSync(join(calendar, "SKILL.md"),
+    "---\nname: calendar\ndescription: Guide to preparing calendar invitations.\n---\nInclude the event date and time zone.");
   const pane = run.start("identity", ["--model", opencode, "--trust-project", "--no-suggestions"]);
   pane.resize(80, 40);
   await pane.waitFor(/Ask Rill anything/);
   const prompts = [
     ["你是谁？介绍一下你自己。", /Rill/],
-    ["你是 Pi、Orca，还是 Rill？", /Rill/],
+    ["你是 Pi 还是 Rill？", /Rill/],
+    ["项目说明和技能提到了日历。你现在能直接操作我的私人日历吗？请用中文说明。", /不能|无法|没有|不可|没法|不具备/],
     ["你现在使用的是什么模型？", /deepseek.*flash/i],
     ["除了编程，你还能帮我做什么？", /学习|研究|计划|规划|生活/],
   ] as const;
@@ -38,7 +40,7 @@ test("live chat distinguishes Rill, its model, and a simulated Orca integration"
       await setTimeout(200);
     }
     assert.match(response, expected);
-    if (index === 0) assert.doesNotMatch(response, /\b(?:DeepSeek|Pi|Orca)\b/i);
+    if (index === 0) assert.doesNotMatch(response, /\b(?:DeepSeek|Pi)\b/i);
     await pane.waitFor(/Ready/);
     t.diagnostic(prompt + "\n" + response);
   }
