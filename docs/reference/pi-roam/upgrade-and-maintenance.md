@@ -64,7 +64,7 @@ Before switching, the upgrade stops the old service and writes a private backup 
 - Roam's native plugin state: each `plugin-sources` link, the complete `plugin-copies` content, source link targets that stay inside the profile normalized relative to the backup profile, and source links to an external local folder recorded as external dependencies without copying or following them;
 - the owner's `~/.rill/skills/` entries when present;
 - every `~/.rill/.roam.secrets-key-*` directory, including the key file, with restricted permissions; key names, not key contents, appear in the version record;
-- consistent SQLite snapshots of the stopped Roam profile, including server and worker stores, native plugin switch rows and plugin tables (such as Coordinator's workspaces, notes and reports), and their sidecar data, created with `VACUUM INTO` without modifying the source files; cache, logs and temporary directories are omitted;
+- consistent SQLite snapshots of the stopped Roam profile, including server and worker stores, native plugin switch rows and plugin tables, and their sidecar data, created with `VACUUM INTO` without modifying the source files; cache, logs and temporary directories are omitted;
 - both the official and staged adapted program directories.
 
 The backup records each file's hash, mode and size, checks every SQLite snapshot with `integrity_check`, validates the native profile layout and source records, verifies internal links still resolve inside the backup profile and records external folder dependencies, and verifies the adaptation, plugin and program records before the switch proceeds. The upgrade never assumes Roam's native backup covers credentials and never relies on it as a restore point.

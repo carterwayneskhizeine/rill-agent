@@ -18,7 +18,6 @@ flowchart TD
     Roam --> Durable[Pi Durable and Chord]
     Roam --> Plugins[Roam plugins and tools]
     Plugins --> Coordination[Background work and Automation]
-    Plugins -. optional .-> Coordinator[Coordinator and Activity]
     Plugins --> Machines[Browser, Computer Use and remote machines]
     Plugins --> Rill[Rill identity, personal memory and learning]
     Rill --> Knowledge[(Owner-controlled personal knowledge)]
@@ -31,7 +30,7 @@ flowchart TD
 | Responsibility | Owner |
 |---|---|
 | Conversation, context, model and tools | Each host: existing Pi-based terminal runtime or Roam and its Pi libraries |
-| Background work, coordination and schedules | Terminal runtime for its existing tasks; Roam scheduling and supported session mechanisms for Midi Rill; Coordinator is optional |
+| Background work, coordination and schedules | Terminal runtime for its existing tasks; Roam scheduling and supported session mechanisms for Midi Rill |
 | Browser, machines, files and clients | Roam and supported plugins |
 | Assistant identity, preferences, personal knowledge and automatic learning | Rill extensions and owner-controlled records |
 | Task-specific procedures, verification, external agent integration and useful follow-up rules | Rill where existing Roam mechanisms do not supply the behavior |
@@ -72,41 +71,11 @@ Configure Roam and its extensions to use the Rill profile through supported conf
 
 ### Managed Roam plugins
 
-Pi Roam is the sole plugin manager for every plugin, including Coordinator. The Rill launcher forwards native `plugin` commands to the staged upstream executable with `--dir` and the Rill profile environment, preserving native source handling, previews, confirmation, dependency checks, errors and exit status; it adds no catalog, allowlist, source restriction, license rule or second plugin database. Git, npm, local-folder and multi-plugin sources follow Roam's native source, copy, link and switch rules. The native Web plugin manager and these commands share the same state. The bundled `rill.midi` plugin has a separate `rill midi rill install|update|on|off` entry and otherwise uses the same native switches and Apply path. Third-party plugin code executes inside the user's container with the service account's permissions and can read the process environment; the container is the primary isolation boundary and out-of-container MCP services authorize external commercial data. A source, license or permission warning is information, not a sandbox. Not every Pi CLI extension is a Roam plugin.
+Pi Roam is the sole plugin manager for every plugin. The Rill launcher forwards native `plugin` commands to the staged upstream executable with `--dir` and the Rill profile environment, preserving native source handling, previews, confirmation, dependency checks, errors and exit status; it adds no catalog, allowlist, source restriction, license rule or second plugin database. Git, npm, local-folder and multi-plugin sources follow Roam's native source, copy, link and switch rules. The native Web plugin manager and these commands share the same state. The bundled `rill.midi` plugin has a separate `rill midi rill install|update|on|off` entry and otherwise uses the same native switches and Apply path. Third-party plugin code executes inside the user's container with the service account's permissions and can read the process environment; the container is the primary isolation boundary and out-of-container MCP services authorize external commercial data. A source, license or permission warning is information, not a sandbox. Not every Pi CLI extension is a Roam plugin.
 
-The [profile guard](cli.md#roam-plugins) accepts the native layout without trusting arbitrary links: `plugin-sources/` may hold direct-child symbolic links to `plugin-copies/<copy>/package` inside the profile or to an external local plugin folder, while `plugin-copies/` may hold the copies and package-manager links Roam creates. Every other profile link, hard link and `.pi` entry remains refused. Roam's own `plugin.json`, copy markers, source links and switch tables are authoritative; Rill neither copies them into a private registry nor parses or edits Roam's SQLite tables. An older `.rill-managed-plugins.json` is renamed to `.rill-managed-plugins.migrated.json` after the native link exists, leaving Coordinator's source, version, enabled state, databases and Activity data in place. Backups preserve internal links relative to the restored profile, record external local-folder links without following or copying them, and report a missing external folder after restore. Native profile snapshots carry plugin tables with the matching code.
+The [profile guard](cli.md#roam-plugins) accepts the native layout without trusting arbitrary links: `plugin-sources/` may hold direct-child symbolic links to `plugin-copies/<copy>/package` inside the profile or to an external local plugin folder, while `plugin-copies/` may hold the copies and package-manager links Roam creates. Every other profile link, hard link and `.pi` entry remains refused. Roam's own `plugin.json`, copy markers, source links and switch tables are authoritative; Rill neither copies them into a private registry nor parses or edits Roam's SQLite tables. An older `.rill-managed-plugins.json` is renamed to `.rill-managed-plugins.migrated.json` after the native link exists, leaving the native source, version, enabled state and stored plugin data in place. Backups preserve internal links relative to the restored profile, record external local-folder links without following or copying them, and report a missing external folder after restore. Native profile snapshots carry plugin tables with the matching code.
 
 Midi Rill's Pi Roam compatibility pass uses native mechanisms first: it runs Roam's `plugin check` for each installed plugin source and rehearses the candidate in a disposable profile by installing those sources and confirming that `rill.midi` and every installed plugin load without failure. It retains `rill.midi` contract and type checks, and does not impose a second Rill build system, allowlist, license or dependency policy on third-party plugins. Plugin installation, update, removal and switches are native commands; Rill serializes mutations with its operation lock and restarts a systemd-managed service through `systemctl --user` or a terminal-started instance through Roam when needed. Pi Roam upgrades and rollbacks wrap the switch in the lock, transaction and verified profile backup so a failed operation can restore the matching profile snapshot, including plugin data and schema. The [plugin guide](reference/pi-roam/plugins-and-skills.md#managed-plugin-installation) owns the native sequence and the [CLI guide](cli.md#roam-plugins) owns the user commands and recovery messages.
-
-### Coordinator from the Midi Rill conversation
-
-Coordinator is an optional Roam plugin, not the required main conversation or the default way to request work. The `rill.midi` Web plugin adds two links to the native Coordinator app when it is available. Its sidebar header shows **Coordinator** while Roam's app registry contains `badlogic.coordinator.app`; the composer of the starred main chat also shows a **Coordinator** button, and only that chat does. Both links resolve through Roam's public app registry and home path APIs. The plugin does not import Coordinator, create workspaces or sessions, copy messages or grant access. When Coordinator is absent or off, the links disappear and its stored data stays in the Roam profile.
-
-```mermaid
-flowchart TD
-  Root["Root workspace"] --> Main["Starred Main chat session"]
-  Main -->|"Coordinator button or sidebar link"| App["Native Coordinator app"]
-  Root --> CoordWS["Coordinated workspace"]
-  App --> CoordWS
-  CoordWS --> CoordSession["Coordinator's own session"]
-  CoordWS --> ThreadA["Thread A session"]
-  CoordWS --> ThreadB["Thread B session"]
-  ThreadA -->|"report, one request ID per thread and run"| CoordSession
-  ThreadB -->|"report"| CoordSession
-  CoordSession -->|"wakes a model run and reply"| CoordSession
-```
-
-The starred main chat and the Coordinator's own session are separate Roam sessions. Marking a chat as main chat changes only the `rill.midi` preference and links; it does not move that session into a coordinated workspace or subscribe it to reports. Worker reports enter and wake only the Coordinator's own session. Each worker is a child session of the coordinated workspace and keeps its own worker process, Durable history and model requests; the Coordinator session can handle unrelated messages while child runs continue. A worker question is an ordinary Roam request card, answered in the thread or its inbox.
-
-Coordinator copies its parent workspace's Session defaults when a workspace is created. A model selected only for the main chat therefore does not reach Coordinator or its threads: the owner sets the model in Global (or the parent workspace) Session defaults before creating the Coordinator. Coordinator 0.2.0 does not offer a model field in its make form, and a thread created with no model fails its first run with `no_model` after the thread already exists; if that error appears, inspect the existing thread before retrying so a second thread is not created. Rill does not patch this upstream behavior.
-
-Coordinator 0.2.0 treats Roam request cards uniformly when it analyses a run end, so a settled tool-permission card can look like an open question; upstream pull request 1, which distinguishes permission cards from ordinary questions, is open and not merged, and Rill does not apply it. Midi Rill does not bundle an approvals plugin. Worker authority remains Roam's session account, tools and location rules, with no Rill CLI permission mode or workspace sandbox.
-
-### Activity view for coordinated work
-
-While Coordinator is installed, `rill.midi` registers a small **Activity** app and sidebar link alongside **Coordinator**. The page reads coordinated workspaces through Roam's public `RolePlaces` projection, their coordinator and child sessions through `SessionWorkspace` and workspace summaries, actionable requests through `RequestInbox`, and report entries from the coordinator conversation through `AgentConversation`. It shows one row per thread with the state the public facts support: waiting for an answer, in progress, stopped, failed with an uncertain outcome, uncertain after a missed report, report pending or missing, complete as reported but not verified, or idle with no result yet. A waiting row reuses Roam's native `RequestCard`. Row links open the worker session, result and reported Roam document, widget or board in their own app; **Guide** sends follow-up text to the worker session and **Stop** aborts its run through Roam's public session actions.
-
-Coordinator remains authoritative for the workspace goal, Context, Resolve/Reopen, folded resolved history and report delivery. Its public Web API does not expose the goal, resolved flag or pending report queue, so Activity leaves those in the native interface and keeps resolved threads visible. Activity stores no task status, verification record or notification queue, and it reads no Coordinator or Roam private table. It never labels a worker-reported result as verified: no verification fact exists in Coordinator, so a report is shown as the worker's statement with the independently checkable file left to the report text. External files appear only as text in a report; only Roam documents, widgets and boards have direct links. Rendering the page makes no model request. See the [CLI guide](cli.md#coordinator) for the user path and the [Activity evaluation](evaluation.md#midi-rill-activity) for the verified behavior.
 
 ## Existing terminal implementation
 

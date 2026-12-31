@@ -14,7 +14,7 @@ Pi Roam 1.12.0 and the inspected main branch have no public configuration or env
 - An `add` entry installs a new file from `files/` only when the target path does not already exist. The source SHA-256 is in the manifest.
 - `rules.json` has no release version. `rill midi patch apply` verifies the official layout and copies the package to the staged prefix, applies the rules to that copy, records the upstream and patched hash of every touched file in `.rill-patch.json`, and swaps the staged prefix atomically. A changed upstream file whose exact context no longer matches fails the whole apply; the old stage stays in place.
 
-The current rules touch 19 paths: two generated bundles (four exact replacements each), 16 TypeScript or generated Node files with exact-context diffs, and the added `plugins/discovery-policy.ts` policy module. The touched surfaces are discovery policy and prompt file roots, MCP file configuration, file listing and expansion, and the local Node directory reader. No Coordinator or third-party plugin source is patched.
+The current rules touch 19 paths: two generated bundles (four exact replacements each), 16 TypeScript or generated Node files with exact-context diffs, and the added `plugins/discovery-policy.ts` policy module. The touched surfaces are discovery policy and prompt file roots, MCP file configuration, file listing and expansion, and the local Node directory reader. No third-party plugin source is patched.
 
 ## Applying and verifying
 

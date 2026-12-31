@@ -21,7 +21,7 @@ These are responsibilities, not five packages. Start without a general adapter c
 | Outcome | Reuse | Rill adds |
 | --- | --- | --- |
 | Conversations, provider selection and tools | [Roam and Pi](architecture.md), including MCP, native subagents and prompt discovery once isolated | Identity, preferences, trust decisions and current goals |
-| Longer assignments | [Coordinator](plugins-and-skills.md#behavior-and-adoption-decisions), separate session controls and reports | Decide when to delegate, associate the assignment with evidence and verify delivery |
+| Longer assignments | Separate session controls and supported reports; add a task-specific Rill plugin where needed | Decide when to delegate, associate the assignment with evidence and verify delivery |
 | Follow-up | Automation wakes a session | Consent, relevance, quiet hours, changed conditions and when to stop asking |
 | Personal learning | Host records and authorized hooks | Distinguish a tentative inference from an explicit preference. Record source, scope and confidence. Supersede errors, allow correction or deletion and test later retrieval. |
 | Existing projects and coding agents | Existing MCP services, optional Projects and supported external agent interfaces | Narrow scope, independent credentials, external session ID and verified result. No implicit access to another agent's profile. |
@@ -37,7 +37,7 @@ For example, a channel plugin verifies the sender and destination, derives a sta
 1. **First coding change, subject to owner approval.** Add the narrow launch command and fixture tests for the [profile gate](storage-and-profile.md#minimum-change-and-acceptance). Use a fake executable that records arguments and child environment. Check absolute paths and sibling key custody, reject default Pi selection and unsafe roots, and preserve a synthetic old `runtime.sqlite` byte for byte. Confirm the launcher refuses a candidate lacking the required discovery controls. Keep the maintained terminal unchanged in this Roam step.
 2. **First actual product acceptance.** Use an isolated Linux installation with file discovery disabled only where the effective plugin set permits it. Trace forbidden paths before accepting the installation. Enable the minimal identity facet, one owner, one selected session, one configured provider and the native web transcript. Reopen after restart and verify the same conversation. A restricted start does not complete full Skills and MCP acceptance.
 3. **Approved discovery.** The launcher runs a verified staged copy with the reviewed [1.12.0 patch](../../../patches/pi-roam/adaptation/README.md), which reads `PI_ROAM_DISCOVERY` before discovery and picks approved roots. Verify native instructions, Skills and MCP with allowed and forbidden fixtures using the [project access policy](project-access.md). Remove the patch as soon as a released upstream equivalent passes.
-4. **Qualify independent work.** Enable Coordinator, cancel one of two assignments, restart with a pending report and verify the surviving artifact. Then enable Automation, miss a slot during downtime and verify a single submission plus an independently confirmed outcome. Use the [check and stage procedure](upgrade-and-maintenance.md#check-and-stage) before retaining real work.
+4. **Qualify independent work.** Evaluate supported session and Automation APIs, cancel one of two assignments, restart with a pending result and verify the surviving artifact. Miss a scheduled slot during downtime and verify a single submission plus an independently confirmed outcome. Use the [check and stage procedure](upgrade-and-maintenance.md#check-and-stage) before retaining real work.
 5. **Add learning and access incrementally.** Start with explicit corrections, evidence and retrieval boundaries before automatic learning. Add preference-based follow-up conditions, project integrations, one machine at a time and finally external channels. Recheck permissions and upgrade recovery for each.
 
 ## Suggested clarifications for the owner
@@ -46,7 +46,7 @@ The existing [architecture](../../architecture.md) and [roadmap](../../phase.md)
 
 - In the architecture, distinguish a maintained npm application and hosted plugin API from an external chat SDK. Specify the current limits of discovery isolation and desktop branding. See the [interface matrix](public-interfaces.md#call-matrix).
 - In adoption step 1, acceptance covers project probes, vault recovery and subprocesses; a selected data directory alone cannot prove independence.
-- In the coordination and Activity steps, separate native subagent conversations, Coordinator sessions and Durable tasks. Treat the Activity view as a product outcome assembled from supported records.
+- In the coordination and Activity steps, separate native subagent conversations, independent sessions and Durable tasks. Treat the Activity view as a product outcome assembled from supported records.
 - In the access steps, distinguish Linux browser control, supported remote native desktops, browser file actions and Roam file delivery. Keep a Telegram bridge and automatic personal learning as Rill work.
 
 The temporary source change is distributed as the reviewed staged patch described above. Remaining owner choices concern use of external Radius services, optional native package branding and the scope of future data import.
