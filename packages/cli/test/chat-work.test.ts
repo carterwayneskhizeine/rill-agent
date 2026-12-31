@@ -419,7 +419,7 @@ test("/copy sends only the latest completed reply to the clipboard and follows s
   assert.equal(run.requests().length, 2);
 });
 
-test("--allow-all selects Full Access in a workspace sandbox with network but no host home", { skip: !hasTmux }, async t => {
+test("Full Access runs host Bash with network access and a later launch returns read only", { skip: !hasTmux }, async t => {
   const server = createServer((_request, response) => response.end("check-ok"));
   server.listen(0, "127.0.0.1");
   t.after(() => server.close());
@@ -428,8 +428,9 @@ test("--allow-all selects Full Access in a workspace sandbox with network but no
   assert.ok(address && typeof address !== "string");
   const run = scripted(t, { RILL_TEST_PORT: String(address.port) });
   writeFileSync(join(run.workspace, "sample.txt"), "blue\n");
-  writeFileSync(join(run.workspace, "check.mjs"), `import { writeFileSync } from 'node:fs';
+  writeFileSync(join(run.workspace, "check.mjs"), `import { existsSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
+if (!existsSync('/etc/passwd') || !existsSync('/proc/self')) process.exit(1);
 get('http://127.0.0.1:${address.port}', async response => {
   let result = '';
   for await (const chunk of response) result += chunk;

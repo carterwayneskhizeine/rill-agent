@@ -8,7 +8,7 @@ Each live turn started a fresh `./rill model` process with a temporary home, a s
 
 The checks compared the process exit status, streamed output, JSON diagnostics, saved outcomes, tool call IDs, results and actual files. Six invocations ran under `strace -f -e trace=%file` during conversation creation, resume, compaction and restart. None showed a Pi executable or access to `~/.pi`. The coding trace included Bubblewrap. No key appeared in the captured terminal output or session records.
 
-Run the offline checks from the checkout with Node's native TypeScript support, installed npm dependencies and Bubblewrap with working Linux namespaces.
+Run the offline checks from the checkout with Node's native TypeScript support, installed npm dependencies and `/bin/bash`.
 
 ```sh
 npm run typecheck

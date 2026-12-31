@@ -173,7 +173,7 @@ All five request records matched the turn counts. The first launch trace showed 
 
 ## Global terminal command and permission modes
 
-On 2026-12-30 the branch `feat/cli-permissions` passed the scripted and live checks on Contabo with Node 26.15.1 and Bubblewrap 0.11.1. Runs used a temporary HOME and synthetic projects outside the Rill repositories. The live run did not start Midi Rill or Roam and did not use the personal knowledge directory.
+The global command and permission checks ran on Contabo with Node 26.15.1, a temporary HOME and synthetic projects outside the Rill repositories. The live run did not start Midi Rill or Roam and did not use the personal knowledge directory.
 
 The scripted tests use tmux, a scripted provider, a temporary HOME links named `rill`, and a synthetic workspace. `node --test packages/cli/test/permissions.test.ts` covers:
 
@@ -181,13 +181,13 @@ The scripted tests use tmux, a scripted provider, a temporary HOME links named `
 - All four modes through `/permissions` and direct launch flags: read, create, edit and Bash; Esc cancels the selector and the footer updates immediately.
 - Ask for approval shows the target path and exact command, deny leaves the file unchanged, approve runs once, and a repeated approved write request is blocked as `Repeated tool request`.
 - Approve for me auto-approves routine workspace writes and commands while asking for `write ../outside.txt`, `rm`, out-of-scope redirection and MCP calls.
-- Full Access runs workspace Bash without dialogs; the workspace sandbox writes inside the workspace, reaches a loopback HTTP server, and leaves a host file outside the workspace unchanged. It cannot see `/root` or the host home.
+- Full Access runs host Bash without dialogs; commands write inside the workspace and outside it on the host, reach a loopback HTTP server, and see host paths such as `/etc/passwd`, `/proc/self`, `/root`, `/tmp` and `/dev/null`.
 - Read Only omits write, edit and Bash tools and refuses their calls without a side effect.
 - A restored conversation starts without the previous Full Access mode. Ctrl+C cancels an approval dialog, and SIGTERM exits the process while the dialog is waiting.
 - A background worker dispatched in Full Access writes its file and completes; the same delegation in Read Only fails and creates no file.
-- Old `--allow-write` and `--allow-bash` behavior, MCP, Skills, sessions, tasks and all existing CLI tests remain intact.
+- Old `--allow-write` and `--allow-bash` grants, MCP, Skills, sessions, tasks and all existing CLI tests remain intact.
 
-The unit checks in `packages/tools/test/permissions.test.ts` cover the same mode gate directly, the explicit Approve for me Bash classifier and the workspace Bash sandbox boundaries. The full `npm test -- --test-concurrency=2` run passed all 153 tests; the worktree reused the existing git-ignored patch fixture from the main checkout for the patch-manifest check.
+The unit checks in `packages/tools/test/permissions.test.ts` cover the same mode gate directly, the explicit Approve for me Bash classifier and host Bash with host filesystem visibility. The full `npm test -- --test-concurrency=2` run passed all 173 tests; the worktree reused the existing git-ignored patch fixture from the main checkout for the patch-manifest check.
 
 ### Live model acceptance
 
@@ -220,7 +220,7 @@ The [command tests](../packages/cli/test/chat-commands.test.ts) exercise two tho
 
 On 2026-12-31, OpenCode Go DeepSeek V4.1 Flash answered three synthetic prompts in a temporary home. Forking the first answer retained two messages and cloning the original retained six. A cancelled summary and an input budget failure left the transcript available for retry. The successful retry used 579 provider tokens and reduced the estimated message history from 533 to 368 tokens. After a runtime restart the workspace list retained the name and parent edges. A separate global launcher run read a Chinese filename containing a space and exported the tool result without the project instructions. Loopback SSH tested file selection at all four widths and restored the terminal on exit.
 
-Run `npm test` on Linux with tmux and Bubblewrap. The [pseudo-terminal tests](../packages/cli/test/chat.test.ts) drive the absolute launcher path and check screen contents, provider requests, session entries, and terminal settings before and after each exit. The [workspace and interface tests](../packages/cli/test/chat-work.test.ts) cover the Phase 2 terminal refinements through the same entry point. The [resource terminal tests](../packages/cli/test/chat-resources.test.ts) cover instructions, `/skills`, `/skill`, auto-loaded Skill details, cancellation, compaction and session switching. The [unit checks](../packages/agent/test/interface.test.ts) cover brand, status helpers, shared context limits and the suggestion request. The [native execution test](../packages/agent/test/execute.test.ts) checks streaming and the committed transcript at the end of a turn.
+Run `npm test` on Linux with tmux and `/bin/bash`. The [pseudo-terminal tests](../packages/cli/test/chat.test.ts) drive the absolute launcher path and check screen contents, provider requests, session entries, and terminal settings before and after each exit. The [workspace and interface tests](../packages/cli/test/chat-work.test.ts) cover the Phase 2 terminal refinements through the same entry point. The [resource terminal tests](../packages/cli/test/chat-resources.test.ts) cover instructions, `/skills`, `/skill`, auto-loaded Skill details, cancellation, compaction and session switching. The [unit checks](../packages/agent/test/interface.test.ts) cover brand, status helpers, shared context limits and the suggestion request. The [native execution test](../packages/agent/test/execute.test.ts) checks streaming and the committed transcript at the end of a turn.
 
 On 2026-12-27, `npm test` passed all 92 tests with no skips when tmux and Bubblewrap were available: the 75 existing tests plus 17 new checks. `npm run typecheck` and `bash scripts/check` passed as well.
 

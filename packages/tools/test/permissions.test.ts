@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createBashTool } from "../src/bash.ts";
-import { createPermissionGate, classifyBash, type PermissionRequest } from "../src/permissions.ts";
+import { createPermissionGate, classifyBash, modeGrant, type PermissionRequest } from "../src/permissions.ts";
 import { openWorkspace } from "../src/workspace.ts";
 import { createWriteTool } from "../src/files.ts";
 
@@ -71,7 +71,7 @@ test("Ask for approval asks for each write, edit, Bash and MCP call and honors d
   await assert.rejects(gate.authorize({ id: "4", name: "mcp__demo__lookup", args: { parcel: "P7" } }),
     /user cancelled/);
   assert.equal(requests[3].kind, "mcp");
-  assert.match(requests[3].reason, /outside the workspace sandbox/);
+  assert.match(requests[3].reason, /separate trusted program/);
 });
 
 test("Ask for approval blocks instead of asking when there is no interactive client", async t => {
@@ -141,24 +141,28 @@ test("routine Bash rules reject expansion, outside paths and destructive program
   ]) assert.equal(classifyBash(command).routine, false, command);
 });
 
-const sandbox = { skip: !existsSync("/usr/bin/bwrap") && "Bubblewrap unavailable" };
-test("workspace Bash writes inside the workspace and hides the host home and ~/.rill", sandbox, async t => {
+test("permission modes grant host Bash with host filesystem visibility", async t => {
   const home = mkdtempSync(join(tmpdir(), "rill-bash-"));
   const workspace = join(home, "project");
   await mkdir(workspace);
   writeFileSync(join(home, "outside.txt"), "outside");
   const root = await openWorkspace(workspace);
   t.after(async () => { await root.close(); rmSync(home, { recursive: true, force: true }); });
-  const bash = createBashTool(root, "workspace");
-  const result = await bash.execute("1", {
-    command: "printf written > local.txt && cat local.txt && test ! -e ../outside.txt && test ! -e /root && echo hidden-ok",
+  for (const mode of ["ask", "approve", "full"] as const) {
+    assert.equal(modeGrant(mode, { write: false, commands: [] }).commands, "host");
+  }
+  const bash = createBashTool(root, modeGrant("full", { write: false, commands: [] }).commands);
+  const host = await bash.execute("1", {
+    command: "test -e /etc/passwd && test -d /proc/self && test -d /root && test -d /tmp && test -c /dev/null && echo host-ok",
+  });
+  assert.equal(host.isError, false);
+  const output = host.content[0];
+  assert.ok(output.type === "text");
+  assert.equal(output.text.trim(), "host-ok");
+  const result = await bash.execute("2", {
+    command: "printf written > local.txt && cat local.txt && echo escaped > ../outside.txt",
   });
   assert.equal(result.isError, false);
-  const output = result.content[0];
-  assert.ok(output.type === "text");
-  assert.match(output.text, /writtenhidden-ok|written[\s\S]*hidden-ok/);
   assert.equal(await readFile(join(workspace, "local.txt"), "utf8"), "written");
-  const escaped = await bash.execute("2", { command: "echo escaped > ../outside.txt" });
-  assert.equal(existsSync(join(home, "outside.txt")), true);
-  assert.equal(await readFile(join(home, "outside.txt"), "utf8"), "outside");
+  assert.equal(await readFile(join(home, "outside.txt"), "utf8"), "escaped\n");
 });

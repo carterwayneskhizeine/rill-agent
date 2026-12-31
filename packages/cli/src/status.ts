@@ -62,8 +62,7 @@ export function readGitBranch(workspace: string): string | undefined {
 }
 
 export function permissionSummary(write: boolean, commands: BashCommands) {
-  if (commands === "host") return "Write enabled · Host Bash (unsandboxed, network enabled)";
-  if (commands === "workspace") return "Write enabled · Workspace Bash (sandboxed)";
+  if (commands === "host") return "Write enabled · Host Bash (host filesystem and network)";
   if (!write && !commands.length) return "Read-only";
   const parts: string[] = [];
   if (write) parts.push("Write enabled");
@@ -159,12 +158,12 @@ export function statusLines(status: ChatStatus, width: number) {
   const bash = status.commands.length > 0;
   const modeLabel = permissionModeLabel(status.permissionMode);
   const permissions = [modeLabel ?? [status.write ? "Write enabled" : "Read-only",
-    status.commands === "host" ? "Host Bash" : status.commands === "workspace" ? "Workspace Bash" : bash && "Bash allowed",
+    status.commands === "host" ? "Host Bash" : bash && "Bash allowed",
     status.mcp && "MCP"].filter(Boolean).join(" · "),
     ...(modeLabel && status.mcp ? ["MCP"] : [])].filter(Boolean).join(" · ");
   const shortMode = status.permissionMode === "ask" ? "Ask" : status.permissionMode === "approve" ? "Approve" : modeLabel;
   const shortPermissions = [shortMode ?? [status.write ? "Write" : "Read-only",
-    status.commands === "host" ? "Host Bash" : status.commands === "workspace" ? "Bash" : bash && "Bash",
+    status.commands === "host" ? "Host Bash" : bash && "Bash",
     status.mcp && "MCP"].filter(Boolean).join("+"),
     ...(modeLabel && status.mcp ? ["MCP"] : [])].filter(Boolean).join("+");
   const name = cleanStatus(status.capabilities?.name ?? status.model.split("/").at(-1)!);

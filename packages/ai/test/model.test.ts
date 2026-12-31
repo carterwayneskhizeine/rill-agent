@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -167,8 +167,7 @@ test("a truncated response cannot write even when its final JSON looks complete"
   assert.match(report.error, /Incomplete/);
 });
 
-const sandbox = { skip: !existsSync("/usr/bin/bwrap") && "Bubblewrap unavailable" };
-test("the terminal pairs write, read, edit, read again and bash with verified results", sandbox, async () => {
+test("the terminal pairs write, read, edit, read again and bash with verified results", async () => {
   const { code, err, out } = await run("workspace", "--workspace", "work", "--allow-write",
     "--allow-bash", "grep -x green sample.txt");
   assert.equal(code, 0, err);
@@ -189,7 +188,7 @@ for (const [scenario, statuses, args] of [
   ["unauthorized", ["error", "blocked"], ["--allow-write", "--allow-bash", "echo ok"]],
   ["failed", ["error", "blocked"], ["--allow-write", "--allow-bash", "exit 7"]],
 ] as const) {
-  test(scenario + " returns paired errors without a successful write", scenario === "failed" ? sandbox : {}, async () => {
+  test(scenario + " returns paired errors without a successful write", async () => {
     const { code, err, out } = await run(scenario, "--workspace", "work", ...args);
     assert.equal(code, 1, err);
     assert.equal(out, "first second", err);

@@ -182,11 +182,11 @@ test("permissions selector switches modes, applies rules and Esc cancels", { ski
   pane.keys("Down", "Enter");
   await pane.waitFor(/Permission mode: Full Access\.[\s\S]*Ready/);
   assert.match(pane.screen(), /Full Access/);
-  pane.send("SANDBOX CHECK");
-  await pane.waitFor(/Tool bash · Succeeded \(exit 0\)[\s\S]*sandbox-ok[\s\S]*Ready/);
+  pane.send("HOST CHECK");
+  await pane.waitFor(/Tool bash · Succeeded \(exit 0\)[\s\S]*host-ok[\s\S]*Ready/);
   pane.send("BASH OUTSIDE");
   await pane.waitFor(/Tool bash · Succeeded[\s\S]*Ready/);
-  assert.equal(readFileSync(outside, "utf8"), "outside\n");
+  assert.equal(readFileSync(outside, "utf8"), "escaped\n");
 
   pane.send("/permissions");
   await pane.waitFor(/Permission mode · current: Full Access/);

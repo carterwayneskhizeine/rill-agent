@@ -16,13 +16,13 @@ export const modeDescriptions: Record<SelectablePermissionMode, string> = {
   "read-only": "Read the workspace only. Writes, edits and Bash are unavailable.",
   ask: "Read the workspace freely. Confirm each write, edit or Bash operation before it runs.",
   approve: "Allow routine workspace operations. Out-of-scope, destructive or high-risk actions still ask.",
-  full: "Allow read, write, edit and workspace Bash without per-command confirmation until this chat exits.",
+  full: "Allow read, write, edit and Bash without per-command confirmation until this chat exits.",
 };
 
 export const permissionChoices = [
   { value: "ask", label: modeLabels.ask, description: "Read freely; confirm writes, edits and Bash." },
   { value: "approve", label: modeLabels.approve, description: "Auto-approve routine workspace operations; ask for risky or out-of-scope ones." },
-  { value: "full", label: modeLabels.full, description: "Read, write, edit and workspace Bash without per-call confirmation." },
+  { value: "full", label: modeLabels.full, description: "Read, write, edit and Bash without per-call confirmation." },
   { value: "read-only", label: modeLabels["read-only"], description: "Read only; no writes, edits or Bash." },
 ] as const;
 
@@ -33,7 +33,7 @@ export function parsePermissionMode(value: string): SelectablePermissionMode | u
 export function modeGrant(mode: PermissionMode, legacy: { write: boolean; commands: BashCommands }) {
   if (mode === "legacy") return legacy;
   if (mode === "read-only") return { write: false, commands: [] as BashCommands };
-  return { write: true, commands: "workspace" as BashCommands };
+  return { write: true, commands: "host" as BashCommands };
 }
 
 export function modeToolNames(mode: PermissionMode): string[] {
@@ -112,7 +112,7 @@ export function createPermissionGate(options: {
         if (mode === "full") return;
         await ask(options, signal, {
           id, tool: name, kind: "mcp", target: name, preview: argumentPreview(args),
-          reason: "MCP tools run outside the workspace sandbox and need explicit approval.",
+          reason: "MCP tools run as a separate trusted program and need explicit approval.",
         });
         return;
       }

@@ -17,8 +17,8 @@ Save a conversation with --new-session. Resume by ID from the same directory and
 RILL_SYSTEM_PROMPT supplies optional instructions for this turn.
 RILL_CONTEXT_WINDOW can lower the model context window in tokens.
 With no Skills or MCP server, echo is the default tool. --workspace allows reading files and sending results to the model.
---allow-write enables write and edit. Repeat --allow-bash for each exact read-only check (requires bwrap).
---mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
+--allow-write enables write and edit. Repeat --allow-bash for each exact command.
+--mcp-config FILE starts a trusted local server outside the workspace tools. Use an absolute path.
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
 Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS, ~/.rill/skills and ~/.agents/skills. --skill NAME loads one for this turn.
 Pipe a prompt on stdin or pass one argument. Ctrl+C cancels the request.

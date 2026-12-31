@@ -42,11 +42,11 @@ const help = `Usage: rill chat --workspace DIR [--model provider/id | --session 
 Chat associates saved conversations with the workspace. Use /login or set <PROVIDER>_API_KEY for the selected model.
 Workspace access starts read-only unless you choose a mode or launch grants.
 --permissions MODE selects ask (Ask for approval), approve (Approve for me), full (Full Access) or read-only (Read Only).
---allow-all selects Full Access: workspace read, write, edit and workspace Bash in a sandbox. It does not expose the host home or ~/.rill.
---allow-write enables write and edit. Repeat --allow-bash for each exact read-only command.
+--allow-all selects Full Access: workspace read, write, edit and host Bash. Bash starts in the workspace and sees the host filesystem and network.
+--allow-write enables write and edit. Repeat --allow-bash for each exact command.
 --permissions cannot be combined with --allow-all, --allow-write or --allow-bash; --allow-all takes precedence over the older flags.
 A mode or approval lasts only for this process; resuming a saved conversation does not restore it.
---mcp-config FILE starts a trusted local server outside the workspace sandbox. Use an absolute path.
+--mcp-config FILE starts a trusted local server outside the workspace tools. Use an absolute path.
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
 Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS, ~/.rill/skills and ~/.agents/skills. Use /skills to list them.
 Use /permissions to choose a mode, and confirm or deny operations that need approval.
@@ -811,7 +811,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     } else if (command === "/mcp" && !args.length) {
       if (!mcp || !mcpStatus) view.notice("MCP disabled.");
       else view.notice([
-        `MCP ${mcp.name} · ${mcpStatus.state} · trusted program outside the workspace sandbox`,
+        `MCP ${mcp.name} · ${mcpStatus.state} · trusted program outside the workspace tools`,
         ...(mcpStatus.error ? [mcpStatus.error] : []),
         ...(mcpStatus.tools.length
           ? mcpStatus.tools.map(tool => `${tool.original} → ${tool.name}`)

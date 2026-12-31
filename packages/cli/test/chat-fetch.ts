@@ -170,8 +170,8 @@ globalThis.fetch = async (url, init) => {
         tool("bash", { command: "echo escaped > ../outside.txt" });
       } else if (prompt === "BASH RM") {
         tool("bash", { command: "rm -f sample.txt" });
-      } else if (prompt === "SANDBOX CHECK") {
-        tool("bash", { command: "test ! -e /root && test ! -e /home && echo sandbox-ok" });
+      } else if (prompt === "HOST CHECK") {
+        tool("bash", { command: "test -e /etc/passwd && test -d /proc/self && test -d /root && test -d /tmp && test -c /dev/null && echo host-ok" });
       } else if (prompt.startsWith("WORKER WRITE")) {
         tool("write", { path: "worker.txt", content: "worker-written\n" });
       } else if (prompt === "DELEGATE WRITE") {

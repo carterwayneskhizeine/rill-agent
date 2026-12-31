@@ -42,3 +42,4 @@ Use these headings; omit a field only when it does not apply.
 | [014](014-worker-reports.md) | A cancellation report carried an earlier answer | Background tasks | Resolved for the scripted case |
 | [015](015-roam-folder-picker.md) | Roam inspected a hidden project directory while listing folders | Midi Rill | Mitigated for sessions without a project |
 | [016](016-bare-launcher.md) | Bare global launcher printed help instead of opening chat | CLI launcher | Resolved by a zero-argument regression test |
+| [017](017-minimal-root-bash.md) | Bash tool ran in a minimal Bubblewrap root instead of on the host | Workspace tools | Resolved by host Bash and permission-mode tests |

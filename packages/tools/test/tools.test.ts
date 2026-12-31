@@ -1,7 +1,7 @@
 // Adapted from Pi coding-agent's test/tools.test.ts. See ../LICENSE.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { open, link, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,15 +115,22 @@ test("only an exact authorized command can run", async t => {
   await assert.rejects(bash.execute("1", { command: "echo ok && echo more" }), /Denied/);
 });
 
-const sandbox = { skip: !existsSync("/usr/bin/bwrap") && "Bubblewrap unavailable" };
-test("bash has read-only workspace access, no host home, no parent secrets and bounded output", sandbox, async t => {
-  const { workspace, run } = await setup(t);
+test("bash runs on the host from the workspace with host paths, inherited environment and bounded output", async t => {
+  const { dir, workspace, run } = await setup(t);
   await writeFile(join(workspace, "sample"), "original");
-  const check = await run('test -z "$HOME$DEEPSEEK_API_KEY" && test ! -e /root && cat sample');
+  const check = await run('test -e /etc/passwd && test -d /proc/self && test -d /root && test -d /tmp && test -c /dev/null && cat sample');
   assert.equal(check.isError, false);
-  assert.equal(getTextOutput(check), "original");
-  assert.equal((await run("echo other > sample")).isError, true);
-  assert.equal(await readFile(join(workspace, "sample"), "utf8"), "original");
+  assert.equal(getTextOutput(check).trim(), "original");
+  const cwd = await run("pwd -P");
+  assert.equal(getTextOutput(cwd).trim(), realpathSync(workspace));
+  assert.equal(getTextOutput(await run('printf "%s" "$PATH"')).trim(), process.env.PATH);
+  const written = await run("echo other > sample");
+  assert.equal(written.isError, false);
+  assert.equal(await readFile(join(workspace, "sample"), "utf8"), "other\n");
+  const marker = join(dir, "outside-marker");
+  const touched = await run(`touch '${marker}'`);
+  assert.equal(touched.isError, false);
+  assert.equal(existsSync(marker), true);
   const result = await run("echo out; exit 3");
   assert.equal(result.isError, true);
   assert.match(getTextOutput(result), /out\n+Command exited with code 3/);
@@ -138,11 +145,9 @@ test("bash has read-only workspace access, no host home, no parent secrets and b
   assert.ok(!("full_output_path" in bytes.structuredContent));
   assert.match(getTextOutput(bytes), /42$/);
   assert.ok(Buffer.byteLength(getTextOutput(bytes)) <= 50 * 1024 + 32);
-  assert.equal((await run("touch /tmp/rill-private")).isError, false);
-  assert.equal((await run("test ! -e /tmp/rill-private")).isError, false);
 });
 
-test("timeout and cancellation stop bash even when a background process holds a pipe", sandbox, async t => {
+test("timeout and cancellation stop bash even when a background process holds a pipe", async t => {
   const { run } = await setup(t);
   await assert.rejects(run("sleep 10 & wait", 0.15), /timed out/);
   const controller = new AbortController();
