@@ -44,3 +44,6 @@ Use these headings; omit a field only when it does not apply.
 | [016](016-bare-launcher.md) | Bare global launcher printed help instead of opening chat | CLI launcher | Resolved by a zero-argument regression test |
 | [017](017-minimal-root-bash.md) | Bash tool ran in a minimal Bubblewrap root instead of on the host | Workspace tools | Resolved by host Bash and permission-mode tests |
 | [018](018-memory-fallback.md) | The model tried shell searches after a denied lookup | Midi memory | Tool gate verified in an isolated chat |
+| [019](019-memory-tool-overblocking.md) | An approved memory lookup blocked ordinary tools for the rest of the turn | Midi memory | Resolved for synthetic and live checks |
+| [020](020-memory-access-state.md) | A provider change left an old denial answer in the active context after approval | Midi memory | Resolved for tested provider change and reload |
+| [021](021-memory-repeat-read.md) | Repeated current memory reads were filtered to an empty result and looped | Midi memory | Resolved and covered by integration test |

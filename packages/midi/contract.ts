@@ -7,6 +7,25 @@ export const primary = midi.preference<SessionId | null>("primary", {
   default: null,
 });
 
+export type RecallStatus = "ok" | "empty" | "missing" | "partial" | "pending" | "denied" | "blocked" | "too_large";
+export type RecallRecord = {
+  id: string;
+  kind: string;
+  date: string;
+  source: string;
+  text?: string;
+  version?: number;
+  revision?: string;
+};
+export type RecallResult = {
+  status: RecallStatus;
+  state: string;
+  message?: string;
+  records?: RecallRecord[];
+  unavailable?: string[];
+  core?: string;
+};
+
 export const memory = midi.remote("memory", {
   version: 1,
   params: {},
@@ -14,7 +33,7 @@ export const memory = midi.remote("memory", {
   admission: obj({}),
   methods: {
     manage: method(obj({
-      action: oneOf("list", "save", "correct", "forget", "link", "import", "export"),
+      action: oneOf("list", "save", "correct", "forget", "link", "import", "export", "state", "status", "restore", "review"),
       kind: oneOf("note", "fact", "preference", "plan", "event"),
       scope: str(), date: str(), text: str(), id: str(), revision: str(), version: str(),
     }), str()),

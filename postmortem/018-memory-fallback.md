@@ -10,7 +10,7 @@ The worker returned an explanation of how to request approval. The model treated
 
 ## Fix or next step
 
-The [worker](../packages/midi/worker.ts) uses the public Durable tool gate. It checks committed calls since the latest input, including siblings in the current batch. During a memory lookup, other tools receive a refusal. The next user request can use them again.
+The [worker](../packages/midi/worker.ts) uses the public Durable tool gate. It checks committed calls since the latest input, including siblings in the current batch. During a memory lookup, other tools receive a refusal. The next user request can use them again. The first version also blocked ordinary tools after an approved lookup; [019](019-memory-tool-overblocking.md) narrows the gate to a pending lookup or a denied or blocked state.
 
 ## Verification
 

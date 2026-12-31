@@ -400,7 +400,7 @@ Batty's `subagent` surface gives Rill a concrete comparison point for [MiniMax C
 
 ### Memory and learning
 
-Batty is not a template for Rill's planned personal memory: it has no authoritative Markdown fact store, no structured SQLite episodes, no automatic Skill extraction, no correction/forgetting protocol and no semantic retrieval. Its value is as a working reference for the retrieval mechanics around a permanent conversation: immutable source records, stable IDs, exact and BM25 search, zoom to originals, pinned recall, worker background, and generation-safe repair. Compare the summary loss and cost with [Claude-Mem](../claude-mem/README.md) and [Alma](../alma/README.md) before deciding whether any part belongs in Rill's later memory design. Do not adopt OptChat merely to avoid designing Rill's own portable memory layout.
+Batty is not a template for Rill's personal memory: it has no authoritative Markdown fact store, no structured SQLite episodes, no automatic Skill extraction, no correction/forgetting protocol and no semantic retrieval. Its value is as a working reference for the retrieval mechanics around a permanent conversation: immutable source records, stable IDs, exact and BM25 search, zoom to originals, pinned recall, worker background, and generation-safe repair. Compare the summary loss and cost with [Claude-Mem](../claude-mem/README.md) and [Alma](../alma/README.md) before deciding whether any part belongs in Rill's memory design. Do not adopt OptChat merely to avoid designing Rill's own portable memory layout.
 
 ### Engineering and evaluation practices
 

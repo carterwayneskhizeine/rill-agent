@@ -1,26 +1,26 @@
 # Personal memory for Midi Rill
 
-Research for [Phase 4, Step 1.2](../../phase.md#phase-4--personal-memory-and-learning), read on 2026-12-31. This study adds no memory capability to either client.
+Research for [Phase 4, Step 1.2](../../phase.md#phase-4--personal-memory-and-learning), read on 2026-12-31, and the design behind the Midi Rill memory implementation. The study itself added no capability; the current store, worker and owner controls live in [packages/midi](../../../packages/midi/).
 
-**Route C uses Roam's public plugin interfaces and Chord's SQLite adapter with a separate, owner-controlled collection of Markdown and structured records.** Start with direct lookup and bounded substring search. Give an eligible conversation a small set of approved preferences and let the assistant open evidence when a question needs it. The same records should answer “Which project did I work on at the harbor?” after a provider change and “What am I planning now?” after the owner edits a file.
+**Route C uses Roam's public plugin interfaces and Chord's SQLite adapter with a separate, owner-controlled collection of Markdown and structured records.** Start with direct lookup and bounded substring search. Give an eligible conversation a small set of approved preferences and let the assistant open evidence when a question needs it. The same records answer “Which project did I work on at the harbor?” after a provider change and “What am I planning now?” after the owner edits a file.
 
 - [Options and upstream evidence](options.md) compares native storage, existing memory systems and the selected combination.
 - [Integration design](integration-design.md) traces authorization, retrieval, corrections, deletion, recovery and future CLI access.
-- [Evaluation](evaluation.md) reports the isolated experiment and the checks still needed in a real conversation.
+- [Evaluation](evaluation.md) reports the isolated experiments, synthetic acceptance and the checks still needed in a real conversation.
 
 ## Why this combination
 
 Roam already supplies the conversation, plugin lifecycle, access checks, model hooks and tools. Chord can transact on a separate SQLite file through Roam's server API. Rill can use both without installing another agent, running another service or changing Pi. Roam's transcript search cannot supply an owner-edited current fact across workers. The closest packaged alternatives bring their own storage, capture policy or service. Rill would still need to reconcile edits, enforce source permissions and keep forgotten material out of future requests.
 
-In the [13 synthetic queries](evaluation.md#retrieval-results), scoped substring lookup and a trigram index with a fallback for short queries each returned nine correct passages and correctly declined two questions. Both missed two paraphrases. The first implementation should measure those misses on realistic questions before adding an index or model. The largest unresolved risk is stale information in an old conversation, including ordinary assistant prose. A correct search result alone cannot settle that risk.
+In the [13 synthetic queries](evaluation.md#retrieval-results), scoped substring lookup and a trigram index with a fallback for short queries each returned nine correct passages and correctly declined two questions. Both missed two paraphrases. The implemented literal search keeps those limits; live model trials show that supplying translated query terms can find Chinese records, but do not establish a general recall rate. Stale assistant replies, memory results and compaction summaries are withheld by the worker; earlier user messages and already-sent provider requests remain outside that guarantee.
 
 ## Approved scope
 
-The [record types](integration-design.md#one-authority-per-record) determine which source owns each value. The Midi server uses the public Roam interfaces in route A with the independent store in route C. Direct lookup and substring search come first. Indexes and embeddings depend on measured misses.
+The [record types](integration-design.md#one-authority-per-record) determine which source owns each value. The Midi server and worker use the public Roam interfaces with the independent store in route C. Direct lookup and substring search come first. Indexes and embeddings depend on measured misses.
 
 Sources and grants start empty. The owner selects read-only files or explicitly imports passages. Only approved private sessions and providers receive personal evidence. Only preferences the owner approves for recurring use enter the core. The [withdrawal rules](../../behavior.md#memory-and-preferences) distinguish live evidence from existing conversations. Synthetic acceptance precedes any use of real material.
 
-The [assistant behavior](../../behavior.md#memory-and-preferences) and [architecture](../../architecture.md#memory-architecture) describe the target. Implementing it and accepting it in Midi Rill are separate work. Automatic learning, scheduled review, proactive work and cross-client delivery remain later steps.
+The [assistant behavior](../../behavior.md#memory-and-preferences), [architecture](../../architecture.md#memory-architecture) and [integration design](integration-design.md) describe Step 1.2b. The [synthetic acceptance](evaluation.md#synthetic-acceptance) passed; acceptance with owner-approved local material remains separate. Automatic learning, scheduled review, proactive work and cross-client delivery remain later steps.
 
 ## Evidence and scope
 

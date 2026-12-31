@@ -52,7 +52,7 @@ All sources were read on 2026-12-25 in the local clone, at the head it shares wi
 
 ## Relevance to Rill
 
-Three parts of Claude-Mem's design match rules that Rill already has. [Episodes are stored separately from the context given to the model](../../architecture.md#memory-architecture). [Search returns short results and opens the full record only when it is relevant](../../architecture.md#memory-retrieval). [The search index is derived from the active records and can be rebuilt](../../architecture.md#portable-memory-files). Claude-Mem runs a worker service beside the coding session and a second agent that turns tool activity into observations. [Rill's memory retrieval](../../architecture.md#memory-retrieval) takes the three-step pattern without either.
+Three parts of Claude-Mem's design match rules that Rill already has. [Episodes are stored separately from the context given to the model](../../architecture.md#memory-architecture). [Search returns short results and opens the full record only when it is relevant](../../architecture.md#memory-retrieval). Claude-Mem derives a rebuildable search index from active records; Rill's current store searches active records directly and has no derived index yet. Claude-Mem runs a worker service beside the coding session and a second agent that turns tool activity into observations. [Rill's memory retrieval](../../architecture.md#memory-retrieval) takes the three-step pattern without either.
 
 A personal assistant needs broader memory than a coding-session observer. It must apply current preferences, respect requests not to remember or use certain records, and keep dated evidence separate from current facts, as the [memory operations](../../behavior.md#memory-and-preferences) require.
 

@@ -15,11 +15,13 @@ test("memory checks scope, external edits, corrections and restore exclusions", 
   const old = await store.remember({ ...input, text: "income 20" });
   const now = await store.remember({ ...input, date: "2026-01-01", text: "income 40" });
   await store.remember({ ...input, scope: "Port West", text: "income 99" });
-  assert.deepEqual((await store.search("Port", ["income"])).map(r => r.text), ["income 40", "income 20"]);
+  assert.deepEqual((await store.search("Port", ["income"])).hits.map(r => r.text), ["income 40", "income 20"]);
   assert.equal((await store.catalog("Port")).length, 2);
   assert.equal(await store.read("Port West", now), undefined);
   assert.deepEqual(await store.read("Port", now), now);
   const backup = await store.snapshot();
+  assert.equal(backup.schema, 2);
+  assert.equal(backup.kind, "memory-backup");
   const corrected = await store.correct(now, "income 42");
   await assert.rejects(store.correct(now, "stale"));
   await store.forget(old);
@@ -32,7 +34,7 @@ test("memory checks scope, external edits, corrections and restore exclusions", 
   writeFileSync(file, "码头 Alpha");
   const link = await store.fromFile(input, file, "link");
   writeFileSync(file, "船班 Beta");
-  assert.equal((await store.search("Port", ["船班"]))[0]?.version, 2);
+  assert.equal((await store.search("Port", ["船班"])).hits[0]?.version, 2);
   await assert.rejects(store.correct(link, "stale"));
   await assert.rejects(store.fromFile(input, file, "import"), /already in memory/);
   const other = join(root, "import.md");
@@ -41,22 +43,94 @@ test("memory checks scope, external edits, corrections and restore exclusions", 
   const note = join(dir, readdirSync(dir).find(f => f.endsWith(".md"))!);
   writeFileSync(note, "日记 Gamma");
   await assert.rejects(store.correct(imported, "overwrite"));
-  assert.equal((await store.search("Port", ["日记"]))[0]?.id, imported.id);
+  assert.equal((await store.search("Port", ["日记"])).hits[0]?.id, imported.id);
   assert.equal(readFileSync(file, "utf8"), "船班 Beta");
   rmSync(file);
-  await assert.rejects(store.read("Port", link));
+  assert.equal(await store.read("Port", link), undefined);
+  assert.equal((await store.entry("Port", link.id)).status, "missing");
   const latest = JSON.parse(JSON.stringify(await store.snapshot()));
-  assert.deepEqual(latest.omitted, [link.id]);
+  assert.deepEqual(latest.omitted.map((item: { id: string }) => item.id), [link.id]);
+  assert.doesNotMatch(JSON.stringify(latest.omitted), /船班|码头/);
   assert.doesNotMatch(JSON.stringify(latest), /income 20|income 40|船班/);
+  const state = JSON.parse(JSON.stringify(await store.state()));
+  assert.equal(state.kind, "memory-state");
   await store.close();
   const restored = await openMemory(join(root, "restored"), openNodeSqliteDatabase);
-  await restored.restore(backup, latest);
-  assert.deepEqual(await restored.search("Port", ["income"]), []);
+  await restored.restore(backup, state);
+  assert.deepEqual((await restored.search("Port", ["income"])).hits, []);
   await restored.close();
   const fresh = await openMemory(join(root, "fresh"), openNodeSqliteDatabase);
-  await fresh.restore(latest, latest);
-  assert.deepEqual(await fresh.search("Port", ["income"]), [corrected]);
+  await fresh.restore(latest, state);
+  assert.deepEqual((await fresh.search("Port", ["income"])).hits, [corrected]);
+  assert.equal((await fresh.entry("Port", link.id)).status, "missing");
   await fresh.close();
+});
+
+test("missing or damaged sources do not hide remaining memory records", async t => {
+  const root = mkdtempSync(join(tmpdir(), "rill-memory-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = await openMemory(join(root, "store"), openNodeSqliteDatabase);
+  const input = { kind: "fact", scope: "Projects", date: "2026-01-01" } as const;
+  const good = join(root, "good.md");
+  const missing = join(root, "missing.md");
+  writeFileSync(good, "Blue松塔 排期周二");
+  writeFileSync(missing, "Blue松塔 旧排期周一");
+  await store.fromFile(input, good, "link");
+  const broken = await store.fromFile(input, missing, "link");
+  await store.remember({ ...input, text: "Blue松塔 Pro 排期周四" });
+  rmSync(missing);
+  const search = await store.search("Projects", ["Blue松塔"]);
+  assert.equal(search.hits.length, 2);
+  assert.deepEqual(search.unavailable, [broken.id]);
+  const listed = await store.list();
+  const unavailable = listed.find(row => row.id === broken.id);
+  assert.equal(unavailable?.unavailable, true);
+  assert.equal(unavailable?.text, "");
+  assert.equal((await store.entry("Projects", broken.id)).status, "missing");
+  assert.equal((await store.entry("Projects", "missing-id")).status, "empty");
+  assert.equal((await store.entry("Projects", "does-not-exist")).status, "empty");
+  const onlyBroken = await store.search("Projects", ["旧排期"]);
+  assert.deepEqual(onlyBroken.hits, []);
+  assert.deepEqual(onlyBroken.unavailable, [broken.id]);
+  await store.close();
+});
+
+test("restore requires an independent latest state and blocks stale or unverifiable backups", async t => {
+  const root = mkdtempSync(join(tmpdir(), "rill-memory-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = await openMemory(join(root, "source"), openNodeSqliteDatabase);
+  const input = { kind: "fact", scope: "Personal", date: "2024-01-01" } as const;
+  const kept = await store.remember({ ...input, text: "income 40" });
+  const changed = await store.remember({ ...input, text: "plan 摄影" });
+  const removed = await store.remember({ ...input, text: "old secret" });
+  const backup = JSON.parse(JSON.stringify(await store.snapshot()));
+  const corrected = await store.correct(changed, "plan 摄影 新版");
+  await store.forget(removed);
+  const latest = JSON.parse(JSON.stringify(await store.state()));
+  await store.close();
+
+  const blocked = await openMemory(join(root, "blocked"), openNodeSqliteDatabase);
+  await assert.rejects(blocked.restore(backup), /Restore blocked/);
+  assert.equal((await blocked.verify()).ok, false);
+  assert.match(String(await blocked.state().catch(e => String(e))), /review/i);
+  await assert.rejects(blocked.restore(backup, backup as never), /not valid/);
+  const reviewed = await blocked.confirmReview();
+  assert.equal(reviewed.generation > 0, true);
+  assert.equal((await blocked.verify()).ok, true);
+  await blocked.close();
+
+  const restored = await openMemory(join(root, "restored"), openNodeSqliteDatabase);
+  const report = await restored.restore(backup, latest);
+  const ids = (await restored.list()).map(row => row.id).sort();
+  assert.deepEqual(ids, [kept.id]);
+  assert.equal(report.skipped.some(item => item.id === changed.id && item.reason === "superseded"), true);
+  assert.equal(report.skipped.some(item => item.id === removed.id && item.reason === "withdrawn"), true);
+  assert.equal(await restored.byId("Personal", changed.id), undefined);
+  assert.equal(await restored.byId("Personal", corrected.id), undefined);
+  assert.equal(await restored.byId("Personal", removed.id), undefined);
+  assert.deepEqual(await restored.byId("Personal", kept.id), kept);
+  await assert.rejects(restored.restore(backup, latest), /empty memory collection/);
+  await restored.close();
 });
 
 test("only the owner service opens memory and workers resolve references per request", () => {
@@ -65,6 +139,8 @@ test("only the owner service opens memory and workers resolve references per req
   assert.match(source("server.ts"), /admit: admitOwner/);
   assert.match(source("server.ts"), /principal.kind === "worker"/);
   assert.match(source("worker.ts"), /beforeRequest/);
+  assert.match(source("worker.ts"), /beforeTool/);
+  assert.match(source("worker.ts"), /beforeCompact/);
 });
 
 test("an inference never becomes a confirmed search hit and grants are not exported", async t => {
@@ -72,8 +148,10 @@ test("an inference never becomes a confirmed search hit and grants are not expor
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const store = await openMemory(root, openNodeSqliteDatabase);
   const hint = await store.remember({ kind: "inference", scope: "A", date: "2025-03-01", text: "unknown" });
-  assert.deepEqual(await store.search("A", ["unknown"]), []);
+  assert.deepEqual(await store.search("A", ["unknown"]), { hits: [], unavailable: [] });
   assert.equal(await store.read("A", hint), undefined);
-  assert.deepEqual(Object.keys(await store.snapshot()).sort(), ["excluded", "omitted", "records", "schema"]);
+  const backup = await store.snapshot();
+  assert.deepEqual(Object.keys(backup).sort(), ["excluded", "generation", "kind", "omitted", "records", "schema"]);
+  assert.doesNotMatch(JSON.stringify(backup), /grant|granted|permission|token/);
   await store.close();
 });
