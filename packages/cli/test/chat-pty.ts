@@ -72,7 +72,7 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
       keys, type, screen, waitFor,
       async status(pattern = /Project instructions:/) {
         await waitFor(/Ready/);
-        type("/status");
+        type("/session");
         keys("Enter");
         return waitFor(pattern);
       },

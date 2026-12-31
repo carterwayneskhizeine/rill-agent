@@ -96,6 +96,15 @@ export function operations(runtime: Runtime, signal: Signal, emit: Emit, channel
   const { conversations, tasks } = runtime;
   return {
     list: conversations.list,
+    rename: conversations.rename,
+    transcript: conversations.transcript,
+    branch: conversations.branch,
+    compact: async (id: string, request: Parameters<typeof conversations.run>[1]) => {
+      const chat = await conversations.find(id, request);
+      const report = await conversations.run(chat, { ...request, manualCompact: true }, emit, signal);
+      if (report.error) throw new Error(report.error);
+      return { session: await conversations.view(chat), usage: report.compaction };
+    },
     read: async (id: string, location: Parameters<typeof conversations.find>[1]) =>
       conversations.view(await conversations.find(id, location)),
     main: async (location: Parameters<typeof conversations.open>[0]) =>

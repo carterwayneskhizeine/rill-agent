@@ -184,7 +184,7 @@ Chat shows `Thinking……` when the provider streams visible thinking and opens
 
 The footer shows the workspace with home shortened to `~`, the git branch or detached commit when it fits, the active [permission mode](#permission-modes) or legacy grants, the model's display name, Effort, the remaining [input budget](#context-and-compaction), and a count when this conversation has a running background task. For example, `~/Code/rill-memory │ Full Access │ DeepSeek V4.1 Flash · Effort high │ Context 98% left`. On narrow screens chat shortens the path and labels, omits the branch when necessary, and can use two lines. Git status uses fixed read-only queries.
 
-Use `/status` for the full session and provider/model IDs, active permission mode or exact legacy grants, supported reasoning levels, tools, context-window and input-budget percentages, last-turn tokens and elapsed time, suggestion state, project-instruction source, Skill count and selection, and MCP connection state. Turn speed appears after a normal one-request turn with no tool calls. Context estimates update after compaction, model selection and session restore.
+Use `/session` for the full session and provider/model IDs, active permission mode or exact legacy grants, supported reasoning levels, tools, context-window and input-budget percentages, last-turn tokens and elapsed time, suggestion state, project-instruction source, Skill count and selection, and MCP connection state. Turn speed appears after a normal one-request turn with no tool calls. Context estimates update after compaction, model selection and session restore.
 
 Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multiline text as usual, and use Up in the empty editor to recall a prompt from this conversation. Tab accepts a visible suggested next message when the editor is empty; otherwise it completes a slash command or belongs to the focused selector. Press Esc or Ctrl+C to cancel an active turn. The editor waits until Rill has saved the outcome and settled the turn. Ctrl+C at idle leaves chat open and shows a reminder to use `/exit`. Keep an eye on tool outcomes and turn failures as well as the streamed Markdown reply.
 
@@ -194,20 +194,37 @@ Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multi
 | `/copy` | Copy the latest completed reply in this conversation as Markdown. Rill keeps secrets masked and omits thinking and tool output. Remote terminals must allow OSC 52 clipboard writes. |
 | `/permissions` | Choose Ask for approval, Approve for me, Full Access or Read Only, or pass `ask`, `approve`, `full` or `read-only`. Applies only to this process. |
 | `/tasks` | List, inspect, cancel or resume [background tasks](#background-tasks). |
-| `/resume` | Open the workspace's session list. Filter by ID, then choose with the arrow keys and Enter. |
+| `/name NAME`, `/rename NAME` | Save or replace a short conversation name. Naming an empty new chat saves it. |
+| `/tree` | Browse the workspace's conversations, branch points and message previews. Enter opens the selected conversation at its current tip. |
+| `/fork`, `/clone` | Choose a completed reply to branch from, or branch from the latest eligible reply. |
+| `/compact [instructions]` | Ask the selected provider to summarize earlier history. Esc cancels the summary task. |
+| `/export [file.md]` | Write a private Markdown transcript under `~/.rill/exports/`. |
+| `/settings` | Choose model, reasoning, suggestions, permissions, project trust and display defaults. |
+| `/trust [on\|off]` | Show trust or save or revoke it for this exact project. |
+| `/reload` | Refresh instructions, Skills and file candidates. Clears the pending Skill selection. Restart chat for MCP configuration or environment changes. |
+| `/changelog` | Read [local Rill changes](../CHANGELOG.md) offline, including outside the repository. |
+| `/resume [filter]` | Open the workspace's session list. Filter by ID or name, then choose with the arrow keys and Enter. |
 | `/login` | Save or replace a [local provider key](#provider-keys-and-thinking). |
 | `/logout` | Choose a configured provider to remove its local key or inspect its environment source. |
 | `/thinking [level]` | Choose a supported reasoning level or set it directly. |
 | `/model [provider/id]` | Select a model directly or list models with configured keys and their sources. Filter by `provider/id`, then choose with the arrow keys and Enter. Rill asks for confirmation before changing providers because the next turn sends history to the selected provider. |
 | `/suggestions [on\|off\|status]` | Turn suggested next messages on or off, or show request and token counts for them. |
-| `/status` | Show session, permissions, model, usage and resource details. |
+| `/session` | Show session, permissions, model, usage and resource details. |
 | `/mcp` | Show the configured server, connection state and [local MCP tools](#local-mcp-tools). |
 | `/skills` | Refresh and show project-instruction status, discovered Skills with source and path, skipped project Skills and ignored entries. |
 | `/skill NAME` | Select a discovered Skill for the next message after loading and checking its current file. |
 | `/help` | Show commands and editing keys. |
-| `/exit` | Exit chat and restore terminal modes. |
+| `/exit`, `/quit` | Exit chat and restore terminal modes. Independent workers continue. |
 
 Type `/` for command suggestions. Use Esc to close a selector. If another client is using the conversation, wait for its turn to finish and submit your draft again. If another process changed the saved provider, use `/resume` to inspect that conversation and its model before sending again.
+
+### File references and settings
+
+Type `@` at the start of a word, narrow the list with a fuzzy query, move with the arrows and press Tab or Enter to insert a relative path. Esc dismisses the list. For example, edit `Compare @src/main.ts and @"notes/中文 文件.md"` before sending it. Selection only inserts text. The model can request a read through the existing workspace tools and context budget.
+
+The first search lists names in the open workspace. Chat caches up to 50,000 scanned entries across 48 directory levels until `/reload` and shows at most 80 matches. Search skips links, hidden entries, common build and dependency directories and common credential and database filenames. Exclusion by name cannot identify every private file. The read tool checks the path again when used.
+
+Settings reuse the individual commands. The display toggles, reasoning choice, suggestions and permissions last for this process. The next saved prompt records the selected model. Only the project trust control saves a project preference. Opening a menu grants no access.
 
 ### Suggested next messages
 
@@ -230,7 +247,15 @@ read -r -p 'Session ID: ' id
 
 `--list-sessions` prints a JSON array of IDs, last activity times and message counts for the current directory. Listing needs no API key and omits prompt text. The working directory is where you launch Rill, independent of `--workspace`.
 
-Rill uses the model you select first, then the saved model, then `RILL_MODEL`, then the default. A model change is recorded with the next saved prompt. **The selected provider receives conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. A saved session keeps history. Supply workspace grants and project trust each time you launch either client. To preload a Skill again, use `--skill` in `rill model` or `/skill` in chat. Rill retains the original Skill tool results locally. Later model and compaction requests retain each call and a short omission notice, not the prior Skill body or bundled resource text. Rill loads the current file again when needed. User or assistant messages may still quote earlier material.
+Rill uses the model you select first, then the saved model, then `RILL_MODEL`, then the default. A model change is recorded with the next saved prompt. **The selected provider receives conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. A saved session keeps history. Supply workspace grants at launch or select a chat permission mode. [Project trust](#project-instructions-and-skills) has its own lifetime. To preload a Skill again, use `--skill` in `rill model` or `/skill` in chat. Rill retains the original Skill tool results locally. Later model and compaction requests retain each call and a short omission notice, not the prior Skill body or bundled resource text. Rill loads the current file again when needed. User or assistant messages may still quote earlier material.
+
+### Branches and exports
+
+Try `/name Release notes`, send two prompts, then use `/fork` and select the first completed answer. Use `/resume Release` to return to the original. The tree shows the parent entry number beside each branch. It cannot move the active conversation back in place. A branch inherits the transcript up to the selected answer, including earlier tool results. Creating it executes no tools and starts no workers. The current process keeps its existing permissions.
+
+Use `/compact Keep the test commands` to guide the summary. Rill reports estimates for the active message history before and after the cut and separate provider usage for the summary. A short chat may have no eligible cut. If the request fails or is cancelled before placement, retry in the same chat. Raw history remains available across restarts.
+
+Use `/export review.md` or supply an absolute path directly inside the export directory. Rill creates a new file with mode 600 and refuses overwrites, subdirectories and links. The transcript includes timestamps, original messages and text results, including messages before compaction. Rill omits internal prompts, thinking blocks, tool arguments and historical Skill bodies. The terminal's credential filter masks known credentials and common secret formats. Review arbitrary free text before sharing. Rill never uploads the export.
 
 ### Local runtime
 
@@ -293,7 +318,7 @@ Background workers inherit the dispatching chat's current mode and never raise i
 
 ### Command and rules
 
-The `/status` command and footer show the active mode (`Ask for approval`, `Approve for me`, `Full Access` or `Read Only`) or the legacy write/Bash grants. The model cannot choose a permission mode.
+The `/session` command and footer show the active mode (`Ask for approval`, `Approve for me`, `Full Access` or `Read Only`) or the legacy write/Bash grants. The model cannot choose a permission mode.
 
 Approve for me applies explicit code rules, not model judgment. Workspace file writes and edits are routine unless the path escapes the workspace. Routine Bash is limited to simple workspace segments using an allowlist of ordinary read/check programs such as `node SCRIPT`, `grep`, `ls`, `cat`, `npm test`, `npm run`, `tsc`, `git status`, `git diff`, `git add` and `git commit`, safe relative redirections and simple pipes. Commands using `..`, absolute or home paths, `$` expansion, command substitution, background or unsupported operators, destructive programs (`rm`, `chmod`, `dd`, `mount`, `kill`), network tools (`curl`, `ssh`), package installs, `git push` or inline Node evaluation ask for approval. The model cannot add a rule or widen a grant.
 
@@ -309,7 +334,7 @@ Each flag grants access for this invocation only. The selected provider receives
 | `--permissions MODE` | Chat only. Select `ask`, `approve`, `full` or `read-only` for this process. Cannot combine with `--allow-all`, `--allow-write` or `--allow-bash`. See [permission modes](#permission-modes). |
 | `--allow-write` | Create or overwrite files with `write` and make targeted replacements with `edit`. Both require a workspace. |
 | `--allow-bash COMMAND` | Run the exact command in a read-only view of the workspace. Repeat the flag for each allowed command. The model cannot add arguments or shell operators. |
-| `--allow-all` | Chat only. Select Full Access: `write`, `edit` and workspace Bash in the sandbox, without per-call confirmation. Takes precedence over `--allow-write` and `--allow-bash`; project instructions still require `--trust-project`. |
+| `--allow-all` | Chat only. Select Full Access: `write`, `edit` and workspace Bash in the sandbox, without per-call confirmation. Takes precedence over `--allow-write` and `--allow-bash`; project instructions still require [project trust](#project-instructions-and-skills). |
 | `--trust-project` | Load the workspace root `AGENTS.md` or `CLAUDE.md` and workspace Skills from `DIR/.agents/skills`. Requires `--workspace`. Grants no file or command permission. |
 | `--skill NAME` | Load one currently discovered Skill for the turn. `rill model` only; chat uses `/skill`. |
 
@@ -382,7 +407,7 @@ config="$HOME/.config/rill/mcp.json"
 
 Rill starts no server without the flag. The absolute configuration path must identify a regular file without a final symlink or hard links. The file defines exactly one server. `command` must be an absolute executable path. Rill passes `args` directly, uses `/` as the default working directory and accepts an optional absolute `cwd`. The child gets `PATH=/usr/bin:/bin`, `LANG=C.UTF-8` and the literal strings in `env`. Rill does not expand variables, copy provider keys, install packages or build a shell command. Optional `type` must be `stdio`.
 
-`allowedTools` authorizes exact server names for this launch without further prompts. Restart to apply file edits. `/status` shows the server and connection state. Before the first turn, `/mcp` shows unverified grants. During a turn it shows discovered names and their model aliases. After shutdown, `closed` and the count describe the last discovery. A missing grant target, duplicate declaration or unsupported input schema stops the turn before the provider request. The status display omits command arguments, environment values and server stderr.
+`allowedTools` authorizes exact server names for this launch without further prompts. Restart to apply file edits. `/session` shows the server and connection state. Before the first turn, `/mcp` shows unverified grants. During a turn it shows discovered names and their model aliases. After shutdown, `closed` and the count describe the last discovery. A missing grant target, duplicate declaration or unsupported input schema stops the turn before the provider request. The status display omits command arguments, environment values and server stderr.
 
 | Limit | Policy |
 |---|---|
@@ -397,11 +422,11 @@ The [call sequence](architecture.md#local-mcp-calls) uses one server process per
 
 ## Project instructions and Skills
 
-Both terminal clients use the same resource loader on every turn. Project instructions and project Skills require the explicit `--trust-project` flag; it works like the workspace grants for that process only and is never restored from a saved session.
+Both terminal clients use the same resource loader on every turn. The `--trust-project` flag trusts the workspace for this launch. Chat also accepts `/trust on` to save trust under `~/.rill/trust/` for the exact canonical workspace path. Other directories, including children, get no trust from that choice. Use `/trust off` to remove the saved choice and revoke launch trust in this chat before the next request. Trust allows project resources only. It grants no write, Bash or MCP access. Headless commands still require their own flag.
 
 ### Project instructions
 
-With `--workspace DIR --trust-project`, Rill reads `AGENTS.md` at the workspace root. If `AGENTS.md` does not exist, Rill reads `CLAUDE.md` instead. If both exist, Rill loads only `AGENTS.md`. Rill does not read instruction files from subdirectories or parent directories. Without `--trust-project`, Rill does not load either file and reports the detected file name as not loaded. A workspace with neither file has no project instructions.
+In a trusted workspace, Rill reads `AGENTS.md` at the workspace root. If `AGENTS.md` does not exist, Rill reads `CLAUDE.md` instead. If both exist, Rill loads only `AGENTS.md`. Rill does not read instruction files from subdirectories or parent directories. In an untrusted workspace, Rill does not load either file and reports the detected file name as not loaded. A workspace with neither file has no project instructions.
 
 Rill reads the file again at the start of every turn, so a change applies to the next turn. It adds loaded text to that turn's system prompt inside a `project_instructions` block with a sentence that the instructions cannot grant tools or change permissions, budgets or workspace limits. An empty file adds no text. Rill truncates a file larger than 32 KiB and appends a truncation notice. It rejects symbolic links, hard-linked files, non-regular files, NUL bytes and invalid UTF-8, and reports a rejected state instead of loading any text. A saved session does not store the system prompt or project instructions; resuming reloads the files that are current at that time. Project instructions enter the same [context budget](#context-and-compaction) as other system text and are not copied into historical messages.
 
@@ -409,7 +434,7 @@ Rill reads the file again at the start of every turn, so a change applies to the
 
 Rill follows the Agent Skills directory format: a Skill is a directory containing `SKILL.md` with YAML frontmatter (`name`, `description`) and a Markdown body, plus optional files such as `references/` and `scripts/`. Rill discovers Skills from these scopes in precedence order:
 
-1. `<workspace>/.agents/skills/` when `--trust-project` is set. Without it, Rill skips the project scope and reports that project Skills are not loaded.
+1. `<workspace>/.agents/skills/` when the workspace is trusted. Otherwise, Rill skips the project scope and reports that project Skills are not loaded.
 2. Each absolute directory in `RILL_SKILLS_DIRS`, separated by `:`. The directories follow the project scope and precede the user scope. A scope directory can hold Skill directories or be a single Skill directory itself. Relative or missing entries produce diagnostics and are skipped.
 3. `~/.rill/skills/`.
 4. `~/.agents/skills/`.
@@ -432,9 +457,9 @@ At turn start Rill puts only each Skill's name, description and source in the sy
 
 The model decides whether a task matches a Skill description. An ordinary question leaves bodies unloaded. A selected Skill body is added to the system prompt for that turn inside a `selected_skill` block and is marked as already loaded for the tool, so selecting and calling it does not duplicate the body. Neither a project instruction nor a Skill increases the available tools, adds `--allow-write` or `--allow-bash`, changes the workspace boundary or raises a budget. Rill never runs a bundled script because a Skill exists or is loaded; running a script requires Bash permission and follows the [Bash permission](#workspace-tools) rules.
 
-In chat, `/skills` refreshes and shows the project-instruction state and path, each Skill with source, path and description, whether project Skills were skipped, and diagnostics for ignored entries. `/skill NAME` checks the current catalog, loads the body and lists it in `/status` as `Selected Skill: NAME` for the next message; it replaces a previous selection. Sending a message reloads the current catalog and file, so a Skill deleted or made invalid after selection is refused before a model request and the draft is restored. `/new`, `/resume` and the end of a turn clear the selection. When the model loads a Skill, the transcript shows `Tool skill · Succeeded · NAME (SOURCE)` or `NAME/RESOURCE`; a restored session replays this line from the saved tool result. See the session rules above for how Rill retains original tool results without loading old Skill text into later model requests. A manually selected body is not saved as a system message.
+In chat, `/skills` refreshes and shows the project-instruction state and path, each Skill with source, path and description, whether project Skills were skipped, and diagnostics for ignored entries. `/skill NAME` checks the current catalog, loads the body and lists it in `/session` as `Selected Skill: NAME` for the next message; it replaces a previous selection. Sending a message reloads the current catalog and file, so a Skill deleted or made invalid after selection is refused before a model request and the draft is restored. `/new`, `/resume` and the end of a turn clear the selection. When the model loads a Skill, the transcript shows `Tool skill · Succeeded · NAME (SOURCE)` or `NAME/RESOURCE`; a restored session replays this line from the saved tool result. See the session rules above for how Rill retains original tool results without loading old Skill text into later model requests. A manually selected body is not saved as a system message.
 
-`rill model` accepts the same flags: `--trust-project` with `--workspace`, and `--skill NAME` to preselect one Skill. Its JSON report includes a `resources` summary with the project-instruction state and file details, discovered Skill names and sources, whether project Skills were skipped, any selected Skill and discovery diagnostics. An unavailable or invalid selected Skill exits with status 2 before a model request. Chat shows the same information in `/status` and `/skills`.
+`rill model` accepts the same flags: `--trust-project` with `--workspace`, and `--skill NAME` to preselect one Skill. Its JSON report includes a `resources` summary with the project-instruction state and file details, discovered Skill names and sources, whether project Skills were skipped, any selected Skill and discovery diagnostics. An unavailable or invalid selected Skill exits with status 2 before a model request. Chat shows the same information in `/session` and `/skills`.
 
 ## Reading the result
 

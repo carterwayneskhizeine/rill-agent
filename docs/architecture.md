@@ -83,6 +83,10 @@ The following runtime, saved task, tool and implementation sections describe the
 
 ## Runtime flow
 
+The [terminal session controls](cli.md#branches-and-exports) share the runtime writer. A conversation-scoped Durable `defineDoc` stores its name. `scanConversations` supplies parent edges and `Conversation.entries()` supplies the original message history. The runtime validates the workspace and completed reply before calling `Conversation.fork()` with independent ownership. The child receives its own location document and starts without a task owner. Manual compaction uses `Conversation.compact()` and `Harness.waitForTask()` under the same per-conversation exclusion as a turn. The summary uses the current credential and context limit without activating tools.
+
+Pi TUI's `Editor`, `CombinedAutocompleteProvider`, `fuzzyFilter` and `SelectList` handle editing, insertion, ranking and selection. Pi's optional fd search follows links. Rill supplies file names through directory handles opened by the workspace layer. The client owns [project trust](cli.md#project-instructions-and-skills) and passes the current choice separately from tool grants.
+
 ![The terminal clients use one local Rill runtime and Pi Durable Harness. The shared SQLite database holds independent conversation histories, tasks, submissions, and documents.](assets/runtime-flow.svg)
 
 ### One turn

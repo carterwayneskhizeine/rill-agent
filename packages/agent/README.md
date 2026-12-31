@@ -13,3 +13,5 @@ Pi Durable stores the summary and retains original entries. Rill supplies the cu
 ## Saved tasks
 
 [Task commands](src/task.ts) create and inspect native tasks and their owned worker conversations. The [task phase](src/task-phase.ts) calls the native conversation and commits the result of [independent verification](src/task-evidence.ts). Follow the [recovery sequence](../../docs/architecture.md#recovery-after-a-process-exits) before adding an external operation.
+
+Conversation names, fork boundaries and manual compaction use the same [Durable runtime](../../docs/architecture.md#runtime-flow). The [branch guide](../../docs/cli.md#branches-and-exports) describes the history a child receives.

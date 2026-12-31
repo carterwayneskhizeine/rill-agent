@@ -29,6 +29,8 @@ The [Rill harness](../architecture.md#implementation-boundaries) uses the public
 
 ### Terminal layout and provider selection
 
+On 2026-12-31 the terminal review compared [Pi commands, TUI and Durable](https://github.com/earendil-works/pi/tree/main/packages), [Codex slash commands](https://github.com/openai/codex/blob/main/codex-rs/tui/src/slash_command.rs) and the [MiniMax Code composer](https://github.com/MiniMax-AI/minimax-code/tree/main/packages/tui/src/tui/shell). The installed Pi packages determine the runtime behavior.
+
 Source reading on 2026-12-28 covered [Pi](https://github.com/earendil-works/pi/tree/main/packages) and [MiniMax Code](https://github.com/MiniMax-AI/minimax-code/tree/main/packages/tui/src/tui). Paths below are relative to each repository.
 
 - MiniMax Code’s `packages/tui/src/tui/shell/welcome/hero.ts` chooses a wordmark by width. Under the same TUI directory, `shell/composer.ts` fits hints around the editor, `shell/workspace-status-line.ts` limits the status area and `transcript/view.ts` pads each user line before applying the background. Rill uses these layout ideas with its own SVG silhouette and Pi’s public `visibleWidth`, `wrapTextWithAnsi` and `truncateToWidth` so resizing recomputes each row.

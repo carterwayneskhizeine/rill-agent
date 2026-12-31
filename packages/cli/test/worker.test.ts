@@ -207,7 +207,7 @@ test("a worker without a provider key waits for an explicitly authorized resume"
   assert.equal(readFileSync(join(f.workspace, "out.txt"), "utf8"), "task content");
 });
 
-test("chat shows the running count, task details and one result after reopening", { skip: !hasTmux }, async t => {
+for (const exit of ["/exit", "/quit"]) test(`chat shows the running count, task details and one result after ${exit} and reopening`, { skip: !hasTmux }, async t => {
   const h = terminal(t, fixtureEnvironment);
   const first = h.start("worker", ["--no-suggestions", "--allow-write"], undefined,
     ["env", `TASK_HOLD=${join(h.home, "release")}`]);
@@ -219,7 +219,7 @@ test("chat shows the running count, task details and one result after reopening"
   const task = listing.match(/#(\d+) · running/)![1];
   first.send(`/tasks ${task}`);
   await first.waitFor(/worker conversation/);
-  first.send("/exit");
+  first.send(exit);
   await first.waitFor(/Terminal restored, exit 0/);
   writeFileSync(join(h.home, "release"), "");
   const reopened = h.start("reopened", ["--no-suggestions"]);

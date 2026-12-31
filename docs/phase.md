@@ -95,9 +95,11 @@ Phase 2 made Rill useful for work in a continuous terminal conversation. Both te
 
 ### Step 2 · Authorized workspace work and TUI refinement (complete)
 
-[Rill chat](cli.md#interactive-terminal) supports launch-time workspace grants for the existing `write`, `edit` and exact-command Bash tools and shows the current grants in its footer. The `/status` command provides session, tool and last-turn details. After a clean turn, an optional [suggested next message](cli.md#suggested-next-messages) can be accepted into the editor without changing the session. The CLI guide owns the flags, footer fields and suggestion limits; the [workspace tools](cli.md#workspace-tools) section owns the file and Bash restrictions.
+[Rill chat](cli.md#interactive-terminal) supports launch-time workspace grants for the existing `write`, `edit` and exact-command Bash tools and shows the current grants in its footer. The `/session` command provides session, tool and last-turn details. After a clean turn, an optional [suggested next message](cli.md#suggested-next-messages) can be accepted into the editor without changing the session. The CLI guide owns the flags, footer fields and suggestion limits; the [workspace tools](cli.md#workspace-tools) section owns the file and Bash restrictions.
 
 Each turn receives only the grants from the current process, never from a saved conversation, tool result or project instruction. The [terminal checks](evaluation.md#interactive-terminal-checks) and [live runs](evaluation.md#live-opencode-go-runs) cover scripted failures, a real terminal and a configured live model on synthetic inputs. The original non-interactive interface and tests remain intact; persistent permission rules, a model-based approval classifier, broad shell access and per-call approval dialogs are not part of this step.
+
+The [terminal commands](cli.md#interactive-terminal) also cover named conversations, history branches, manual compaction, local exports, project trust, resource refresh and settings. The composer supports [workspace file references](cli.md#file-references-and-settings).
 
 ### Step 3 · Project instructions and Skills (complete)
 

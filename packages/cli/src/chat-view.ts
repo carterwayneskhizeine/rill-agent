@@ -1,3 +1,5 @@
+import type { FileHandle } from "node:fs/promises";
+import { fileSearch } from "./files.ts";
 import { AssistantMessageComponent, UserMessageComponent, copyToClipboard, initTheme } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { credentialFilter } from "../../ai/src/auth.ts";
@@ -23,7 +25,19 @@ export const commands = [
   { name: "login", description: "Save or replace a provider API key" },
   { name: "logout", description: "Remove a local provider API key" },
   { name: "suggestions", description: "Show or turn suggestions on or off" },
-  { name: "status", description: "Show session, permissions, model and usage details" },
+  { name: "name", description: "<name> Save a conversation name" },
+  { name: "rename", description: "<name> Change the conversation name" },
+  { name: "tree", description: "Browse branches and messages" },
+  { name: "fork", description: "Start a branch at a completed reply" },
+  { name: "clone", description: "Branch at the latest completed reply" },
+  { name: "compact", description: "[instructions] Summarize earlier messages" },
+  { name: "export", description: "[file.md] Save Markdown in ~/.rill/exports" },
+  { name: "trust", description: "[on|off] Manage saved project trust" },
+  { name: "reload", description: "Refresh project instructions, Skills and file suggestions" },
+  { name: "settings", description: "Choose chat settings" },
+  { name: "changelog", description: "Read local Rill changes" },
+  { name: "quit", description: "Leave chat" },
+  { name: "session", description: "Show session, permissions, model and usage details" },
   { name: "mcp", description: "Show the local MCP server and its tools" },
   { name: "skills", description: "List project instructions and available Skills" },
   { name: "skill", description: "Select a Skill for the next message" },
@@ -53,7 +67,7 @@ const markdownTheme: MarkdownTheme = {
 // Only the bundled theme. Rill owns the editor, keybindings and session.
 initTheme("dark", false);
 
-function displayFilter() {
+export function displayFilter() {
   const hide = credentialFilter();
   return (value: string) => hide(plain(value).replaceAll("\t", "    ")
     .replace(/[\u202a-\u202e\u2066-\u2069]/g, "")
@@ -174,9 +188,9 @@ export class ChatView {
   private bar = new StatusBar();
   private reply?: AssistantMessageComponent;
   private tools = new Map<string, ReturnType<typeof toolBlock>>();
-  private thinkingExpanded = true;
-  private toolExpanded = false;
-  private details: ((expanded: boolean) => void)[] = [];
+  thinkingExpanded = true;
+  toolExpanded = false;
+  private details: (() => void)[] = [];
   private safe = displayFilter();
   private loader?: Loader;
   private editor!: ComposerEditor;
@@ -188,7 +202,14 @@ export class ChatView {
   private workspace: string;
   private submit: (text: string) => void;
 
-  constructor(screen: TUI, workspace: string, submit: (text: string) => void) {
+  private search: ReturnType<typeof fileSearch>;
+  private root: FileHandle;
+
+  reloadFiles() { this.search = fileSearch(this.root); }
+
+  constructor(screen: TUI, workspace: string, submit: (text: string) => void, root: FileHandle) {
+    this.root = root;
+    this.search = fileSearch(root);
     this.screen = screen;
     this.workspace = workspace;
     this.submit = submit;
@@ -211,7 +232,9 @@ export class ChatView {
     this.editor.disableSubmit = !this.submitting;
     this.editor.onChange = () => this.refreshComposer();
     this.editor.setAutocompleteProvider({
+      triggerCharacters: ["@", "/"],
       getSuggestions: (lines, row, column, options) => {
+        if (!lines[0].startsWith("/")) return this.search(lines[row].slice(0, column), options.signal);
         if (row !== 0 || !/^\/[a-z]*$/.test(lines[row].slice(0, column))) return Promise.resolve(null);
         return this.autocomplete.getSuggestions(lines, row, column, { ...options, force: false });
       },
@@ -328,11 +351,19 @@ export class ChatView {
   }
 
   choose(title: string, items: SelectItem[], select: (item: SelectItem) => void, filter?: string,
-      cancel?: () => void, selected?: string) {
+      cancel?: () => void, selected?: string, searchLabels = false) {
     this.choosing = true;
     this.refreshComposer();
     const panel = new Container();
-    const list = new SelectList(items, 6, listTheme);
+    let list = new SelectList(items, 6, listTheme);
+    const results = new Container();
+    const bind = () => {
+      list.onCancel = () => { this.focusEditor(); cancel?.(); };
+      list.onSelect = item => { this.focusEditor(); select(item); };
+      results.clear();
+      results.addChild(list);
+    };
+    bind();
     if (selected !== undefined) {
       const index = items.findIndex(item => item.value === selected);
       if (index >= 0) list.setSelectedIndex(index);
@@ -343,7 +374,16 @@ export class ChatView {
     if (filter !== undefined) {
       const search = new Input({ prompt: "Filter: " });
       search.setValue(filter);
-      list.setFilter(filter);
+      const apply = (text: string) => {
+        if (!searchLabels) return list.setFilter(text);
+        const query = text.toLowerCase();
+        const matches = items.filter(item => item.label.toLowerCase().includes(query));
+        const exact = matches.findIndex(item => item.value === query);
+        if (exact > 0) matches.unshift(...matches.splice(exact, 1));
+        list = new SelectList(matches, 6, listTheme);
+        bind();
+      };
+      apply(filter);
       panel.addChild(search);
       focus = search;
       const readKey = search.handleInput.bind(search);
@@ -352,11 +392,11 @@ export class ChatView {
         else {
           const previous = search.getValue();
           readKey(key);
-          if (previous !== search.getValue()) list.setFilter(search.getValue());
+          if (previous !== search.getValue()) apply(search.getValue());
         }
       };
     }
-    panel.addChild(list);
+    panel.addChild(results);
     // Pi clips long labels and hides the description column on phones.
     panel.addChild({
       invalidate() {},
@@ -367,8 +407,6 @@ export class ChatView {
         return wrapTextWithAnsi(text, Math.max(1, width - 2)).map(line => " " + dim(line));
       },
     });
-    list.onCancel = () => { this.focusEditor(); cancel?.(); };
-    list.onSelect = item => { this.focusEditor(); select(item); };
     this.input.clear();
     this.input.addChild(panel);
     this.screen.setFocus(focus);
@@ -422,7 +460,11 @@ export class ChatView {
     const expand = !(this.thinkingExpanded && this.toolExpanded);
     this.thinkingExpanded = expand;
     this.toolExpanded = expand;
-    for (const toggle of this.details) toggle(expand);
+    this.refreshDetails();
+  }
+
+  refreshDetails() {
+    for (const update of this.details) update();
     this.screen.requestRender();
   }
 
@@ -446,7 +488,7 @@ export class ChatView {
       const block = new Reply(undefined, !this.thinkingExpanded, markdownTheme, "Thinking……");
       this.reply = block;
       this.transcript.addChild(block);
-      this.details.push(expand => block.setHideThinkingBlock(!expand));
+      this.details.push(() => block.setHideThinkingBlock(!this.thinkingExpanded));
     }
     if (done && thinking) this.reply.setHiddenThinkingLabel("Thinking…… ▸ Expand · Ctrl+O");
     this.reply.updateContent({ ...message, content, errorMessage: undefined, diagnostics: undefined }, !done);
@@ -460,7 +502,7 @@ export class ChatView {
     else {
       const item = toolBlock(this.screen, this.workspace, event, this.safe);
       this.transcript.addChild(item.block);
-      this.details.push(expand => item.block.setExpanded(expand));
+      this.details.push(() => item.block.setExpanded(this.toolExpanded));
       if (this.toolExpanded) item.block.setExpanded(true);
       this.tools.set(event.id, item);
     }

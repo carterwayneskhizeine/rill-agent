@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { exportMarkdown, projectTrust } from "./chat-files.ts";
 import { call, launchSettings, runTurn } from "./runtime-client.ts";
 import { buildTurnSystemPrompt, delegationInstructions, delegationTool, statusTool } from "../../agent/src/system-prompt.ts";
 import { readMcpConfig, type McpConfig, type McpStatus } from "../../agent/src/mcp.ts";
@@ -29,7 +31,7 @@ import {
   type ApprovalDecision, type PermissionMode, type PermissionRequest, type SelectablePermissionMode,
 } from "../../tools/src/permissions.ts";
 import type { BashCommands } from "../../tools/src/bash.ts";
-import { ChatView, commands } from "./chat-view.ts";
+import { ChatView, commands, displayFilter } from "./chat-view.ts";
 import {
   displayPath, formatProjectInstructions, permissionSummary, readGitBranch, statusReport,
   type ChatStatus, type TurnStatus,
@@ -48,9 +50,9 @@ A mode or approval lasts only for this process; resuming a saved conversation do
 --trust-project loads workspace AGENTS.md (or CLAUDE.md) and workspace .agents/skills.
 Skills come from DIR/.agents/skills, RILL_SKILLS_DIRS, ~/.rill/skills and ~/.agents/skills. Use /skills to list them.
 Use /permissions to choose a mode, and confirm or deny operations that need approval.
-Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message.
+Enter sends the prompt. Shift+Enter or Ctrl+J adds a line. Up recalls a prompt. Tab accepts a suggested next message. Type @ to select a workspace file.
 Thinking opens expanded. Ctrl+O toggles all thinking and tool regions. Page Up and Page Down scroll.
-Esc or Ctrl+C cancels a turn. Ctrl+C at idle leaves chat open; use /exit to leave.
+Esc or Ctrl+C cancels a turn. Ctrl+C at idle leaves chat open; use /exit or /quit to leave.
 Suggested next messages are on by default. --no-suggestions or /suggestions off turns them off.
 They use the selected model once after a successful turn and are never saved unless entered.
 
@@ -106,7 +108,9 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     initialPermission: PermissionState = { kind: "legacy", write: access.write, commands: access.commands }) {
   const terminal = new ProcessTerminal();
   const screen = new TuiAltScreen(terminal, true, undefined, { mouse: true, copyOnSelect: false });
-  const view = new ChatView(screen, path, submit);
+  const view = new ChatView(screen, path, submit, access.root);
+  let launchTrust = trustProject;
+  trustProject ||= projectTrust(path);
   const location = () => ({ cwd: path, workspace: workspacePath(access.root) });
   let session: SessionView | undefined = initial;
   let fresh = false;
@@ -146,6 +150,8 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   let pendingSkill: PendingSkill | undefined;
 
   function refreshResources() {
+    if (workspacePath(access.root) !== path) throw new Error("Workspace moved. Reopen chat.");
+    trustProject = launchTrust || projectTrust(path);
     resources = loadTurnResources({ workspace: workspaceView(), trustProject });
   }
 
@@ -236,6 +242,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
         } else if (args.length === 2 && args[0] === "cancel") {
           await call("chatTask", [args[1], location(), id, true], { signal: shutdown.signal });
         } else if (args.length === 2 && args[0] === "resume") {
+          refreshResources();
           const task = await call("resumeChatTask", [args[1], location(), id, {
             grants: { command: "resume", workspace: path, write: currentGrants().write, commands: currentGrants().commands,
               ...(permission.kind === "mode" ? { permissionMode: permission.mode } : {}), trustProject },
@@ -435,8 +442,9 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
           view.notice("There are no saved conversations for this workspace.");
           return;
         }
-        view.choose("Resume a session · filter by ID", sessions.map(({ id, modified, messageCount }) => ({
-          value: id, label: id, description: `${modified.slice(0, 16)}Z · ${messageCount} messages`,
+        const hide = displayFilter();
+        view.choose("Resume a session · filter by ID or name", sessions.map(({ id, name, modified, messageCount }) => ({
+          value: id, label: name ? id + " · " + hide(name) : id, description: `${modified.slice(0, 16)}Z · ${messageCount} messages`,
         })), item => {
           perform("Opening session…", async () => {
             try {
@@ -448,7 +456,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
               if (!closing) view.notice((error as Error).message);
             }
           });
-        }, filter);
+        }, filter, undefined, undefined, true);
       } catch (error) {
         if (!closing) view.notice("Cannot list sessions. " + (error as Error).message);
       }
@@ -619,6 +627,84 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       (replaced ? ` Replaced "${replaced}".` : ""));
   }
 
+  function settings() {
+    view.choose("Settings · this process unless marked saved", [
+      { value: "/model", label: "Model · " + selectedModel() },
+      { value: "/thinking", label: "Thinking · " + (adapter.thinking() ?? "default") },
+      { value: "/suggestions " + (suggestionsEnabled ? "off" : "on"), label: "Suggestions · " + (suggestionsEnabled ? "on" : "off") },
+      { value: "/permissions", label: "Permissions · " + stateLabel(permission) },
+      { value: "trust", label: "Project trust (saved) · " + (trustProject ? "on" : "off") },
+      { value: "thinkingExpanded", label: "Thinking expanded · " + view.thinkingExpanded },
+      { value: "toolExpanded", label: "Tool results expanded · " + view.toolExpanded },
+    ], ({ value }) => {
+      if (value === "thinkingExpanded" || value === "toolExpanded") {
+        view[value] = !view[value];
+        view.refreshDetails();
+        view.notice("Updated display for this chat process.");
+      } else if (value === "trust") {
+        view.choose("Save trust for " + path + "?", [
+          { value: "off", label: "Revoke trust" }, { value: "on", label: "Trust this project" },
+        ], item => submit("/trust " + item.value));
+      } else submit(value);
+    });
+  }
+
+  function sessionAction(message: string, action: (signal: AbortSignal) => Promise<void>) {
+    controller = new AbortController();
+    const signal = controller.signal;
+    perform(message, async () => {
+      try { await action(signal); }
+      catch (error) { if (!closing) view.notice((error as Error).message); }
+    });
+  }
+
+  function fork(id: string, at?: number) {
+    sessionAction("Creating branch…", async signal => {
+      const next = await call("branch", at === undefined ? [id, location()] : [id, location(), at], { signal });
+      showSession(next);
+      view.notice("Opened branch " + next.id + " from " + id + ".");
+    });
+  }
+
+  function messages(id: string, selecting: boolean) {
+    sessionAction("Reading history…", async signal => {
+      const rows = await call("transcript", [id, location()], { signal });
+      const hide = displayFilter();
+      const items = rows.filter(row => !selecting || row.boundary).map(row => ({
+        value: String(row.at), label: `#${row.at} ${row.tool ?? row.role} · ${hide(row.text).replace(/\s+/g, " ").slice(0, 96)}`,
+      }));
+      if (!items.length) return view.notice("No matching messages yet.");
+      view.choose(selecting ? "Fork after reply" : "Messages · Enter opens conversation " + id, items, item => {
+        if (selecting) fork(id, Number(item.value));
+        else sessionAction("Opening conversation…", async signal => {
+          const next = await call("read", [id, location()], { signal });
+          override = undefined;
+          showSession(next);
+          const row = rows.find(row => String(row.at) === item.value);
+          if (row) view.notice(row.text);
+        });
+      });
+    });
+  }
+
+  function tree() {
+    sessionAction("Reading branches…", async signal => {
+      const sessions = await call("list", [location()], { signal });
+      const hide = displayFilter();
+      const children = Map.groupBy(sessions, chat => chat.parent?.conversationId.toString());
+      const items: { value: string; label: string }[] = [];
+      function append(parent?: string, indent = "") {
+        for (const chat of children.get(parent) ?? []) {
+          const edge = chat.parent ? "└ #" + chat.parent.at + " → " : "";
+          items.push({ value: chat.id, label: indent + edge + chat.id + " " + hide(chat.name ?? "") });
+          append(chat.id, indent.length < 16 ? indent + "  " : indent);
+        }
+      }
+      append();
+      view.choose("Conversations · Enter browses messages", items, item => messages(item.value, false));
+    });
+  }
+
   function submit(text: string) {
     if (!text || pending || closing) return;
     invalidateSuggestion();
@@ -632,7 +718,57 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       return;
     }
     const [command, ...args] = text.split(/\s+/);
-    if (command === "/thinking") chooseThinking(args.join(" "));
+    const argument = text.slice(command.length).trim();
+    const current = session;
+    if (command === "/settings" && !argument) settings();
+    else if (command === "/trust" || command === "/reload") {
+      try {
+        if (command === "/trust" && argument) {
+          if (!["on", "off"].includes(argument)) return view.notice("Use /trust [on|off].");
+          projectTrust(path, argument === "on");
+          launchTrust = false;
+        } else if (argument) return view.notice("Use /reload without arguments.");
+        if (argument || command === "/reload") {
+          pendingSkill = undefined;
+          view.reloadFiles();
+        }
+        refreshResources();
+        updateStatus();
+        view.notice(`Project trust: ${trustProject ? "on" : "off"} · ${path}` +
+          (command === "/reload" ? "\nReloaded instructions, Skills and file suggestions. Restart chat for MCP or environment changes." : ""));
+      } catch (error) { view.notice((error as Error).message); }
+    } else if (command === "/changelog" && !argument) {
+      try { view.notice(readFileSync(new URL("../../../CHANGELOG.md", import.meta.url), "utf8")); }
+      catch { view.notice("The local Rill changelog is unavailable."); }
+    } else if (command === "/name" || command === "/rename") {
+      if (displayFilter()(argument) !== argument) return view.notice("Choose a name without credentials or control characters.");
+      sessionAction("Saving name…", async signal => {
+        const next = await call("rename", [current?.id, location(), argument], { signal });
+        showSession(next);
+        view.notice("Session name: " + next.name);
+      });
+    } else if (command === "/tree" && !argument) tree();
+    else if (["/fork", "/clone", "/export", "/compact"].includes(command)) {
+      if (!current) return view.notice("Send a message or name the conversation first.");
+      const id = current.id;
+      if (command === "/fork" || command === "/clone") {
+        if (argument) return view.notice("Use " + command + " without arguments.");
+        if (command === "/clone") fork(id);
+        else messages(id, true);
+      } else if (command === "/export") {
+        sessionAction("Exporting Markdown…", async signal => {
+          const rows = await call("transcript", [id, location()], { signal });
+          view.notice("Saved " + exportMarkdown(current, rows, argument));
+        });
+      } else sessionAction("Compacting history · Esc cancels…", async signal => {
+        const result = await call("compact", [id, { ...location(), prompt: argument, model: selectedModel(),
+          expectedProvider: modelProvider(current.savedModel), settings: launchSettings(), windowLimit }], { signal });
+        showSession(result.session);
+        const usage = result.usage;
+        if (!usage) return view.notice("No earlier messages to compact.");
+        view.notice(`Compacted context: ${usage.tokensBefore} → ${usage.tokensAfter} estimated tokens. Summary: ${usage.usage?.total ?? "unknown"} tokens.`);
+      });
+    } else if (command === "/thinking") chooseThinking(args.join(" "));
     else if (command === "/permissions") {
       if (args.length > 1) view.notice("Use /permissions [ask|approve|full|read-only].");
       else choosePermissions(args[0]);
@@ -668,10 +804,10 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       } else {
         view.notice(suggestionStatus());
       }
-    } else if (command === "/status" && !args.length) {
+    } else if (command === "/session" && !args.length) {
       refreshResources();
       branch = readGitBranch(path);
-      view.notice(statusReport(updateStatus()));
+      view.notice(statusReport(updateStatus()) + (session?.name ? "\nName: " + session.name : ""));
     } else if (command === "/mcp" && !args.length) {
       if (!mcp || !mcpStatus) view.notice("MCP disabled.");
       else view.notice([
@@ -689,7 +825,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
       if (args.length !== 1) view.notice("Use /skill <name>.");
       else selectSkill(args[0]);
     } else if (command === "/help" && !args.length) view.notice(help);
-    else if (command === "/exit" && !args.length) stop(0);
+    else if ((command === "/exit" || command === "/quit") && !args.length) stop(0);
     else view.notice("Unknown command. Use /help to see the available commands.");
   }
 

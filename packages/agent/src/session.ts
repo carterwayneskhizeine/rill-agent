@@ -11,6 +11,7 @@ export interface SessionLocation {
 
 export interface SessionState {
   id: string;
+  name?: string;
   revision: string | null;
   savedModel?: string;
 }

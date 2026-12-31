@@ -37,8 +37,13 @@ export const Location = defineDoc<{ cwd: string; workspace: string | null; role:
   kind: "rill.location", version: 1, scope: "conversation", history: "latest", fork: "initial", checkpointWhen: () => true, initial: () => ({ cwd: "", workspace: null, role: "chat", created: 0 }),
 });
 
+const Title = defineDoc<{ name: string }>({
+  kind: "rill.title", version: 1, scope: "conversation", history: "latest", fork: "initial",
+  checkpointWhen: () => true, initial: () => ({ name: "" }),
+});
+
 // Durable's usage ledger includes summary calls, which have no assistant entry.
-// Retain their attribution to the latest turn so /status can restore its totals.
+// Retain their attribution to the latest turn so /session can restore its totals.
 const SummaryUsage = defineDoc<{ entry: number; calls: number; usage: JsonRepresentation<TokenUsage> | null }>({
   kind: "rill.summary-usage", version: 1, scope: "conversation", history: "latest", fork: "initial",
   checkpointWhen: () => true, initial: () => ({ entry: 0, calls: 0, usage: null }),
@@ -47,7 +52,7 @@ const SummaryUsage = defineDoc<{ entry: number; calls: number; usage: JsonRepres
 // Each conversation has one current permission scope, even with several clients.
 // The keys and tool instances exist only for the lifetime of the requesting client.
 export type TurnOptions = SessionLocation & {
-  prompt: string; id?: string; fresh?: boolean; expectedProvider?: string | null;
+  manualCompact?: boolean; prompt: string; id?: string; fresh?: boolean; expectedProvider?: string | null;
   model?: string; thinking?: string; windowLimit?: number;
   write?: boolean; commands?: BashCommands; trustProject?: boolean; selectedSkill?: string;
   permissionMode?: PermissionMode;
@@ -230,6 +235,7 @@ export async function openConversations(storage: Storage, registry = createRegis
     const reason = live?.run ? undefined : live?.runFailure?.reason === "aborted" ? "aborted" :
       live?.runFailure || results.some(result => result.isError) ? "error" : replies.at(-1)?.stopReason;
     return {
+      name: (await harness.snapshot(Title, conversation.id, ctx))?.name || undefined,
       hasTasks: await conversation.commit(async tx =>
         (await tx.scanTasks({ kind: "rill.task", conversationId: conversation.id }, 1)).items.length > 0, ctx),
       id: String(conversation.id), revision: String(history.entries.at(-1)?.id ?? 0),
@@ -293,11 +299,55 @@ export async function openConversations(storage: Storage, registry = createRegis
         const conversation = (await harness.conversation(record.id, ctx))!;
         const entries = await conversation.entries({}, 1, undefined, ctx);
         const history = await view(conversation);
-        results.push({ id: history.id, modified: new Date(entries.items[0]?.model?.at(-1)?.timestamp ?? saved.created).toISOString(),
+        results.push({ id: history.id, name: history.name, parent: record.parent, modified: new Date(entries.items[0]?.model?.at(-1)?.timestamp ?? saved.created).toISOString(),
           messageCount: history.messages.length });
       }
     } while (cursor);
     return results.sort((a, b) => b.modified.localeCompare(a.modified));
+  }
+
+  async function rename(id: string | undefined, location: SessionLocation, name: string) {
+    if (!name.trim() || name.length > 120 || /[\p{Cc}\p{Cf}]/u.test(name)) throw new Error("Use a short, single-line name.");
+    const chat = id ? await find(id, location) : await open(location, true);
+    await chat.commit(async tx => { (await tx.doc(Title, chat.id)).name = name.trim(); }, ctx);
+    return view(chat);
+  }
+
+  // Raw entries include the pre-compaction transcript. Never branch on a partial tool exchange.
+  async function transcript(id: string, location: SessionLocation) {
+    const chat = await find(id, location);
+    const rows = [];
+    let cursor: Cursor | undefined;
+    do {
+      const page = await chat.entries({ order: "ascending" }, 256, cursor, ctx);
+      cursor = page.next;
+      for (const entry of page.items) {
+        if (entry.kind === CompactionEntry.kind) continue;
+        for (const message of entry.model ?? []) {
+          if (message.role === "system") continue;
+          const boundary = message.role === "assistant" && message === entry.model?.at(-1) &&
+            ["stop", "length"].includes(message.stopReason) && !message.content.some(p => p.type === "toolCall");
+          const safe = historicalMessage(message);
+          rows.push({ at: entry.id, boundary, role: safe.role, time: safe.timestamp,
+            tool: safe.role === "toolResult" ? safe.toolName : undefined,
+            text: typeof safe.content === "string" ? safe.content :
+              safe.content.flatMap(p => p.type === "text" ? [p.text] : []).join("") });
+        }
+      }
+    } while (cursor);
+    return rows;
+  }
+
+  async function branch(id: string, location: SessionLocation, at?: number) {
+    const chat = await find(id, location);
+    if (busy.has(chat.id)) throw new Error("Wait for the current turn to finish.");
+    const row = (await transcript(id, location)).findLast(r => r.boundary && (at === undefined || at === r.at));
+    if (!row) throw new Error("Choose a completed assistant reply.");
+    const saved = (await harness.snapshot(Location, chat.id, ctx))!;
+    const fork = await chat.fork(row.at, { ownership: { kind: "ownerless" },
+      init: (tx, child) => setLocation(tx, child, { cwd: saved.cwd, workspace: saved.workspace, role: "chat" }),
+    }, ctx);
+    return view(fork);
   }
 
   async function run(conversation: Conversation, request: TurnOptions, emit: Emit, signal: AbortSignal,
@@ -346,6 +396,38 @@ export async function openConversations(storage: Storage, registry = createRegis
       if (!auth.apiKey) return setupFailure(model, "Set " + auth.variable + " or use /login in chat.");
       if (selectionError) return setupFailure(model, selectionError);
       signal.throwIfAborted();
+      if (request.manualCompact) {
+        const original = await conversation.agent(ctx);
+        const history = await conversation.context(ctx);
+        const estimate = (messages: readonly Message[]) => contextSnapshot(safeHistory(messages, false),
+          selected.contextWindow, selected.maxTokens, request.windowLimit).tokens;
+        const before = estimate(history.messages);
+        const current: Active = { key: auth.apiKey, systemPrompt: "", maxCalls: request.settings.maxCalls,
+          limit: request.windowLimit, emit, signal, beforeCompaction: before,
+          report: { modelCalls: 0, toolCalls: 0, toolResults: [] } };
+        providerSession = await conversation.commit(async tx => {
+          await configure(tx, conversation.id, { model: { provider, modelId }, extensions: [],
+            compaction: { keepRecentTokens: Math.max(1, Math.min(12000, Math.floor(before / 4))) } });
+          return (await tx.doc(ProviderDoc, conversation.id)).sessionId;
+        }, ctx);
+        active.set(providerSession, current);
+        try {
+          signal.throwIfAborted();
+          const task = await conversation.compact(request.prompt || undefined, ctx);
+          abort = () => { aborting ??= conversation.abort(ctx); void aborting.catch(() => {}); };
+          signal.addEventListener("abort", abort, { once: true });
+          if (signal.aborted) abort();
+          const { state: { outcome } } = await harness.waitForTask(task, ctx);
+          await aborting;
+          await conversation.waitForIdle(ctx);
+          if (outcome.status !== "completed") throw new Error(signal.aborted ? "Compaction cancelled." : providerFailure);
+          if (!outcome.result.entryId && !outcome.result.submissionId) throw new Error("No earlier messages to compact.");
+          if (current.report.compaction) current.report.compaction.tokensAfter = estimate((await conversation.context(ctx)).messages);
+          return { ...current.report, reason: "stop" as const, model, turn, elapsedMs: Math.round(performance.now() - started) };
+        } finally {
+          await conversation.configure({ model: original.model ?? null, compaction: original.compaction ?? null }, ctx);
+        }
+      }
       const permissionMode = request.permissionMode ?? "legacy";
       if (permissionMode !== "legacy" && permissionMode !== "read-only" && !request.workspace) {
         throw new Error("Permission mode needs a workspace.");
@@ -648,7 +730,7 @@ export async function openConversations(storage: Storage, registry = createRegis
     }
   }
 
-  return { harness, open, find, list, run, view };
+  return { harness, open, find, list, run, view, rename, transcript, branch };
 }
 
 function commandFailed(details: JsonValue | undefined) {

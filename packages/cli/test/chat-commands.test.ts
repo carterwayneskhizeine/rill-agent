@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { test } from "node:test";
+import { openWorkspace } from "../../tools/src/workspace.ts";
+import { fileSearch } from "../src/files.ts";
+import { deepseek, hasTmux, terminal } from "./chat-pty.ts";
+
+test("workspace search handles large directories and excludes hidden files and links", async t => {
+  const { workspace, otherCwd } = terminal(t);
+  const root = await openWorkspace(workspace);
+  t.after(() => root.close());
+  for (let i = 0; i < 2000; i++) writeFileSync(join(workspace, i + ".txt"), "");
+  mkdirSync(join(workspace, "a/b/c"), { recursive: true });
+  writeFileSync(join(workspace, "a/b/c/中文 路径.md"), "");
+  writeFileSync(join(otherCwd, "outside.txt"), "");
+  symlinkSync(otherCwd, join(workspace, "outside"));
+  for (const name of [".env", "auth.json", "runtime.sqlite"]) writeFileSync(join(workspace, name), "");
+  const search = fileSearch(root);
+  const find = (text: string) => search(text, new AbortController().signal);
+  assert.equal((await find("@"))?.items.length, 80);
+  assert.equal((await find("compare @1.txt and @中径"))?.items[0].value, '@"a/b/c/中文 路径.md"');
+  for (const text of ["@outside", "@auth", "@.env", "@runtime", "@../", "@~/", "@/tmp", "test@example"]) {
+    assert.equal(await find(text), null);
+  }
+});
+
+test("chat selects multiple files without sending at phone and desktop widths", { skip: !hasTmux }, async t => {
+  const run = terminal(t);
+  writeFileSync(join(run.workspace, "中文 文件.md"), "");
+  writeFileSync(join(run.workspace, "README.md"), "");
+  const pane = run.start("files", []);
+  await pane.waitFor(/Ready/, { timeout: 30000 });
+  for (const width of [40, 60, 80, 120]) {
+    pane.resize(width, 30);
+    pane.type("@中文");
+    await pane.waitFor(/中文 文件.md/);
+    pane.keys("Enter");
+    await pane.waitFor(/@"中文 文件.md"/);
+    pane.type("@rdm");
+    await pane.waitFor(/README.md/);
+    pane.keys("Tab");
+    await pane.waitFor(/@README.md/);
+    pane.keys("C-u");
+    await pane.waitFor(/Ask Rill anything/);
+  }
+  pane.send("/quit");
+  await pane.waitFor(/Terminal restored, exit 0/);
+});
+
+test("chat manages trusted resources, names, branches, summaries and private Markdown", { skip: !hasTmux }, async t => {
+  const run = terminal(t, { NODE_OPTIONS: "--import=" + new URL("./chat-fetch.ts", import.meta.url).href,
+    DEEPSEEK_API_KEY: "sample-ds" });
+  const args = ["--model", deepseek, "--no-suggestions"];
+  const pane = run.start("commands", args);
+  await pane.waitFor(/Ready/, { timeout: 30000 });
+  pane.send("/name Alpha");
+  await pane.waitFor(/Session name: Alpha/);
+  pane.send("/rename Blue lake");
+  await pane.waitFor(/Session name: Blue lake/);
+  pane.send("/trust on");
+  await pane.waitFor(/Project trust: on/);
+  writeFileSync(join(run.workspace, "AGENTS.md"), "RULE_WATER");
+  pane.send("/reload");
+  await pane.waitFor(/Reloaded instructions/);
+  pane.send("ONE password=FAKE_SECRET");
+  await pane.waitFor(/ACK ONE[\s\S]*Ready/);
+  pane.send("/quit");
+  await pane.waitFor(/Terminal restored, exit 0/);
+  const child = join(run.workspace, "child");
+  mkdirSync(child);
+  const other = run.start("child", [], child, [], [join(import.meta.dirname, "../../../rill"), "chat", "--workspace", child]);
+  await other.waitFor(/Ready/);
+  other.send("/trust");
+  await other.waitFor(/Project trust: off/);
+  other.send("/exit");
+  await other.waitFor(/Terminal restored, exit 0/);
+  const next = run.start("next", args);
+  await next.waitFor(/Ready/);
+  next.send("/resume lake");
+  await next.waitFor(/Resume a session[\s\S]*Blue lake/);
+  next.keys("Enter");
+  await next.waitFor(/ACK ONE[\s\S]*Ready/);
+  next.send("/trust");
+  await next.waitFor(/Project trust: on/);
+  next.send("/trust off");
+  await next.waitFor(/Project trust: off/);
+  next.send("TWO");
+  await next.waitFor(/ACK TWO[\s\S]*Ready/);
+  const requests = readFileSync(join(run.home, "requests"), "utf8").trim().split("\n");
+  assert.match(requests[0], /RULE_WATER/);
+  assert.doesNotMatch(requests[1], /RULE_WATER/);
+  next.send("/fork");
+  await next.waitFor(/Fork after reply/);
+  next.keys("Enter");
+  const fork = await next.waitFor(/Opened branch/);
+  assert.match(fork, /ACK ONE/);
+  assert.doesNotMatch(fork, /ACK TWO/);
+  next.send("/clone");
+  await next.waitFor(/Opened branch \d+ from (?!1\.)\d+\./);
+  next.send("/tree");
+  await next.waitFor(/Conversations · Enter[\s\S]*→/);
+  next.keys("Enter");
+  await next.waitFor(/Messages · Enter/);
+  next.keys("Enter");
+  await next.waitFor(/ACK TWO[\s\S]*Ready/);
+  next.send("/compact test cancellation");
+  await next.waitFor(/Compacting history/);
+  const deadline = Date.now() + 8000;
+  while (!readFileSync(join(run.home, "requests"), "utf8").includes("test cancellation")) {
+    assert.ok(Date.now() < deadline, "manual instructions must reach the summarizer");
+    await setTimeout(30);
+  }
+  next.keys("Escape");
+  await next.waitFor(/Compaction cancelled/);
+  writeFileSync(join(run.home, "release-summary"), "");
+  next.send("/compact preserve colors");
+  await next.waitFor(/Compacted context/);
+  next.send("/export ../bad.md");
+  await next.waitFor(/Choose a new/);
+  next.send("/export chat.md");
+  await next.waitFor(/Saved .*chat.md/);
+  const file = join(run.dir, "exports/chat.md");
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const result = readFileSync(file, "utf8");
+  assert.match(result, /Blue lake[\s\S]*ACK ONE[\s\S]*ACK TWO/);
+  assert.doesNotMatch(result, /FAKE_SECRET|RULE_WATER|SUMMARY_MARKER/);
+  next.send("/export chat.md");
+  await next.waitFor(/EEXIST/);
+  assert.equal(readFileSync(file, "utf8"), result);
+  next.send("/changelog");
+  await next.waitFor(/Rill terminal changes/);
+  next.send("/settings");
+  await next.waitFor(/Settings · this process/);
+  next.keys("Down", "Down", "Enter");
+  await next.waitFor(/Suggested next messages are on/);
+  next.send("/exit");
+  await next.waitFor(/Terminal restored, exit 0/);
+});

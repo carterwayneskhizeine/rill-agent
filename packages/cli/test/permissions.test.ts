@@ -133,7 +133,7 @@ test("permissions selector switches modes, applies rules and Esc cancels", { ski
   assert.match(selector, /Read freely|confirm writes/);
   pane.keys("Escape");
   await pane.waitFor(/Ready/);
-  pane.send("/status");
+  pane.send("/session");
   await pane.waitFor(/Ask for approval/);
 
   pane.send("/permissions");
