@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -274,3 +274,42 @@ test("backup v2 restores remote configuration and keeps new tombstones", async t
   assert.equal((await store.gitStatus()).remote, remote);
   assert.equal(existsSync(join(root, "unapproved.git/refs/heads/main")), false);
 });
+
+test("memory filesystem and Git reject symlinks and path escapes without reading outside files", async t => {
+  const root = mkdtempSync(join(tmpdir(), "rill-memory-symlink-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "store");
+  const outside = join(root, "outside.md");
+  const outsideDir = join(root, "outside-dir");
+  mkdirSync(outsideDir, { recursive: true, mode: 0o700 });
+  writeFileSync(outside, "Secret outside content.\n");
+  writeFileSync(join(outsideDir, "hidden.md"), "---\nname: Hidden\ndescription: Outside note\n---\n\nHidden content.\n");
+  const first = await openMemory(dir, openNodeSqliteDatabase);
+  await first.saveDoc({ path: "notes/safe.md", title: "Safe", description: "Safe note", content: "Safe body.", author: "owner" });
+  await first.close();
+  mkdirSync(join(dir, "notes"), { recursive: true, mode: 0o700 });
+  symlinkSync(outside, join(dir, "notes", "escape.md"));
+  symlinkSync(outsideDir, join(dir, "linked"));
+
+  const second = await openMemory(dir, openNodeSqliteDatabase);
+  t.after(() => second.close());
+  const docs = await second.listMeta();
+  assert.equal(docs.some(doc => doc.path === "notes/escape.md"), false);
+  assert.equal(docs.some(doc => doc.path.startsWith("linked/")), false);
+  assert.equal(await second.getDoc("notes/escape.md"), undefined);
+  assert.equal(await second.searchDocs("Hidden|outside").then(hits => hits.some(hit => /escape|hidden|linked/.test(hit.path))), false);
+  await assert.rejects(second.saveDoc({ path: "notes/escape.md", title: "Escape", description: "Escape note", content: "Overwrite.", author: "owner" }), /Unsafe memory file/);
+  assert.equal(readFileSync(outside, "utf8"), "Secret outside content.\n");
+  assert.ok(readFileSync(join(outsideDir, "hidden.md"), "utf8").includes("Hidden content"));
+  await second.saveDoc({ path: "notes/normal.md", title: "Normal", description: "Normal note", content: "Normal body.", author: "owner" });
+  const tracked = git(["-C", dir, "ls-files"]).split("\n").filter(Boolean);
+  assert.ok(tracked.includes("notes/normal.md"));
+  assert.equal(tracked.includes("notes/escape.md"), false, "a symlink is not committed to memory Git");
+  assert.equal(tracked.some(path => path.startsWith("linked/")), false);
+  const tree = git(["-C", dir, "ls-tree", "-r", "HEAD"]);
+  assert.doesNotMatch(tree, /^120000/m);
+
+  const history = await second.listChanges({ path: "notes/safe.md" });
+  assert.equal(history.some(change => /Secret outside|Hidden content/.test(change.after ?? "")), false);
+});
+

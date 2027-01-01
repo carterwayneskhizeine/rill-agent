@@ -19,6 +19,8 @@ test("memory safety helpers reject secrets, injections and malformed edits", () 
   assert.equal(normalizeDocPath("../etc/passwd"), undefined);
   assert.equal(normalizeDocPath("a/b/c.md"), undefined);
   assert.equal(normalizeDocPath("skills/foo.md"), undefined);
+  assert.equal(normalizeDocPath(".git/config.md"), undefined);
+  assert.equal(normalizeDocPath(".pi/note.md"), undefined);
   assert.equal(normalizeDocPath("notes/a.md"), "notes/a.md");
   const turns = sanitizeTurns([{
     inputEntry: "7", at: 1735732800000,

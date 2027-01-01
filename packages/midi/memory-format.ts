@@ -71,9 +71,11 @@ export function isProjectedMemoryPath(relativePath: string, allPaths: ReadonlySe
 export function normalizeMemoryPath(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   let raw = value.trim().replaceAll("\\", "/");
-  if (!raw || raw.startsWith("/") || raw.includes("..") || raw.split("/").includes(".pi")) return undefined;
+  if (!raw || raw.startsWith("/") || raw.includes("..")) return undefined;
   raw = raw.replace(/^\.\//, "");
-  const parts = raw.split("/").filter(Boolean);
+  const rawParts = raw.split("/").filter(Boolean);
+  if (rawParts.some(part => part.startsWith("."))) return undefined;
+  const parts = rawParts;
   if (parts.length === 1) return canonicalRootFile(parts[0]!);
   if (parts.length - 1 > MAX_MEMORY_DEPTH) return undefined;
   const directory = slugSegment(parts[0]!);

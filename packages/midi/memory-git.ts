@@ -146,6 +146,14 @@ export function commitMemoryTree(root: string, message: string): { committed: bo
   const listed = (run(root, ["ls-files", "-z"]).stdout as string).split("\0").filter((path: string) => Boolean(path));
   const unwanted = listed.filter((path: string) => !isMemoryTreePath(path));
   if (unwanted.length > 0) run(root, ["rm", "--cached", "--ignore-unmatch", "--", ...unwanted]);
+  const unsafe = listed.filter((path: string) => {
+    const full = join(root, path);
+    try {
+      const stat = lstatSync(full, { throwIfNoEntry: false });
+      return !stat || stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1;
+    } catch { return true; }
+  });
+  if (unsafe.length > 0) run(root, ["rm", "--cached", "--ignore-unmatch", "--", ...unsafe]);
   const staged = run(root, ["diff", "--cached", "--quiet"], { allowFail: true });
   if (staged.status === 0) return { committed: false };
   run(root, [
