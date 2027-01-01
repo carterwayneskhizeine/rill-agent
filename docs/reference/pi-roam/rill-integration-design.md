@@ -47,6 +47,6 @@ The existing [architecture](../../architecture.md) and [roadmap](../../phase.md)
 - In the architecture, distinguish a maintained npm application and hosted plugin API from an external chat SDK. Specify the current limits of discovery isolation and desktop branding. See the [interface matrix](public-interfaces.md#call-matrix).
 - In adoption step 1, acceptance covers project probes, vault recovery and subprocesses; a selected data directory alone cannot prove independence.
 - In the coordination and Activity steps, separate native subagent conversations, independent sessions and Durable tasks. Treat the Activity view as a product outcome assembled from supported records.
-- In the access steps, distinguish Linux browser control, supported remote native desktops, browser file actions and Roam file delivery. Keep a Telegram bridge and automatic personal learning as Rill work.
+- In the access steps, distinguish Linux browser control, supported remote native desktops, browser file actions and Roam file delivery. Keep a Telegram bridge as Rill work; memory learning is covered in the [memory design](../../architecture.md#memory-architecture).
 
 The temporary source change is distributed as the reviewed staged patch described above. Remaining owner choices concern use of external Radius services, optional native package branding and the scope of future data import.

@@ -50,3 +50,4 @@ Use these headings; omit a field only when it does not apply.
 | [022](022-memory-approval-and-query.md) | A denied memory session skipped approval registration and a spaced literal query missed | Midi memory | Resolved for tested sessions |
 | [023](023-stale-memory-call-argument.md) | A corrected memory value remained in a stale tool call argument | Midi memory | Resolved and covered by integration test |
 | [024](024-memory-proposal-replay.md) | A greeting recreated a dismissed memory proposal | Midi memory | Resolved and covered by integration test |
+| [025](025-memory-test-root-race.md) | Late memory test work wrote empty databases into the production memory root | Midi memory tests | Resolved in the test fixture |

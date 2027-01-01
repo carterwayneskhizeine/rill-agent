@@ -1,4 +1,4 @@
-import { method, obj, oneOf, Server, str, nul, SessionId, union } from "@earendil-works/pi-roam/v1";
+import { method, obj, oneOf, Server, Session, str, nul, SessionId, union } from "@earendil-works/pi-roam/v1";
 import { midi } from "./plugin.ts";
 
 export const primary = midi.preference<SessionId | null>("primary", {
@@ -33,9 +33,9 @@ export const memory = midi.remote("memory", {
   admission: obj({}),
   methods: {
     manage: method(obj({
-      action: oneOf("list", "save", "correct", "forget", "link", "import", "export", "state", "status", "restore", "review"),
-      kind: oneOf("note", "fact", "preference", "plan", "event"),
-      scope: str(), date: str(), text: str(), id: str(), revision: str(), version: str(),
+      action: oneOf("list", "save", "correct", "forget", "link", "import", "export", "state", "status", "restore", "review", "review-now", "approve", "dismiss"),
+      kind: oneOf("note", "fact", "preference", "plan", "event", "lesson"),
+      scope: str(), date: str(), text: str(), id: str(), revision: str(), version: str(), session: str(),
     }), str()),
   },
 });
@@ -45,6 +45,22 @@ export const recall = midi.remote("recall", {
   admission: obj({ session: SessionId }),
   methods: {
     resolve: method(obj({ person: str(), provider: str(), operation: str(), query: str(), turn: str() }), str()),
+  },
+});
+
+export const review = midi.remote("review", {
+  version: 1, params: {}, hostAddress: () => Server(),
+  admission: obj({ session: SessionId }),
+  methods: {
+    resolve: method(obj({ person: str(), operation: str(), data: str() }), str()),
+  },
+});
+
+export const reviewWorker = midi.remote("review-worker", {
+  version: 1, params: { session: SessionId }, hostAddress: ({ session }) => Session({ session }),
+  admission: obj({}),
+  methods: {
+    trigger: method(obj({ person: str() }), str()),
   },
 });
 
@@ -58,8 +74,15 @@ export function lastingPreference(text: string) {
   return undefined;
 }
 
+export type LearningPolicy = {
+  scopes: string[];
+  provider: string;
+  model: string;
+  save: "auto" | "review";
+  since: number;
+};
 export type Policy = {
-  learning?: { scope: string; since: number };
+  learning?: LearningPolicy;
   mode: "all" | "ask" | "disabled";
   scopes: string[];
   providers: string[];

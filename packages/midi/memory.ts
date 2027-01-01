@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { normalizeText, parseReviewOutput, checkCandidate, sanitizeTurns, sourceMap, REVIEW_KINDS, REVIEW_MAX_TURNS, type ReviewTurn } from "./review.ts";
 type Value = string | number | null;
 interface SqliteExecutor {
   run(sql: string, ...params: Value[]): Promise<void>;
@@ -14,12 +15,26 @@ interface Database extends SqliteExecutor {
   transaction<T>(body: (tx: SqliteExecutor) => Promise<T>): Promise<T>;
 }
 
-const kinds = ["fact", "event", "plan", "preference", "note", "inference"] as const;
-type Input = { kind: typeof kinds[number]; scope: string; date: string; text: string };
+const kinds = ["fact", "event", "plan", "preference", "note", "inference", "lesson"] as const;
+export type Provenance = {
+  basis?: string;
+  session?: string;
+  entry?: string;
+  recorded?: string;
+  quote?: string;
+  tool?: string;
+  topic?: string;
+  run?: string;
+};
+export type Tombstone =
+  | { kind: "value"; valueHash: string }
+  | { kind: "source"; session: string; entry: string }
+  | { kind: "topic"; scope: string; topic: string };
+type Input = { kind: typeof kinds[number]; scope: string; date: string; text: string; provenance?: Provenance };
 export type Entry = Input & { id: string; version: number; source: string; originRevision: string; revision: string; unavailable?: true };
-type Row = Omit<Entry, "text" | "unavailable"> & { body: string | null; file: string | null; linked: number };
-type Exclusion = { id: string; version: number };
-type Omitted = { id: string; kind: Input["kind"]; scope: string; date: string; source: string; version: number; revision: string };
+type Row = Omit<Entry, "text" | "unavailable" | "provenance"> & { body: string | null; file: string | null; linked: number; provenance: string | null };
+export type Exclusion = { id: string; version: number; tombstone?: Tombstone };
+type Omitted = { id: string; kind: Input["kind"]; scope: string; date: string; source: string; version: number; revision: string; provenance?: Provenance };
 type VersionRow = { id: string; version: number; revision: string };
 export type Snapshot = {
   schema: 2; kind: "memory-backup"; generation: number;
@@ -34,6 +49,49 @@ export type RestoreReport = {
   skipped: { id: string; reason: string }[];
   generation: number;
 };
+export type ReviewCandidateRow = {
+  id: string;
+  createdAt: number;
+  kind: typeof kinds[number];
+  scope: string;
+  date: string;
+  text: string;
+  quote: string;
+  basis: string;
+  sourceSession: string;
+  sourceEntry: string;
+  status: "pending" | "saved" | "dismissed" | "rejected";
+  reason?: string;
+  recordId?: string;
+  existing?: { id: string; version: number; revision: string; kind: string; scope: string; date: string; text: string };
+  provenance?: Provenance;
+};
+export type ReviewRunRow = {
+  id: string;
+  started: number;
+  finished?: number;
+  status: "running" | "completed" | "failed" | "rejected" | "cancelled" | "timeout";
+  provider: string;
+  model: string;
+  turns: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  duration: number;
+  saved: number;
+  pending: number;
+  rejected: number;
+  duplicates: number;
+  error?: string;
+};
+export type ReviewStatus = {
+  pendingCandidates: ReviewCandidateRow[];
+  recentRuns: ReviewRunRow[];
+  totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; duration: number; saved: number; pending: number; rejected: number; duplicates: number };
+  manualPending: boolean;
+  failureAt?: number;
+};
 export type EntryLookup =
   | { status: "ok"; entry: Entry }
   | { status: "empty" }
@@ -45,10 +103,52 @@ function hash(text: string) {
   return createHash("sha256").update(text).digest("hex");
 }
 
+function validProvenance(value: unknown): value is Provenance {
+  if (value === undefined) return true;
+  const item = value as Record<string, unknown> | null;
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  const fields = ["basis", "session", "entry", "recorded", "quote", "tool", "topic", "run"];
+  if (Object.keys(item).some(key => !fields.includes(key))) return false;
+  return fields.every(key => item[key] === undefined ||
+    (typeof item[key] === "string" && (item[key] as string).length <= 2000 && (key !== "recorded" || validDate(item[key]))));
+}
+
 function validate(input: Input) {
   if (!kinds.includes(input.kind) || !input.scope.trim() || !input.text.trim() ||
       !/^\d{4}-\d{2}-\d{2}$/.test(input.date) ||
-      new Date(input.date).toISOString().slice(0, 10) !== input.date) throw Error("Invalid memory");
+      new Date(input.date).toISOString().slice(0, 10) !== input.date ||
+      !validProvenance(input.provenance)) throw Error("Invalid memory");
+}
+
+function valueHash(text: string) {
+  return hash(normalizeText(text));
+}
+
+function parseProvenance(raw: unknown): Provenance | undefined {
+  if (typeof raw !== "string" || !raw) return undefined;
+  const parsed = parseJson<unknown>(raw);
+  return validProvenance(parsed) ? parsed : undefined;
+}
+
+function serializeExclusion(item: Exclusion): string | null {
+  return item.tombstone ? JSON.stringify(item.tombstone) : null;
+}
+
+function parseExclusion(row: { id: string; version: number; data?: string | null }): Exclusion {
+  const parsed = row.data ? parseJson<unknown>(row.data) : undefined;
+  const tombstone = validTombstone(parsed) ? parsed : undefined;
+  return { id: row.id, version: row.version, ...(tombstone ? { tombstone } : {}) };
+}
+
+function validTombstone(value: unknown): value is Tombstone {
+  const item = value as Record<string, unknown> | null;
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  if (item.kind === "value") return typeof item.valueHash === "string" && /^[0-9a-f]{64}$/.test(item.valueHash) && Object.keys(item).length === 2;
+  if (item.kind === "source") return typeof item.session === "string" && item.session.length > 0 && item.session.length <= 200 &&
+    typeof item.entry === "string" && item.entry.length > 0 && item.entry.length <= 200 && Object.keys(item).length === 3;
+  if (item.kind === "topic") return typeof item.scope === "string" && item.scope.length > 0 && item.scope.length <= 128 &&
+    typeof item.topic === "string" && item.topic.length > 0 && item.topic.length <= 128 && Object.keys(item).length === 3;
+  return false;
 }
 
 function piPath(path: string) {
@@ -77,8 +177,9 @@ function validDate(date: unknown): date is string {
 
 function validExclusion(value: unknown): value is Exclusion {
   const item = value as Partial<Exclusion> | null;
-  return !!item && typeof item.id === "string" && item.id.length > 0 &&
-    Number.isInteger(item.version) && (item.version as number) > 0;
+  return !!item && typeof item.id === "string" && item.id.length > 0 && item.id.length <= 200 &&
+    Number.isInteger(item.version) && (item.version as number) > 0 &&
+    (item.tombstone === undefined || validTombstone(item.tombstone));
 }
 
 function validVersionRow(value: unknown): value is VersionRow {
@@ -95,7 +196,8 @@ function validEntry(value: unknown): value is Entry {
         typeof item.scope !== "string" || !item.scope.trim() || typeof item.text !== "string" || !item.text.trim() ||
         Buffer.byteLength(item.text) > 1048576 || !validDate(item.date) ||
         typeof item.source !== "string" || typeof item.originRevision !== "string" ||
-        typeof item.revision !== "string" || hash(item.text!) !== item.revision) return false;
+        typeof item.revision !== "string" || hash(item.text!) !== item.revision ||
+        !validProvenance(item.provenance)) return false;
     validate(item as Input);
     return true;
   } catch { return false; }
@@ -125,12 +227,78 @@ function validSnapshot(value: unknown): value is Snapshot {
       return !!row && typeof row.id === "string" && !!row.id &&
         kinds.includes(row.kind as Input["kind"]) && typeof row.scope === "string" && !!row.scope.trim() &&
         validDate(row.date) && typeof row.source === "string" && !!row.source &&
-        Number.isInteger(row.version) && (row.version as number) > 0 && typeof row.revision === "string";
+        Number.isInteger(row.version) && (row.version as number) > 0 && typeof row.revision === "string" &&
+        validProvenance(row.provenance);
     });
 }
 
 function parseJson<T>(text: string): T | undefined {
   try { return JSON.parse(text) as T; } catch { return undefined; }
+}
+
+function matchesTombstone(list: readonly Exclusion[], check: { value?: string; session?: string; entry?: string; scope?: string; topic?: string }) {
+  for (const item of list) {
+    const tomb = item.tombstone;
+    if (!tomb) continue;
+    if (tomb.kind === "value" && check.value !== undefined && tomb.valueHash === valueHash(check.value)) return "withdrawn value";
+    if (tomb.kind === "source" && check.session !== undefined && check.entry !== undefined &&
+        tomb.session === check.session && tomb.entry === check.entry) return "withdrawn source";
+    if (tomb.kind === "topic" && check.scope !== undefined && check.topic !== undefined &&
+        tomb.scope === check.scope && tomb.topic === check.topic) return "withdrawn topic";
+  }
+  return undefined;
+}
+
+function preferenceTopicKey(text: string) {
+  const value = normalizeText(text);
+  if (/(concise|brief|short|简短|简洁|精炼)/u.test(value) && /(answer|repl|respond|response|回答|回复)/u.test(value)) return "concise:yes";
+  if (/(chinese|中文|汉语|普通话)/u.test(value) && /(answer|repl|respond|response|回答|回复|用)/u.test(value)) return "language:zh";
+  if (/(english|英文|英语)/u.test(value) && /(answer|repl|respond|response|回答|回复|用)/u.test(value)) return "language:en";
+  return undefined;
+}
+
+const SIMILARITY_STOPWORDS = new Set([
+  "to", "in", "on", "of", "at", "by", "for", "from", "with", "into", "onto", "over", "under",
+  "the", "and", "or", "but", "is", "are", "was", "were", "be", "been", "being", "it", "its",
+  "this", "that", "these", "those", "as", "an", "a", "do", "does", "did", "has", "have", "had",
+  "will", "would", "shall", "should", "can", "could", "may", "might", "must", "not", "no",
+  "if", "then", "than", "when", "while", "so", "also", "very", "more", "most", "some", "any",
+  "i", "me", "my", "we", "our", "you", "your", "he", "she", "they", "them", "their",
+]);
+function tokensOf(text: string) {
+  const value = normalizeText(text);
+  const words = (value.match(/[a-z0-9]{2,}/gu) ?? []).filter(word => !SIMILARITY_STOPWORDS.has(word));
+  const cjk = value.match(/[\u4e00-\u9fff]+/gu) ?? [];
+  const grams: string[] = [];
+  for (const segment of cjk) {
+    if (segment.length === 1) grams.push(segment);
+    else for (let i = 0; i < segment.length - 1; i++) grams.push(segment.slice(i, i + 2));
+  }
+  return new Set([...words, ...grams]);
+}
+
+function similarText(a: string, b: string) {
+  const left = normalizeText(a), right = normalizeText(b);
+  if (left === right) return true;
+  if (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left))) return true;
+  const x = tokensOf(a), y = tokensOf(b);
+  if (x.size === 0 || y.size === 0) return false;
+  let shared = 0;
+  for (const token of x) if (y.has(token)) shared++;
+  return shared >= 2 || shared / Math.min(x.size, y.size) >= 0.6;
+}
+
+function recordIdFor(session: string, sourceEntry: string, kind: string, scope: string, date: string, normalized: string) {
+  return hash(JSON.stringify(["review", session, sourceEntry, kind, scope, kind === "event" ? date : "", normalized]));
+}
+
+function candidateIdFor(kind: string, scope: string, date: string, normalized: string) {
+  return hash(JSON.stringify(["candidate", scope, kind, kind === "event" ? date : "", normalized]));
+}
+
+function usageValue(value: unknown, max = 10_000_000) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), max) : 0;
 }
 
 export async function openMemory(directory: string, openNodeSqliteDatabase: (path: string) => Promise<Database>) {
@@ -157,7 +325,27 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     CREATE TABLE IF NOT EXISTS excluded(id TEXT PRIMARY KEY, version INTEGER);
     CREATE TABLE IF NOT EXISTS versions(id TEXT PRIMARY KEY, version INTEGER, revision TEXT);
     CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS reviewed_turns(session TEXT, entry TEXT, at INTEGER, run TEXT, PRIMARY KEY(session, entry));
+    CREATE TABLE IF NOT EXISTS review_runs(
+      id TEXT PRIMARY KEY, started INTEGER, finished INTEGER, status TEXT, provider TEXT, model TEXT,
+      turns INTEGER, input INTEGER, output INTEGER, cacheRead INTEGER, cacheWrite INTEGER, duration INTEGER,
+      saved INTEGER, pending INTEGER, rejected INTEGER, duplicates INTEGER, error TEXT, policy TEXT, evidence TEXT,
+      session TEXT, scopes TEXT, save TEXT
+    );
+    CREATE TABLE IF NOT EXISTS candidates(
+      id TEXT PRIMARY KEY, run TEXT, created INTEGER, kind TEXT, scope TEXT, date TEXT, text TEXT,
+      quote TEXT, basis TEXT, sourceSession TEXT, sourceEntry TEXT, status TEXT, reason TEXT,
+      recordId TEXT, existing TEXT, provenance TEXT
+    );
   `);
+  const recordColumns = await db.all<{ name: string }>("PRAGMA table_info(records)");
+  if (!recordColumns.some(column => column.name === "provenance")) {
+    await db.exec("ALTER TABLE records ADD COLUMN provenance TEXT");
+  }
+  const exclusionColumns = await db.all<{ name: string }>("PRAGMA table_info(excluded)");
+  if (!exclusionColumns.some(column => column.name === "data")) {
+    await db.exec("ALTER TABLE excluded ADD COLUMN data TEXT");
+  }
 
   async function meta(tx: SqliteExecutor, key: string) {
     return (await tx.get<{ value: string }>("SELECT value FROM meta WHERE key=?", key))?.value;
@@ -189,10 +377,15 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     } catch { return undefined; }
   }
 
+  async function exclusions(tx: SqliteExecutor): Promise<Exclusion[]> {
+    const rows = await tx.all<{ id: string; version: number; data: string | null }>("SELECT id,version,data FROM excluded ORDER BY id");
+    return rows.map(parseExclusion);
+  }
+
   function stateRows(tx: SqliteExecutor, gen: number) {
     return Promise.all([
       tx.all<VersionRow>("SELECT id,version,revision FROM versions ORDER BY id"),
-      tx.all<Exclusion>("SELECT id,version FROM excluded ORDER BY id"),
+      exclusions(tx),
     ]).then(([records, excluded]) => {
       const body = { schema: 2 as const, kind: "memory-state" as const, generation: gen, records, excluded };
       return { ...body, digest: stateDigest(body) } satisfies MemoryState;
@@ -249,9 +442,10 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
   }
 
   async function current(tx: SqliteExecutor, row: Row, onChange?: () => void): Promise<Entry> {
-    const { body, file, linked, ...entry } = row;
+    const { body, file, linked, provenance, ...entry } = row;
     const text = file ? read(file) : body!;
     const revision = hash(text);
+    const parsed = parseProvenance(provenance);
     if (revision !== entry.revision) {
       entry.version++;
       entry.revision = revision;
@@ -260,26 +454,58 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       await bumpGeneration(tx);
       onChange?.();
     }
-    return { ...entry, text };
+    return { ...entry, text, ...(parsed ? { provenance: parsed } : {}) };
   }
 
-  async function insert(tx: SqliteExecutor, entry: Entry, link = false) {
+  async function insert(tx: SqliteExecutor, entry: Entry, link = false, skipValueTombstone = false) {
     validate(entry);
     const { id, version, kind, scope, date, source, originRevision, text } = entry;
     if (Buffer.byteLength(text) > 1048576 || hash(text) !== entry.revision ||
         await tx.get("SELECT id FROM excluded WHERE id=?", id)) throw Error("Invalid or withdrawn memory");
+    if (!skipValueTombstone && await tombstoned(tx, { value: text })) throw Error("Invalid or withdrawn memory");
     let file: string | null = null;
     if (link) file = source;
-    else if (kind === "preference" || kind === "note" || kind === "plan") {
+    else if (kind === "preference" || kind === "note" || kind === "plan" || kind === "lesson") {
       // A new file prevents a competing editor's changes from being overwritten.
       file = join(root, randomUUID() + ".md");
       writeFileSync(file, text, { mode: 0o600, flag: "wx", flush: true });
     }
-    await tx.run("INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-      id, version, kind, scope, date, source, originRevision, entry.revision, file ? null : text, file, Number(link));
+    await tx.run("INSERT INTO records(id,version,kind,scope,date,source,originRevision,revision,body,file,linked,provenance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+      id, version, kind, scope, date, source, originRevision, entry.revision, file ? null : text, file, Number(link),
+      entry.provenance ? JSON.stringify(entry.provenance) : null);
     await setVersion(tx, id, version, entry.revision);
     return entry;
   }
+
+  async function addTombstone(tx: SqliteExecutor, tombstone: Tombstone) {
+    const id = "tombstone:" + hash(JSON.stringify(tombstone));
+    await tx.run("INSERT INTO excluded(id,version,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET version=max(version,excluded.version)",
+      id, 1, JSON.stringify(tombstone));
+  }
+
+  async function tombstoned(tx: SqliteExecutor, check: { value?: string; session?: string; entry?: string; scope?: string; topic?: string }) {
+    for (const item of await exclusions(tx)) {
+      const tomb = item.tombstone;
+      if (!tomb) continue;
+      if (tomb.kind === "value" && check.value !== undefined && tomb.valueHash === valueHash(check.value)) return "withdrawn value";
+      if (tomb.kind === "source" && check.session !== undefined && check.entry !== undefined &&
+          tomb.session === check.session && tomb.entry === check.entry) return "withdrawn source";
+      if (tomb.kind === "topic" && check.scope !== undefined && check.topic !== undefined &&
+          tomb.scope === check.scope && tomb.topic === check.topic) return "withdrawn topic";
+    }
+    return undefined;
+  }
+
+  async function tombstoneRecord(tx: SqliteExecutor, entry: Entry) {
+    await addTombstone(tx, { kind: "value", valueHash: valueHash(entry.text) });
+    if (entry.provenance?.session && entry.provenance.entry) {
+      await addTombstone(tx, { kind: "source", session: entry.provenance.session, entry: entry.provenance.entry });
+    }
+    if (entry.provenance?.topic) {
+      await addTombstone(tx, { kind: "topic", scope: entry.scope, topic: entry.provenance.topic });
+    }
+  }
+
 
   async function migrate() {
     await db.transaction(async tx => {
@@ -299,6 +525,71 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
   }
   await migrate();
 
+  function clearReviewTx(tx: SqliteExecutor) {
+    return Promise.all([
+      tx.run("DELETE FROM reviewed_turns"),
+      tx.run("DELETE FROM review_runs"),
+      tx.run("DELETE FROM candidates"),
+      tx.run("DELETE FROM meta WHERE key LIKE 'review-%'"),
+    ]);
+  }
+
+  function candidateFromRow(row: Record<string, unknown>): ReviewCandidateRow {
+    const existing = row.existing ? parseJson<ReviewCandidateRow["existing"]>(String(row.existing)) : undefined;
+    const provenance = parseProvenance(row.provenance);
+    return {
+      id: String(row.id), createdAt: Number(row.created), kind: String(row.kind) as ReviewCandidateRow["kind"],
+      scope: String(row.scope), date: String(row.date), text: String(row.text), quote: String(row.quote),
+      basis: String(row.basis), sourceSession: String(row.sourceSession), sourceEntry: String(row.sourceEntry),
+      status: String(row.status) as ReviewCandidateRow["status"],
+      ...(row.reason ? { reason: String(row.reason) } : {}),
+      ...(row.recordId ? { recordId: String(row.recordId) } : {}),
+      ...(existing ? { existing } : {}),
+      ...(provenance ? { provenance } : {}),
+    };
+  }
+
+  function runFromRow(row: Record<string, unknown>): ReviewRunRow {
+    return {
+      id: String(row.id), started: Number(row.started),
+      ...(row.finished !== null && row.finished !== undefined ? { finished: Number(row.finished) } : {}),
+      status: String(row.status) as ReviewRunRow["status"], provider: String(row.provider), model: String(row.model),
+      turns: Number(row.turns), input: Number(row.input), output: Number(row.output),
+      cacheRead: Number(row.cacheRead), cacheWrite: Number(row.cacheWrite), duration: Number(row.duration),
+      saved: Number(row.saved), pending: Number(row.pending), rejected: Number(row.rejected), duplicates: Number(row.duplicates),
+      ...(row.error ? { error: String(row.error) } : {}),
+    };
+  }
+
+  async function reviewManualValue(tx: SqliteExecutor) {
+    const raw = await meta(tx, "review-manual");
+    const value = Number(raw ?? "0");
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  }
+
+  async function reviewFailureValue(tx: SqliteExecutor) {
+    const raw = await meta(tx, "review-failure");
+    if (!raw) return undefined;
+    const parsed = parseJson<{ at?: number; code?: string }>(raw);
+    return parsed && Number.isSafeInteger(parsed.at) && (parsed.at as number) > 0 ? parsed as { at: number; code?: string } : undefined;
+  }
+
+  function activeExisting(rows: Row[]) {
+    return rows.flatMap(row => {
+      if (row.kind === "inference") return [];
+      let textValue = row.body ?? "";
+      if (row.file) {
+        try { textValue = read(row.file); } catch { return []; }
+      }
+      return [{ id: row.id, version: row.version, revision: row.revision, kind: row.kind, scope: row.scope, date: row.date, text: textValue }];
+    });
+  }
+
+  async function reviewRows(tx: SqliteExecutor, scopes: readonly string[]) {
+    const raw = await tx.all<Row>("SELECT * FROM records WHERE scope IN (SELECT value FROM json_each(?)) ORDER BY date DESC,id", JSON.stringify([...scopes]));
+    return activeExisting(raw);
+  }
+
   const store = {
     close: () => db.close(),
     verify,
@@ -313,15 +604,21 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       if (!check.ok) throw Error(check.problem);
       return stored;
     },
-    async learn(input: Input, topic: string, source: string, expected: string, allowed: () => boolean) {
+    async learn(input: Input, topic: string, source: string, expected: string, allowed: () => boolean, provenance?: Provenance) {
       const id = hash(JSON.stringify(["preference", input.scope, topic]));
       const saved = await db.transaction(async tx => {
         if (!allowed() || await meta(tx, "owner-policy") !== expected ||
             await tx.get("SELECT id FROM versions WHERE id=?", id) ||
             await tx.get("SELECT id FROM excluded WHERE id=?", id) ||
-            await tx.get("SELECT id FROM records WHERE scope=? AND kind='preference' AND source NOT LIKE 'conversation:%'", input.scope)) return false;
+            await tombstoned(tx, { value: input.text, scope: input.scope, topic }) ||
+            await tx.get("SELECT id FROM records WHERE scope=? AND kind='preference' AND source NOT LIKE 'conversation:%'", input.scope) ||
+            await tx.get("SELECT id FROM records WHERE scope=? AND kind='preference' AND revision=?", input.scope, hash(input.text))) return false;
+        for (const row of await tx.all<Row>("SELECT * FROM records WHERE scope=? AND kind='preference'", input.scope)) {
+          if (parseProvenance(row.provenance)?.topic === topic) return false;
+        }
         const revision = hash(input.text);
-        await insert(tx, { ...input, id, source, version: 1, revision, originRevision: revision });
+        const recordProvenance: Provenance = { ...(provenance ?? {}), basis: "preference", topic };
+        await insert(tx, { ...input, provenance: recordProvenance, id, source, version: 1, revision, originRevision: revision });
         await bumpGeneration(tx);
         if (!allowed()) throw Error("Learning permission changed");
         return true;
@@ -331,8 +628,9 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     },
     async remember(input: Input) {
       const entry = await db.transaction(async tx => {
-        const result = await insert(tx, { ...input, id: randomUUID(), version: 1,
-          source: "owner", originRevision: hash(input.text), revision: hash(input.text) });
+        const now = new Date().toISOString().slice(0, 10);
+        const result = await insert(tx, { ...input, provenance: { basis: "owner", recorded: now, ...(input.provenance ?? {}) },
+          id: randomUUID(), version: 1, source: "owner", originRevision: hash(input.text), revision: hash(input.text) }, false, true);
         await bumpGeneration(tx);
         return result;
       });
@@ -345,8 +643,9 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         if (piPath(source)) throw Error("Choose a source outside .pi");
         if (await tx.get("SELECT id FROM records WHERE source=?", source)) throw Error("Source already in memory");
         const text = read(source);
-        const entry = await insert(tx, { ...input, text, id: randomUUID(), version: 1, source,
-          originRevision: hash(text), revision: hash(text) }, mode === "link");
+        const now = new Date().toISOString().slice(0, 10);
+        const entry = await insert(tx, { ...input, provenance: { basis: "owner", recorded: now, ...(input.provenance ?? {}) },
+          text, id: randomUUID(), version: 1, source, originRevision: hash(text), revision: hash(text) }, mode === "link", true);
         await bumpGeneration(tx);
         return entry;
       });
@@ -361,8 +660,9 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           try { result.push(await current(tx, row, () => { dirty = true; })); }
           catch (error) {
             if (!row.linked) throw error;
-            const { file, body, linked, ...entry } = row;
-            result.push({ ...entry, text: "", unavailable: true });
+            const { file, body, linked, provenance, ...entry } = row;
+            const parsed = parseProvenance(provenance);
+            result.push({ ...entry, text: "", unavailable: true, ...(parsed ? { provenance: parsed } : {}) });
           }
         }
         return result;
@@ -433,7 +733,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           throw Error("Memory changed");
         }
         await tx.run("DELETE FROM records WHERE id=?", live.id);
-        const entry = await insert(tx, { ...live, text, revision: hash(text), version: live.version + 1 });
+        await tombstoneRecord(tx, live);
+        const entry = await insert(tx, { ...live, text, revision: hash(text), version: live.version + 1 }, false, true);
         await bumpGeneration(tx);
         return entry;
       });
@@ -441,12 +742,14 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       return result;
     },
     async forget(expected: Entry) {
+      const existing = (await store.list()).find(item => item.id === expected.id && item.version === expected.version && item.revision === expected.revision);
       await db.transaction(async tx => {
         if (!await tx.runCounted("DELETE FROM records WHERE id=? AND version=?", expected.id, expected.version)) {
           throw Error("Memory changed");
         }
-        await tx.run("INSERT INTO excluded VALUES(?,?) ON CONFLICT(id) DO UPDATE SET version=max(version,excluded.version)",
+        await tx.run("INSERT INTO excluded(id,version) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET version=max(version,excluded.version)",
           expected.id, expected.version + 1);
+        if (existing) await tombstoneRecord(tx, existing);
         await bumpGeneration(tx);
       });
       await syncState();
@@ -457,16 +760,16 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         const records: Entry[] = [], omitted: Omitted[] = [];
         for (const row of await tx.all<Row>("SELECT * FROM records ORDER BY date DESC,id")) {
           if (row.linked) {
+            const provenance = parseProvenance(row.provenance);
             omitted.push({ id: row.id, kind: row.kind, scope: row.scope, date: row.date, source: row.source,
-              version: row.version, revision: row.revision });
+              version: row.version, revision: row.revision, ...(provenance ? { provenance } : {}) });
           } else {
-            const { file, body, linked, ...rest } = row;
             const entry = await current(tx, row, () => { dirty = true; });
             records.push(entry);
           }
         }
         return { schema: 2 as const, kind: "memory-backup" as const, generation: await generation(tx),
-          records, omitted, excluded: await tx.all<Exclusion>("SELECT id,version FROM excluded ORDER BY id") };
+          records, omitted, excluded: await exclusions(tx) };
       });
       if (dirty) await syncState();
       return snapshot;
@@ -493,9 +796,12 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       if (trusted.generation < snapshot.generation) {
         return await block("Restore blocked: the latest memory state is older than the backup. Review the records and provide a state exported after the latest change.");
       }
-      const mergedExcluded = new Map<string, number>();
+      const mergedExcluded = new Map<string, Exclusion>();
       for (const item of [...trusted.excluded, ...snapshot.excluded]) {
-        mergedExcluded.set(item.id, Math.max(mergedExcluded.get(item.id) ?? 0, item.version));
+        const known = mergedExcluded.get(item.id);
+        if (!known || item.version > known.version || (item.version === known.version && item.tombstone && !known.tombstone)) {
+          mergedExcluded.set(item.id, item);
+        }
       }
       const latestVersions = new Map(trusted.records.map(row => [row.id, row]));
       const report: RestoreReport = { restored: [], skipped: [], generation: Math.max(trusted.generation, snapshot.generation) };
@@ -507,8 +813,9 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           if ((used?.count ?? 0) + (known?.count ?? 0) + (excluded?.count ?? 0) > 0) {
             throw Error("Restore requires an empty memory collection");
           }
-          for (const item of mergedExcluded) {
-            await tx.run("INSERT INTO excluded VALUES(?,?) ON CONFLICT(id) DO UPDATE SET version=max(version,excluded.version)", item[0], item[1]);
+          for (const item of mergedExcluded.values()) {
+            await tx.run("INSERT INTO excluded(id,version,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET version=max(version,excluded.version), data=coalesce(excluded.data, excluded.data)",
+              item.id, item.version, serializeExclusion(item));
           }
           for (const row of trusted.records) {
             await tx.run("INSERT INTO versions VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, revision=excluded.revision",
@@ -525,7 +832,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
               continue;
             }
             try {
-              await insert(tx, entry);
+              await insert(tx, entry, false, true);
               report.restored.push(entry.id);
             } catch (error) {
               report.skipped.push({ id: entry.id, reason: (error as Error).message });
@@ -536,13 +843,15 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
               report.skipped.push({ id: item.id, reason: mergedExcluded.has(item.id) ? "withdrawn" : "superseded or unavailable source" });
               continue;
             }
-            await tx.run("INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-              item.id, item.version, item.kind, item.scope, item.date, item.source, "", item.revision, null, item.source, 1);
+            await tx.run("INSERT INTO records(id,version,kind,scope,date,source,originRevision,revision,body,file,linked,provenance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+              item.id, item.version, item.kind, item.scope, item.date, item.source, "", item.revision, null, item.source, 1,
+              item.provenance ? JSON.stringify(item.provenance) : null);
             await setVersion(tx, item.id, item.version, item.revision);
             report.restored.push(item.id);
           }
           await setMeta(tx, "generation", String(report.generation));
           await tx.run("DELETE FROM meta WHERE key='blocked'");
+          await clearReviewTx(tx);
         });
       } catch (error) {
         if ((error as Error).message === "Restore requires an empty memory collection") throw error;
@@ -550,6 +859,305 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       }
       await syncState();
       return report;
+    },
+    async reviewManual(value?: number | null) {
+      if (value === null) await db.run("DELETE FROM meta WHERE key='review-manual'");
+      else if (value !== undefined) await setMeta(db, "review-manual", String(value));
+      const current = await reviewManualValue(db);
+      return current;
+    },
+    async reviewStatus(): Promise<ReviewStatus> {
+      return db.transaction(async tx => {
+        const candidateRows = await tx.all<Record<string, unknown>>(
+          "SELECT id,created,kind,scope,date,text,quote,basis,sourceSession,sourceEntry,status,reason,recordId,existing,provenance FROM candidates WHERE status='pending' ORDER BY created DESC,id LIMIT 20");
+        const runRows = await tx.all<Record<string, unknown>>("SELECT * FROM review_runs ORDER BY started DESC,id LIMIT 10");
+        const totalRow = await tx.get<Record<string, unknown>>(
+          "SELECT COUNT(*) AS runs, COALESCE(SUM(input),0) AS input, COALESCE(SUM(output),0) AS output, COALESCE(SUM(cacheRead),0) AS cacheRead, COALESCE(SUM(cacheWrite),0) AS cacheWrite, COALESCE(SUM(duration),0) AS duration, COALESCE(SUM(saved),0) AS saved, COALESCE(SUM(pending),0) AS pending, COALESCE(SUM(rejected),0) AS rejected, COALESCE(SUM(duplicates),0) AS duplicates FROM review_runs");
+        const manual = await reviewManualValue(tx);
+        const failure = await reviewFailureValue(tx);
+        return {
+          pendingCandidates: candidateRows.map(candidateFromRow),
+          recentRuns: runRows.map(runFromRow),
+          totals: {
+            runs: Number(totalRow?.runs ?? 0), input: Number(totalRow?.input ?? 0), output: Number(totalRow?.output ?? 0),
+            cacheRead: Number(totalRow?.cacheRead ?? 0), cacheWrite: Number(totalRow?.cacheWrite ?? 0),
+            duration: Number(totalRow?.duration ?? 0), saved: Number(totalRow?.saved ?? 0),
+            pending: Number(totalRow?.pending ?? 0), rejected: Number(totalRow?.rejected ?? 0), duplicates: Number(totalRow?.duplicates ?? 0),
+          },
+          manualPending: manual !== undefined,
+          ...(failure ? { failureAt: failure.at } : {}),
+        };
+      });
+    },
+    async reviewOffer(input: { session: string; since: number; turns: unknown; batch: number; cooldownMs: number; leaseMs: number; now: number }) {
+      return db.transaction(async tx => {
+        const manual = await reviewManualValue(tx);
+        const running = await tx.all<{ id: string; started: number }>("SELECT id,started FROM review_runs WHERE status='running'");
+        if (running.some(row => Number(row.started) + input.leaseMs > input.now)) {
+          return { due: false, active: true, cooldown: false, unreviewed: 0, manual: manual !== undefined, reason: "active" };
+        }
+        const reviewed = new Set((await tx.all<{ entry: string }>("SELECT entry FROM reviewed_turns WHERE session=?", input.session)).map(row => row.entry));
+        const failure = await reviewFailureValue(tx);
+        const cooldown = manual === undefined && !!failure && input.now - failure.at < input.cooldownMs;
+        const turns = [...new Map(sanitizeTurns(input.turns)
+          .filter(turn => turn.at > input.since && turn.at <= input.now && !reviewed.has(turn.inputEntry))
+          .map(turn => [turn.inputEntry, turn] as const)).values()];
+        const due = manual !== undefined || turns.length >= input.batch || turns.some(turn => turn.signal);
+        return {
+          due: due && !cooldown, active: false, cooldown, unreviewed: turns.length, manual: manual !== undefined,
+          reason: due ? (manual !== undefined ? "manual" : turns.length >= input.batch ? "batch" : "signal") : "not_due",
+        };
+      });
+    },
+    async reviewClaim(input: {
+      session: string; policyDigest: string; provider: string; model: string; scopes: string[]; save: "auto" | "review";
+      since: number; turns: unknown; batch: number; cooldownMs: number; leaseMs: number; now: number;
+    }) {
+      return db.transaction(async tx => {
+        const old = await tx.all<{ id: string; started: number }>("SELECT id,started FROM review_runs WHERE status='running'");
+        if (old.some(row => Number(row.started) + input.leaseMs > input.now)) return { reason: "active" } as const;
+        for (const row of old) {
+          await tx.run("UPDATE review_runs SET status='failed', finished=?, error='lease_expired' WHERE id=? AND status='running'", input.now, row.id);
+        }
+        const manual = await reviewManualValue(tx);
+        const failure = await reviewFailureValue(tx);
+        if (manual === undefined && failure && input.now - failure.at < input.cooldownMs) return { reason: "cooldown" } as const;
+        const reviewed = new Set((await tx.all<{ entry: string }>("SELECT entry FROM reviewed_turns WHERE session=?", input.session)).map(row => row.entry));
+        const turns = [...new Map(sanitizeTurns(input.turns)
+          .filter(turn => turn.at > input.since && turn.at <= input.now && !reviewed.has(turn.inputEntry))
+          .map(turn => [turn.inputEntry, turn] as const)).values()].sort((a, b) => a.at - b.at).slice(0, REVIEW_MAX_TURNS);
+        if (turns.length === 0) {
+          if (manual !== undefined) await tx.run("DELETE FROM meta WHERE key='review-manual'");
+          return { reason: "no_turns" } as const;
+        }
+        if (manual === undefined && turns.length < input.batch && !turns.some(turn => turn.signal)) {
+          return { reason: "not_due", unreviewed: turns.length } as const;
+        }
+        const existing = await reviewRows(tx, input.scopes);
+        const runId = randomUUID();
+        await tx.run("INSERT INTO review_runs(id,started,finished,status,provider,model,turns,input,output,cacheRead,cacheWrite,duration,saved,pending,rejected,duplicates,error,policy,evidence,session,scopes,save) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          runId, input.now, null, "running", input.provider, input.model, turns.length,
+          0, 0, 0, 0, 0, 0, 0, 0, 0, null, input.policyDigest, JSON.stringify(turns),
+          input.session, JSON.stringify(input.scopes), input.save);
+        if (manual !== undefined) await tx.run("DELETE FROM meta WHERE key='review-manual'");
+        const run: ReviewRunRow = {
+          id: runId, started: input.now, status: "running", provider: input.provider, model: input.model,
+          turns: turns.length, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, duration: 0,
+          saved: 0, pending: 0, rejected: 0, duplicates: 0,
+        };
+        return { run, turns, existing: existing.slice(0, 30).map(row => ({ kind: row.kind, scope: row.scope, date: row.date, text: row.text.slice(0, 200) })) } as const;
+      });
+    },
+    async reviewCommit(input: {
+      runId: string; policyDigest: string; allowed: boolean; status: "ok" | "error" | "cancelled" | "timeout";
+      errorCode?: string; rawOutput?: string; usage?: { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown };
+      durationMs?: unknown; now: number;
+    }) {
+      const outcome = await db.transaction(async tx => {
+        const row = await tx.get<Record<string, unknown>>("SELECT * FROM review_runs WHERE id=?", input.runId);
+        if (!row) throw Error("Unknown review run");
+        if (String(row.status) !== "running") {
+          return { status: String(row.status), duplicate: true, saved: Number(row.saved), pending: Number(row.pending),
+            rejected: Number(row.rejected), duplicates: Number(row.duplicates) } as const;
+        }
+        const usage = {
+          input: usageValue(input.usage?.input), output: usageValue(input.usage?.output),
+          cacheRead: usageValue(input.usage?.cacheRead), cacheWrite: usageValue(input.usage?.cacheWrite),
+        };
+        const duration = usageValue(input.durationMs, 3_600_000);
+        if (row.policy !== input.policyDigest || !input.allowed) {
+          await tx.run("UPDATE review_runs SET status='rejected', finished=?, error='revoked', input=?, output=?, cacheRead=?, cacheWrite=?, duration=? WHERE id=?",
+            input.now, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, input.runId);
+          return { status: "rejected", error: "revoked" } as const;
+        }
+        if (input.status !== "ok") {
+          const stored = input.status === "cancelled" ? "cancelled" : input.status === "timeout" ? "timeout" : "failed";
+          const error = String(input.errorCode || input.status).slice(0, 80);
+          await tx.run("UPDATE review_runs SET status=?, finished=?, error=?, input=?, output=?, cacheRead=?, cacheWrite=?, duration=? WHERE id=?",
+            stored, input.now, error, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, input.runId);
+          if (stored !== "cancelled") await setMeta(tx, "review-failure", JSON.stringify({ at: input.now, code: error }));
+          return { status: stored, error } as const;
+        }
+        const parsed = parseReviewOutput(input.rawOutput ?? "");
+        if (!parsed.ok) {
+          await tx.run("UPDATE review_runs SET status='failed', finished=?, error=?, input=?, output=?, cacheRead=?, cacheWrite=?, duration=? WHERE id=?",
+            input.now, parsed.error, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, input.runId);
+          await setMeta(tx, "review-failure", JSON.stringify({ at: input.now, code: parsed.error }));
+          return { status: "failed", error: parsed.error } as const;
+        }
+        const session = String(row.session);
+        const scopes = parseJson<string[]>(String(row.scopes)) ?? [];
+        const save = String(row.save) === "auto" ? "auto" : "review";
+        const evidence = parseJson<ReviewTurn[]>(String(row.evidence));
+        if (!Array.isArray(evidence) || evidence.length === 0) {
+          await tx.run("UPDATE review_runs SET status='failed', finished=?, error='missing_evidence', input=?, output=?, cacheRead=?, cacheWrite=?, duration=? WHERE id=?",
+            input.now, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, input.runId);
+          await setMeta(tx, "review-failure", JSON.stringify({ at: input.now, code: "missing_evidence" }));
+          return { status: "failed", error: "missing_evidence" } as const;
+        }
+        const sources = sourceMap(evidence);
+        const excluded = await exclusions(tx);
+        const excludedIds = new Set(excluded.map(item => item.id));
+        const existing = await reviewRows(tx, scopes);
+        const today = new Date(input.now).toISOString().slice(0, 10);
+        let saved = 0, pending = 0, rejected = 0, duplicates = 0;
+        for (const candidate of parsed.candidates) {
+          const check = checkCandidate(candidate, evidence, scopes, sources.get(candidate.sourceEntry));
+          if (!check.ok) { rejected++; continue; }
+          const normalized = normalizeText(candidate.text);
+          const candidateId = candidateIdFor(candidate.kind, candidate.scope, candidate.date, normalized);
+          const recordId = recordIdFor(session, candidate.sourceEntry, candidate.kind, candidate.scope, candidate.date, normalized);
+          if (excludedIds.has(recordId) || matchesTombstone(excluded, { value: candidate.text }) ||
+              matchesTombstone(excluded, { session, entry: candidate.sourceEntry })) {
+            rejected++; continue;
+          }
+          const knownCandidate = await tx.get<{ status: string }>("SELECT status FROM candidates WHERE id=?", candidateId);
+          if (knownCandidate) {
+            if (knownCandidate.status === "dismissed" || knownCandidate.status === "rejected") rejected++;
+            else duplicates++;
+            continue;
+          }
+          const topicKey = candidate.kind === "preference" ? preferenceTopicKey(candidate.text) : undefined;
+          const topicName = topicKey === "concise:yes" ? "concise" : topicKey === "language:zh" ? "chinese" : topicKey === "language:en" ? "english" : undefined;
+          let duplicate = false;
+          let conflict: (typeof existing)[number] | undefined;
+          for (const record of existing) {
+            if (record.scope !== candidate.scope || record.kind !== candidate.kind) continue;
+            const recordNormalized = normalizeText(record.text);
+            if (candidate.kind === "event") {
+              if (record.date === candidate.date && recordNormalized === normalized) { duplicate = true; break; }
+              if (record.date === candidate.date && similarText(record.text, candidate.text)) { conflict = record; break; }
+              continue;
+            }
+            if (recordNormalized === normalized) { duplicate = true; break; }
+            if (candidate.kind === "preference") {
+              const recordTopic = preferenceTopicKey(record.text);
+              if (topicKey && recordTopic && topicKey.split(":")[0] === recordTopic.split(":")[0]) {
+                if (topicKey === recordTopic) duplicate = true;
+                else conflict = record;
+                break;
+              }
+            }
+            if (similarText(record.text, candidate.text)) { conflict = record; break; }
+          }
+          if (duplicate) { duplicates++; continue; }
+          const provenance: Provenance = {
+            basis: candidate.basis, session, entry: candidate.sourceEntry, recorded: today, quote: candidate.quote,
+            run: input.runId,
+            ...(check.source.type === "tool" && check.source.toolName ? { tool: check.source.toolName } : {}),
+            ...(topicName ? { topic: topicName } : {}),
+          };
+          const existingSnapshot = conflict
+            ? { id: conflict.id, version: conflict.version, revision: conflict.revision, kind: conflict.kind, scope: conflict.scope, date: conflict.date, text: conflict.text }
+            : undefined;
+          if (!conflict && !check.pendingReason && save === "auto" && (candidate.kind === "preference" || candidate.kind === "lesson") && check.evidenced) {
+            try {
+              await insert(tx, {
+                id: recordId, version: 1, kind: candidate.kind, scope: candidate.scope, date: candidate.date, text: candidate.text,
+                source: `conversation:${session}:${candidate.sourceEntry}`, originRevision: hash(candidate.text),
+                revision: hash(candidate.text), provenance,
+              });
+              await tx.run("INSERT INTO candidates(id,run,created,kind,scope,date,text,quote,basis,sourceSession,sourceEntry,status,reason,recordId,existing,provenance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                candidateId, input.runId, input.now, candidate.kind, candidate.scope, candidate.date, candidate.text,
+                candidate.quote, candidate.basis, session, candidate.sourceEntry, "saved", "auto", recordId, null, JSON.stringify(provenance));
+              await bumpGeneration(tx);
+              saved++;
+              continue;
+            } catch {
+              rejected++; continue;
+            }
+          }
+          const reason = conflict ? "conflict" : check.pendingReason ?? "manual_review";
+          await tx.run("INSERT INTO candidates(id,run,created,kind,scope,date,text,quote,basis,sourceSession,sourceEntry,status,reason,recordId,existing,provenance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            candidateId, input.runId, input.now, candidate.kind, candidate.scope, candidate.date, candidate.text,
+            candidate.quote, candidate.basis, session, candidate.sourceEntry, "pending", reason, null,
+            existingSnapshot ? JSON.stringify(existingSnapshot) : null, JSON.stringify(provenance));
+          pending++;
+        }
+        await tx.run("UPDATE review_runs SET status='completed', finished=?, input=?, output=?, cacheRead=?, cacheWrite=?, duration=?, saved=?, pending=?, rejected=?, duplicates=? WHERE id=?",
+          input.now, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, saved, pending, rejected, duplicates, input.runId);
+        for (const turn of evidence) {
+          await tx.run("INSERT OR IGNORE INTO reviewed_turns(session,entry,at,run) VALUES(?,?,?,?)", session, turn.inputEntry, turn.at, input.runId);
+        }
+        await tx.run("DELETE FROM meta WHERE key='review-failure'");
+        return { status: "completed", saved, pending, rejected, duplicates } as const;
+      });
+      if (outcome.status === "completed") await syncState();
+      return outcome;
+    },
+    async approveCandidate(id: string) {
+      const result = await db.transaction(async tx => {
+        const row = await tx.get<Record<string, unknown>>("SELECT * FROM candidates WHERE id=?", id);
+        if (!row || String(row.status) !== "pending") throw Error("Candidate is not pending");
+        const candidate = candidateFromRow(row);
+        const excluded = await exclusions(tx);
+        if (matchesTombstone(excluded, { value: candidate.text }) ||
+            matchesTombstone(excluded, { session: candidate.sourceSession, entry: candidate.sourceEntry })) {
+          throw Error("This candidate was withdrawn and cannot be restored from old conversation evidence.");
+        }
+        const normalized = normalizeText(candidate.text);
+        const recordId = recordIdFor(candidate.sourceSession, candidate.sourceEntry, candidate.kind, candidate.scope, candidate.date, normalized);
+        if (excluded.some(item => item.id === recordId)) throw Error("This candidate was withdrawn.");
+        if (!REVIEW_KINDS.includes(candidate.kind as typeof REVIEW_KINDS[number]) ||
+            !validDate(candidate.date) || !candidate.text.trim() || !candidate.scope.trim()) {
+          throw Error("Invalid candidate");
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        const provenance: Provenance = {
+          ...(candidate.provenance ?? {}), basis: candidate.basis, session: candidate.sourceSession,
+          entry: candidate.sourceEntry, recorded: today, quote: candidate.quote,
+        };
+        const existingView = await reviewRows(tx, [candidate.scope]);
+        for (const record of existingView) {
+          if (record.kind !== candidate.kind || record.scope !== candidate.scope) continue;
+          if (normalizeText(record.text) === normalized && (candidate.kind !== "event" || record.date === candidate.date)) {
+            await tx.run("UPDATE candidates SET status='saved', recordId=?, reason='duplicate' WHERE id=?", record.id, id);
+            return { status: "saved", recordId: record.id, duplicate: true } as const;
+          }
+        }
+        if (candidate.existing) {
+          const liveRow = await tx.get<Row>("SELECT * FROM records WHERE id=?", candidate.existing.id);
+          if (!liveRow) throw Error("Memory changed; refresh candidates and review again.");
+          let live: Entry;
+          try { live = await current(tx, liveRow); }
+          catch { throw Error("Source unavailable; refresh candidates and review again."); }
+          if (live.version !== candidate.existing.version || live.revision !== candidate.existing.revision) {
+            throw Error("Memory changed; refresh candidates and review again.");
+          }
+          await tx.run("DELETE FROM records WHERE id=?", live.id);
+          await tombstoneRecord(tx, live);
+          const corrected = await insert(tx, {
+            ...live, text: candidate.text, revision: hash(candidate.text), version: live.version + 1, provenance,
+          }, false, true);
+          await bumpGeneration(tx);
+          await tx.run("UPDATE candidates SET status='saved', recordId=?, reason='approved_correction' WHERE id=?", corrected.id, id);
+          return { status: "saved", recordId: corrected.id, corrected: true } as const;
+        }
+        const created = await insert(tx, {
+          id: recordId, version: 1, kind: candidate.kind, scope: candidate.scope, date: candidate.date, text: candidate.text,
+          source: `conversation:${candidate.sourceSession}:${candidate.sourceEntry}`, originRevision: hash(candidate.text),
+          revision: hash(candidate.text), provenance,
+        });
+        await bumpGeneration(tx);
+        await tx.run("UPDATE candidates SET status='saved', recordId=?, reason='approved' WHERE id=?", created.id, id);
+        return { status: "saved", recordId: created.id } as const;
+      });
+      await syncState();
+      return result;
+    },
+    async dismissCandidate(id: string) {
+      await db.transaction(async tx => {
+        const row = await tx.get<Record<string, unknown>>("SELECT * FROM candidates WHERE id=?", id);
+        if (!row || String(row.status) !== "pending") throw Error("Candidate is not pending");
+        const candidate = candidateFromRow(row);
+        await tx.run("UPDATE candidates SET status='dismissed', reason='owner' WHERE id=?", id);
+        await addTombstone(tx, { kind: "value", valueHash: valueHash(candidate.text) });
+        await bumpGeneration(tx);
+      });
+      await syncState();
+    },
+    async clearReview() {
+      await db.transaction(tx => clearReviewTx(tx));
     },
     /** Explicit owner review after inspecting the records; clears a blocked review state and trusts the visible records. */
     async confirmReview(): Promise<MemoryState> {

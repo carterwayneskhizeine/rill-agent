@@ -1,6 +1,7 @@
 import { IconButton, Tooltip } from "@earendil-works/elanor-react";
-import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { defineFacet, sessionOf } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useHeld, useLinks } from "@earendil-works/pi-roam/v1/web";
+import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -10,12 +11,26 @@ import { type Policy, type Grant, memory, permissions, primary } from "./contrac
 import { midi } from "./plugin.ts";
 import { logo } from "./logo.ts";
 
-type Kind = "note" | "fact" | "plan" | "event" | "preference";
-type Operation = "list" | "save" | "correct" | "forget" | "link" | "import" | "export" | "state" | "status" | "restore" | "review";
-type StatusReport = { verification: { ok: boolean; problem?: string }; state?: { generation: number; records: unknown[]; excluded: unknown[] } };
+type Kind = "note" | "fact" | "plan" | "event" | "preference" | "lesson";
+type Operation = "list" | "save" | "correct" | "forget" | "link" | "import" | "export" | "state" | "status" | "restore" | "review" | "review-now" | "approve" | "dismiss";
+type ReviewCandidate = {
+  id: string; createdAt: number; kind: string; scope: string; date: string; text: string; quote: string;
+  basis: string; sourceSession: string; sourceEntry: string; status: string; reason?: string;
+  existing?: { id: string; version: number; revision: string; text: string };
+};
+type ReviewRun = {
+  id: string; started: number; finished?: number; status: string; provider: string; model: string; turns: number;
+  input: number; output: number; cacheRead: number; cacheWrite: number; duration: number;
+  saved: number; pending: number; rejected: number; duplicates: number; error?: string;
+};
+type ReviewReport = {
+  pendingCandidates: ReviewCandidate[]; recentRuns: ReviewRun[]; manualPending: boolean; failureAt?: number;
+  totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; duration: number; saved: number; pending: number; rejected: number; duplicates: number };
+};
+type StatusReport = { verification: { ok: boolean; problem?: string }; state?: { generation: number; records: unknown[]; excluded: { id: string }[] }; review?: ReviewReport };
 type RestoreReport = { restored: string[]; skipped: { id: string; reason: string }[]; generation: number };
 
-function MemoryPanel() {
+function MemoryPanel({ session }: { session?: string }) {
   const hold = useHeld(memory, {}, []);
   const access = useHeld(permissions, {}, []);
   const [policy, setPolicy] = useState<(Policy & { observed: string[] }) | null>(null);
@@ -52,7 +67,7 @@ function MemoryPanel() {
       }
       if (access.kind === "ready") setGrants(JSON.parse(await access.held.plain.access({ action: "list", key: "", scope: "", id: "", revision: "" }, ctx)));
       const ref = hold.held.plain;
-      const base = { kind, scope, date, text, id: entry?.id ?? "", revision: entry?.revision ?? "", version: String(entry?.version ?? 0) };
+      const base = { kind, scope, date, text, id: entry?.id ?? "", revision: entry?.revision ?? "", version: String(entry?.version ?? 0), session: session ?? "" };
       if (operation === "status") {
         setStatus(JSON.parse(await ref.manage({ ...base, action: "status" }, ctx)) as StatusReport);
         return;
@@ -100,6 +115,19 @@ function MemoryPanel() {
     });
   }
   const run = (operation: Operation, entry?: Entry) => refresh(operation, entry);
+  function reviewAction(operation: "review-now" | "approve" | "dismiss", id = "") {
+    if (hold.kind !== "ready" || access.kind !== "ready") return;
+    action.run(async ctx => {
+      const ref = hold.held.plain;
+      const base = { kind, scope, date, text, id, revision: "", version: "0", session: session ?? "" };
+      setReport(await ref.manage({ ...base, action: operation }, ctx));
+      setStatus(JSON.parse(await ref.manage({ ...base, action: "status" }, ctx)) as StatusReport);
+      if (operation !== "review-now") {
+        setRows(JSON.parse(await ref.manage({ ...base, action: "list" }, ctx)) as Entry[]);
+        setGrants(JSON.parse(await access.held.plain.access({ action: "list", key: "", scope: "", id: "", revision: "" }, ctx)));
+      }
+    });
+  }
   async function readFile(file: File | undefined, set: (value: string) => void) {
     if (!file) return;
     set(await file.text());
@@ -113,7 +141,7 @@ function MemoryPanel() {
     <p>Owner only. Chat access requires approval. Start a fresh chat after a correction or removal. Forgetting removes active records. Original files, chats, backups and past provider requests may remain.</p>
     {status && <>
       <p>{status.verification.ok
-        ? `State verified (generation ${status.state?.generation ?? 0}, ${status.state?.records.length ?? 0} known records, ${status.state?.excluded.length ?? 0} withdrawn).`
+        ? `State verified (generation ${status.state?.generation ?? 0}, ${status.state?.records.length ?? 0} known records, ${status.state?.excluded.filter(item => !item.id.startsWith("tombstone:")).length ?? 0} withdrawn).`
         : `Owner review required: ${status.verification.problem ?? "state could not be verified"}`}</p>
       {!status.verification.ok && <button onClick={() => run("review")}>Confirm reviewed records</button>}
     </>}
@@ -150,17 +178,69 @@ function MemoryPanel() {
         </>}
         <strong>Automatic learning</strong>
         <label><input type="checkbox" checked={!!policy.learning} onChange={e => setPolicy({
-          ...policy, learning: e.target.checked ? { scope: scope.trim(), since: 1 } : undefined,
-        })} />Save explicit standing preferences for concise replies or Chinese locally after successful private chats</label>
-        {policy.learning && <input aria-label="Learning scope" value={policy.learning.scope} onChange={e =>
-          setPolicy({ ...policy, learning: { scope: e.target.value, since: 1 } })} />}
-        <button disabled={!!policy.learning && !policy.learning.scope.trim()} onClick={saveSettings}>Save settings and clear temporary approvals</button>
+          ...policy,
+          learning: e.target.checked ? {
+            scopes: policy.scopes.length ? [...policy.scopes] : [scope.trim() || "Personal"],
+            provider: policy.providers[0] ?? policy.observed[0] ?? "", model: "", save: "review", since: 1,
+          } : undefined,
+        })} />Review new private chats and save durable memory automatically</label>
+        {policy.learning && <>
+          <p>Learning scopes</p>
+          {[...new Set([...policy.learning.scopes, scope.trim(), ...rows.map(row => row.scope), ...policy.scopes])].filter(Boolean).map(name =>
+            <label key={name}><input type="checkbox" checked={policy.learning!.scopes.includes(name)} onChange={e =>
+              setPolicy({ ...policy, learning: { ...policy.learning!, scopes: e.target.checked ? [...policy.learning!.scopes, name] : policy.learning!.scopes.filter(x => x !== name) } })} />{name}</label>)}
+          <p>Allowed providers (used for memory reads and review requests)</p>
+          {[...new Set([...policy.providers, ...policy.observed, policy.learning.provider])].filter(Boolean).map(name =>
+            <label key={name}><input type="checkbox" checked={policy.providers.includes(name)} onChange={e =>
+              setPolicy({ ...policy, providers: e.target.checked ? [...policy.providers, name] : policy.providers.filter(x => x !== name) })} />{name}</label>)}
+          <label>Review provider <select aria-label="Review provider" value={policy.learning.provider} onChange={e => {
+            const provider = e.target.value;
+            setPolicy({
+              ...policy,
+              providers: provider && !policy.providers.includes(provider) ? [...policy.providers, provider] : policy.providers,
+              learning: { ...policy.learning!, provider },
+            });
+          }}>
+            <option value="">Choose provider</option>
+            {[...new Set([...policy.providers, ...policy.observed, policy.learning.provider])].filter(Boolean).map(name => <option key={name} value={name}>{name}</option>)}
+          </select></label>
+          <input aria-label="Review model" placeholder="Review model ID" value={policy.learning.model} onChange={e =>
+            setPolicy({ ...policy, learning: { ...policy.learning!, model: e.target.value } })} />
+          <p>Roam loads a model for a session after that model has been selected in the chat. If a run reports model_unavailable, select the same model in the chat once and run the review again.</p>
+          <label>Save policy <select aria-label="Learning save policy" value={policy.learning.save} onChange={e =>
+            setPolicy({ ...policy, learning: { ...policy.learning!, save: e.target.value as "auto" | "review" } })}>
+            <option value="review">Save new memories only after review</option>
+            <option value="auto">Auto-save evidenced preferences and lessons</option>
+          </select></label>
+          <p>{policy.learning.save === "auto"
+            ? "Grounded preferences and verified lessons save directly. Contradictions, unverified lessons and other kinds wait for review."
+            : "New candidates wait for approval in Memory. No record changes during review."} Review uses only new private turns after saving these settings, runs in the background, and never grants access to your memory.</p>
+        </>}
+        <button disabled={!!policy.learning && (!policy.learning.scopes.length || !policy.learning.provider.trim() ||
+          !policy.learning.model.trim() || !policy.providers.includes(policy.learning.provider))} onClick={saveSettings}>Save settings and clear temporary approvals</button>
+        {policy.learning && <button onClick={() => reviewAction("review-now")} disabled={!session || action.pending}>Review now</button>}
+        {policy.learning && !session && <p>Open a private chat session to run a review.</p>}
+        {status?.review && <div>
+          <p>Review runs: {status.review.totals.runs} · tokens input {status.review.totals.input}, output {status.review.totals.output}, cache read {status.review.totals.cacheRead}, cache write {status.review.totals.cacheWrite} · {status.review.totals.duration} ms · saved {status.review.totals.saved}, pending {status.review.totals.pending}, rejected {status.review.totals.rejected}, duplicates {status.review.totals.duplicates}</p>
+          {status.review.manualPending && <p>Manual review requested. Refresh to see the latest run.</p>}
+          {status.review.recentRuns.map(item => <div key={item.id}>
+            <strong>{item.status} · {item.provider}/{item.model}</strong>
+            <p>{item.turns} turns · {item.duration} ms · tokens in {item.input}, out {item.output}, cache {item.cacheRead}/{item.cacheWrite} · saved {item.saved}, pending {item.pending}, rejected {item.rejected}, duplicates {item.duplicates}{item.error ? " · " + item.error : ""}</p>
+          </div>)}
+          {status.review.pendingCandidates.map(candidate => <div key={candidate.id}>
+            <strong>Review candidate · {candidate.scope} · {candidate.kind} · {candidate.date}</strong>
+            <p>{candidate.text}</p>
+            <p>Evidence: {candidate.quote} · session {candidate.sourceSession} · entry {candidate.sourceEntry} · {candidate.reason ?? ""}{candidate.existing ? " · current: " + candidate.existing.text : ""}</p>
+            <button disabled={action.pending} onClick={() => reviewAction("approve", candidate.id)}>Approve</button>
+            <button disabled={action.pending} onClick={() => { if (window.confirm("Dismiss this candidate and stop the same suggestion from reappearing?")) reviewAction("dismiss", candidate.id); }}>Dismiss</button>
+          </div>)}
+        </div>}
       </>}
       {!editing && <>
         <input aria-label="Scope" value={scope} onChange={e => setScope(e.target.value)} />
         <input aria-label="Date" type="date" value={date} onChange={e => setDate(e.target.value)} />
         <select aria-label="Kind" value={kind} onChange={e => setKind(e.target.value as Kind)}>
-          {["note","fact","plan","event","preference"].map(k => <option key={k}>{k}</option>)}
+          {["note","fact","plan","event","preference","lesson"].map(k => <option key={k}>{k}</option>)}
         </select>
       </>}
       <textarea aria-label="Memory text or Markdown path" placeholder="Text or absolute .md path" value={text} onChange={e => setText(e.target.value)} />
@@ -209,9 +289,10 @@ function MemoryPanel() {
       {rows.map(row => <div key={row.id}>
         <strong>{row.scope} · {row.kind}{row.unavailable ? " · source unavailable" : ""}</strong>
         <p>{row.date} · {row.source} · v{row.version}</p>
+        {row.provenance && <p>Source: session {row.provenance.session ?? "owner"} · entry {row.provenance.entry ?? "-"} · recorded {row.provenance.recorded ?? "-"} · basis {row.provenance.basis ?? "-"}{row.provenance.quote ? " · evidence: " + row.provenance.quote : ""}</p>}
         <p>{row.unavailable ? "Source unavailable — restore or reconnect the file, or forget this record." : row.text}</p>
         <button disabled={!row.text || row.unavailable} onClick={() => { setEditing(row); setText(row.text); }}>Edit</button>
-        <button onClick={() => { if (window.confirm("Forget this memory and stop reading its source?")) run("forget", row); }}>Forget</button>
+        <button onClick={() => { if (window.confirm(row.provenance ? "Undo this learned memory and stop reading its source?" : "Forget this memory and stop reading its source?")) run("forget", row); }}>{row.provenance ? "Undo and forget" : "Forget"}</button>
       </div>)}
     </fieldset>
     <ErrorLine text={action.error} />
@@ -221,11 +302,13 @@ function MemoryPanel() {
 function Shortcut() {
   const [session] = usePreference(primary);
   const links = useLinks();
+  const route = useRoute();
+  const current = route.kind === "target" && route.target.kind === "workspace" ? sessionOf(route.target.workspace) : undefined;
   return <><div style={{ display: "flex", alignItems: "center", gap: 8, padding: 8 }}>
     <img alt="" src={logo} width={24} height={24} />
     <strong>Midi Rill</strong>
     {session && <a style={{ color: "inherit", marginLeft: "auto" }} href={links.href({ kind: "workspace", workspace: session })}>Main chat</a>}
-  </div><MemoryPanel /></>;
+  </div><MemoryPanel session={current} /></>;
 }
 
 function Choose({ where }: ComposerButtonProps) {

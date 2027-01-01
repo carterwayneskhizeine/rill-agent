@@ -1,13 +1,17 @@
 import { createHash } from "node:crypto";
-import { defineFacet, obj, str } from "@earendil-works/pi-roam/v1";
+import { allow, constant, contribute, defineFacet, deny, obj, str, until, type JsonValue } from "@earendil-works/pi-roam/v1";
 import {
-  CompactionTask, GenerationTask, ToolTask, chord, defineExtension, hook, section, wrapSection,
+  CompactionTask, GenerationTask, ToolTask, chord, defineExtension, defineTask, hook, section, wrapSection,
 } from "@earendil-works/pi-roam/v1/worker";
-import { HarnessPlugins, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
-import { inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
+import { HarnessPlugins, SessionHarness, SessionSettings, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
+import { conversationId, inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { midi } from "./plugin.ts";
 import { renderIdentity } from "./prompt.ts";
-import { lastingPreference, type RecallResult, type RecallStatus, recall } from "./contract.ts";
+import { lastingPreference, type RecallResult, type RecallStatus, recall, review, reviewWorker } from "./contract.ts";
+import {
+  REVIEW_MAX_TOOL_TEXT, REVIEW_MAX_TOOLS, REVIEW_MAX_TURN_TEXT, hasPreferenceSignal,
+  usefulTurnText, normalizeMatch, type ReviewTurn,
+} from "./review.ts";
 
 type AnyMessage = {
   role: string;
@@ -116,6 +120,136 @@ function latestInput(entries: readonly AnyEntry[]) {
 
 async function modelProvider(api: EntryApi, context: any) {
   return (await api.agent(context)).model?.provider;
+}
+
+function reviewTimeoutMs() {
+  const value = Number(process.env.RILL_MEMORY_REVIEW_TIMEOUT_MS);
+  return Number.isFinite(value) && value > 0 ? Math.min(Math.floor(value), 300_000) : 45_000;
+}
+
+function truncate(text: string, max: number) {
+  return text.length <= max ? text : text.slice(0, max);
+}
+
+async function reviewResolve(context: any, person: string, operation: string, data: unknown) {
+  try {
+    const raw = await chord(async ctx => (await ctx.get(review, {})).resolve({
+      person, operation, data: JSON.stringify(data ?? {}),
+    }, ctx), context);
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : undefined;
+  } catch { return undefined; }
+}
+
+function saidInputText(entry: AnyEntry) {
+  const message = Array.isArray(entry.model) ? entry.model.find((item: AnyMessage) => item.role === "user") : undefined;
+  if (!message) return "";
+  try {
+    const parts = saidParts(message.content as never, entry as never) as Array<{ type?: string; text?: string }>;
+    if (parts.length > 0) return parts.filter(part => part.type === "text").map(part => part.type === "text" ? part.text ?? "" : "").join("\n").trim();
+  } catch {}
+  return textOf(message).trim();
+}
+
+function messageText(value: unknown) {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  return value.filter((part: any) => part && part.type === "text" && typeof part.text === "string").map((part: any) => part.text).join("");
+}
+
+/** Groups recent committed entries into bounded owner turns for memory review. */
+function reviewTurnsFromEntries(entriesNewestFirst: readonly AnyEntry[]): ReviewTurn[] {
+  const chronological = [...entriesNewestFirst].reverse();
+  type Draft = {
+    person: string;
+    inputEntry: string;
+    at: number;
+    user: string;
+    assistant: { entryId: string; text: string }[];
+    tools: { entryId: string; name: string; isError: boolean; text: string }[];
+    signal: boolean;
+    failed: boolean;
+    memoryWrites: Set<string>;
+    memoryWriteConfirmed: boolean;
+  };
+  const turns: ReviewTurn[] = [];
+  let current: Draft | undefined;
+  const finish = () => {
+    const draft = current;
+    current = undefined;
+    if (!draft || draft.failed || draft.memoryWriteConfirmed || draft.memoryWrites.size > 0) return;
+    if (!draft.person || !draft.user || !usefulTurnText(draft.user)) return;
+    if (!Number.isSafeInteger(draft.at) || draft.at <= 0) return;
+    if (draft.assistant.length === 0 && !draft.tools.some(tool => !tool.isError)) return;
+    turns.push({
+      inputEntry: draft.inputEntry,
+      at: draft.at,
+      user: truncate(draft.user, REVIEW_MAX_TURN_TEXT),
+      assistant: draft.assistant,
+      tools: draft.tools,
+      signal: draft.signal || hasPreferenceSignal(draft.user),
+    });
+  };
+  for (const entry of chronological) {
+    const author = inputAuthor(entry);
+    if (author) {
+      finish();
+      if (author.kind !== "person") continue;
+      const message = Array.isArray(entry.model) ? entry.model.find((item: AnyMessage) => item.role === "user") : undefined;
+      current = {
+        person: author.person,
+        inputEntry: String(entry.id),
+        at: Number(message?.timestamp ?? 0),
+        user: saidInputText(entry),
+        assistant: [],
+        tools: [],
+        signal: false,
+        failed: false,
+        memoryWrites: new Set(),
+        memoryWriteConfirmed: false,
+      };
+      continue;
+    }
+    if (!current) continue;
+    if (entry.kind === "pi.compaction" || entry.kind === "pi.reset") { finish(); continue; }
+    for (const message of entry.model ?? []) {
+      if (!message || typeof message !== "object") continue;
+      if (message.role === "assistant") {
+        if (Array.isArray(message.content)) {
+          for (const part of message.content as ContentPart[]) {
+            if (part?.type === "toolCall" && typeof part.name === "string" &&
+                ["memory_remember", "memory_correct", "memory_forget"].includes(part.name)) {
+              current.memoryWrites.add(typeof part.id === "string" ? part.id : `${entry.id}:${part.name}`);
+            }
+          }
+        }
+        const body = messageText(message.content).trim();
+        if (body) current.assistant.push({ entryId: String(entry.id), text: truncate(body, REVIEW_MAX_TURN_TEXT) });
+        if (message.stopReason === "error" || message.stopReason === "aborted") current.failed = true;
+      } else if (message.role === "toolResult") {
+        const toolName = typeof message.toolName === "string" ? message.toolName : "";
+        if (!toolName) continue;
+        if (toolName.startsWith("memory_")) {
+          if (["memory_remember", "memory_correct", "memory_forget"].includes(toolName)) {
+            if (typeof message.toolCallId === "string") current.memoryWrites.delete(message.toolCallId);
+            const marker = parseMarker(textOf(message));
+            if (marker?.status === "pending" || marker?.status === "ok") current.memoryWriteConfirmed = true;
+          }
+          continue;
+        }
+        const isError = message.isError === true;
+        if (current.tools.length < REVIEW_MAX_TOOLS) {
+          current.tools.push({
+            entryId: String(entry.id), name: truncate(toolName, 80), isError,
+            text: truncate(messageText(message.content).trim(), REVIEW_MAX_TOOL_TEXT),
+          });
+        }
+        if (!isError) current.signal = true;
+      }
+    }
+  }
+  finish();
+  return turns.slice(-16);
 }
 
 async function resolveRecall(
@@ -283,8 +417,19 @@ async function summaryStale(
   return await memoryEntriesStale(api, context, before.items, author, provider, turn, cache);
 }
 
-function memoryExtension() {
+function memoryExtension(self: any, harness: any, activeReviews: Set<any>, ReviewTask: any) {
   const outcomes = new Map<string, RecallStatus>();
+  async function scheduleReview(open: any, target: any, person: string, context: any) {
+    if (!open || open.closing || activeReviews.size > 0) return undefined;
+    try {
+      const taskId = await open.durable.commit(async (tx: any) => tx.createTask(ReviewTask, { person }, {
+        ownership: { kind: "conversation" }, conversationId: target, background: true, abandonOnRestart: true,
+      }), context);
+      activeReviews.add(taskId);
+      try { open.durable.resume(); } catch {}
+      return taskId;
+    } catch { return undefined; }
+  }
   function track(callId: string, status: RecallStatus) {
     if (outcomes.size >= 256) outcomes.delete(outcomes.keys().next().value!);
     outcomes.set(callId, status);
@@ -371,23 +516,52 @@ function memoryExtension() {
       onRunEnd: async (end, api, context) => {
         if (end.kind !== "answered" || end.cut || end.reason !== "answer") return;
         const page = await api.entries({ minEntryId: end.first, maxEntryId: end.last }, 32, undefined, context);
-        if (page.next) return;
-        const inputs = page.items.filter(entry => inputAuthor(entry));
-        if (inputs.length !== 1) return;
-        const entry = inputs[0]!;
-        const author = inputAuthor(entry);
-        if (author?.kind !== "person" || entry.kind !== "pi.harness.input" || entry.model?.length !== 1) return;
-        const message = entry.model[0]!;
-        if (message.role !== "user" || !Array.isArray(message.content) || message.content.length !== 2) return;
-        const parts = saidParts(message.content, entry);
-        if (parts.length !== 1 || parts[0]?.type !== "text") return;
-        const query = parts[0].text;
-        if (query.length > 100 || !lastingPreference(query)) return;
-        await chord(async ctx => (await ctx.get(recall, {})).resolve({
-          person: author.person, provider: "local", operation: "learn", query, turn: entry.id + ":" + message.timestamp,
-        }, ctx), context);
+        let person: string | undefined;
+        for (const entry of page.items) {
+          const author = inputAuthor(entry);
+          if (author?.kind === "person") { person = author.person; break; }
+        }
+        if (!page.next) {
+          const inputs = page.items.filter(entry => inputAuthor(entry));
+          if (inputs.length === 1) {
+            const entry = inputs[0]!;
+            const author = inputAuthor(entry);
+            if (author?.kind === "person" && entry.kind === "pi.harness.input" && entry.model?.length === 1) {
+              const message = entry.model[0]!;
+              if (message.role === "user" && Array.isArray(message.content) && message.content.length === 2) {
+                const parts = saidParts(message.content, entry);
+                if (parts.length === 1 && parts[0]?.type === "text") {
+                  const query = parts[0].text;
+                  if (query.length <= 100 && lastingPreference(query)) {
+                    await chord(async ctx => (await ctx.get(recall, {})).resolve({
+                      person: author.person, provider: "local", operation: "learn", query, turn: entry.id + ":" + message.timestamp,
+                    }, ctx), context);
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (!person) return;
+        try {
+          const config = await reviewResolve(context, person, "config", {});
+          if (!config?.enabled) return;
+          const recent = await pageEntries(api as unknown as EntryApi, context, 256);
+          const turns = reviewTurnsFromEntries(recent);
+          if (turns.length === 0) return;
+          const offer = await reviewResolve(context, person, "offer", { turns });
+          if (!offer?.due) return;
+          await scheduleReview(harness.value, api.conversationId, person, context);
+        } catch {}
       },
       beforeRequest: async ({ messages }, api, context) => {
+        if (activeReviews.size > 0) {
+          const opened = harness.value;
+          if (opened) {
+            const cancels = [...activeReviews].map(id => opened.durable.abortTask(id, context).catch(() => {}));
+            await Promise.race([Promise.all(cancels), new Promise(resolve => setTimeout(resolve, 15))]);
+          }
+        }
         const projected = [...messages] as AnyMessage[];
         const boundary = projected.findLastIndex(message => message.role === "user");
         const entries = await pageRecent(api, context);
@@ -534,23 +708,158 @@ function memoryExtension() {
   });
 }
 
-export default defineFacet((_host, self) => {
-  self.contribute(HarnessPlugins, [
-    memoryExtension(),
-    defineExtension({
-      name: midi.id("identity"),
-      sections: [
-        section("rill_model", ({ agent }) => agent.model
-          ? `Current model: ${agent.model.modelId}. When asked, give this ID. Do not infer a provider from it.`
-          : "The current model is unknown. Do not guess."),
-      ],
-      wraps: [
-        wrapSection("identity", base => ({
-          ...base,
-          render: async (input, context) =>
-            renderIdentity(await base.render(input, context)),
-        })),
-      ],
-    }),
-  ]);
+export default defineFacet((host, facet) => {
+  const serverOnly = (_params: unknown, principal: any) => constant(principal.kind === "server" ?
+    allow({}) : deny("Server only"));
+  let release: (value: any) => void = () => {};
+  const ready = new Promise<any>(resolve => { release = resolve; });
+  host.serve(reviewWorker, (_params, _principal, _admitted, _self) => ({
+    async trigger({ person }, ctx) {
+      const shared = await ready;
+      const open = await until(shared.harness, (value: any) => value !== undefined, ctx);
+      const opened = open as any;
+      if (!opened || opened.closing) throw Error("Session work has ended");
+      const known = await until(shared.settings, (value: any) => value !== undefined, ctx) as any;
+      if (!known || !known.known || known.ended) throw Error("Session work has ended");
+      const target = conversationId(known.main);
+      if (shared.activeReviews.size > 0) return JSON.stringify({ queued: false, reason: "active" });
+      const taskId = await opened.durable.commit(async (tx: any) => tx.createTask(shared.ReviewTask, { person }, {
+        ownership: { kind: "conversation" }, conversationId: target, background: true, abandonOnRestart: true,
+      }), ctx);
+      shared.activeReviews.add(taskId);
+      try { opened.durable.resume(); } catch {}
+      return JSON.stringify({ queued: true });
+    },
+  }), { admit: serverOnly });
+  contribute(host, midi.id("memory"), (self) => {
+    const harness = self.registry(SessionHarness);
+    const settings = self.registry(SessionSettings);
+    const activeReviews = new Set<any>();
+    const commitReviewResult = async (runtime: any, result: unknown, context: any) => {
+      activeReviews.delete(runtime.taskId);
+      try {
+        await runtime.commit(() => ({
+          status: "terminal", outcome: { status: "completed", result: (result ?? null) as JsonValue },
+        }), context);
+      } catch {}
+    };
+    const ReviewTask = defineTask({
+      name: midi.id("review"),
+      version: 1,
+      initial: () => ({ phase: "run" }),
+      phases: {
+        run: async (task: any, runtime: any, context: any) => {
+          try {
+            const person = String(task?.input?.person ?? "");
+            if (!person) { await commitReviewResult(runtime, { status: "error", error: "missing_person" }, context); return; }
+            const config = await reviewResolve(context, person, "config", {});
+            if (!config || (!config.enabled && !config.manualPending)) {
+              await commitReviewResult(runtime, { status: "skipped", reason: String(config?.reason ?? "disabled") }, context);
+              return;
+            }
+            const entries = await pageEntries(runtime, context, 256);
+            const turns = reviewTurnsFromEntries(entries);
+            const claim = await reviewResolve(context, person, "claim", { turns });
+            if (!claim?.run) {
+              await commitReviewResult(runtime, { status: "skipped", reason: String(claim?.reason ?? "none") }, context);
+              return;
+            }
+            const runId = String(claim.run.id);
+            await runtime.memo("run", { runId, person }, context);
+            const model = runtime.models?.getModel(String(claim.run.provider), String(claim.run.model));
+            if (!model) {
+              const finished = await reviewResolve(context, person, "finish", {
+                runId, status: "error", errorCode: "model_unavailable", durationMs: 0, usage: {},
+              });
+              await commitReviewResult(runtime, finished ?? { status: "failed" }, context);
+              return;
+            }
+            const timeoutMs = reviewTimeoutMs();
+            const controller = new AbortController();
+            let timedOut = false;
+            const abort = () => controller.abort();
+            if (runtime.signal.aborted) controller.abort();
+            else runtime.signal.addEventListener("abort", abort, { once: true });
+            const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+            const started = Date.now();
+            let status: "ok" | "error" | "cancelled" | "timeout" = "ok";
+            let errorCode: string | undefined;
+            let rawOutput = "";
+            let usage: Record<string, number> = {};
+            try {
+              const message = await runtime.models.completeSimple(model, {
+                systemPrompt: String(claim.prompt.system),
+                messages: [{ role: "user", content: String(claim.prompt.user), timestamp: started }],
+              }, { maxTokens: 1200, signal: controller.signal, sessionId: "rill-review:" + String(runtime.conversationId) });
+              const duration = Date.now() - started;
+              const rawUsage = message?.usage ?? {};
+              usage = {
+                input: Number(rawUsage.input ?? 0) || 0, output: Number(rawUsage.output ?? 0) || 0,
+                cacheRead: Number(rawUsage.cacheRead ?? 0) || 0, cacheWrite: Number(rawUsage.cacheWrite ?? 0) || 0,
+              };
+              if (runtime.signal.aborted || controller.signal.aborted) {
+                status = timedOut ? "timeout" : "cancelled";
+                errorCode = timedOut ? "timeout" : "aborted";
+              } else if (message?.stopReason === "error") {
+                status = "error"; errorCode = "model_error";
+              } else if (message?.stopReason === "aborted") {
+                status = "cancelled"; errorCode = "aborted";
+              } else {
+                rawOutput = messageText(message?.content).trim();
+              }
+              const payload: Record<string, unknown> = { runId, status, errorCode, durationMs: duration, usage };
+              if (status === "ok") payload.rawOutput = rawOutput;
+              const finished = await reviewResolve(context, person, "finish", payload);
+              await commitReviewResult(runtime, finished ?? { status }, context);
+            } catch {
+              const duration = Date.now() - started;
+              status = timedOut ? "timeout" : (runtime.signal.aborted || controller.signal.aborted) ? "cancelled" : "error";
+              errorCode = status === "timeout" ? "timeout" : status === "cancelled" ? "aborted" : "model_error";
+              const finished = await reviewResolve(context, person, "finish", { runId, status, errorCode, durationMs: duration, usage });
+              await commitReviewResult(runtime, finished ?? { status }, context);
+            } finally {
+              clearTimeout(timer);
+              runtime.signal.removeEventListener("abort", abort);
+            }
+          } catch {
+            await commitReviewResult(runtime, { status: "error" }, context);
+          }
+        },
+      },
+      abort: async (_task: any, runtime: any, context: any) => {
+        try {
+          const memo = await runtime.memo("run", context);
+          if (memo?.runId && memo?.person) {
+            await reviewResolve(context, String(memo.person), "finish", {
+              runId: String(memo.runId), status: "cancelled", errorCode: "aborted", durationMs: 0, usage: {},
+            });
+          }
+        } catch {}
+        activeReviews.delete(runtime.taskId);
+        try {
+          await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+        } catch {}
+      },
+    });
+    release({ harness, settings, activeReviews, ReviewTask });
+    self.contribute(HarnessPlugins, [
+      defineExtension({ name: midi.id("review-task"), tasks: [ReviewTask] }),
+      memoryExtension(self, harness, activeReviews, ReviewTask),
+      defineExtension({
+        name: midi.id("identity"),
+        sections: [
+          section("rill_model", ({ agent }) => agent.model
+            ? `Current model: ${agent.model.modelId}. When asked, give this ID. Do not infer a provider from it.`
+            : "The current model is unknown. Do not guess."),
+        ],
+        wraps: [
+          wrapSection("identity", base => ({
+            ...base,
+            render: async (input, context) =>
+              renderIdentity(await base.render(input, context)),
+          })),
+        ],
+      }),
+    ]);
+  });
 });

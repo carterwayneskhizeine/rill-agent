@@ -161,7 +161,7 @@ The table summarizes the mechanisms that matter for Rill's current and next phas
 
 - **Markdown with structured indexes.** Rill plans Markdown as the authoritative narrative and SQLite for structured episodes. Hermes uses `MEMORY.md`/`USER.md` files with a session search store; OpenClaw adds SQLite chunks, provenance, origin classes, tombstones, and search. Alma uses SQLite vectors with time anchors and archives, plus daily Markdown notes.
 - **Conversation history rather than facts.** Batty's OptChat stores summaries and original conversation records; it is a history navigation design, not a structured personal-fact store. Prime Agent's Continual Harness stores supplemental prompts, memories, skills, and subagent specs as state. Letta Code compiles committed Memory Filesystem files into its prompt.
-- **Learning scope.** Hermes and Alma run background review or Skill extraction with code gates and user-facing controls. OpenClaw's Skill Workshop versions and undoes changes. Batty, harness-pi, Pi-Harness, PI-Desktop, and Orca have little or no personal Skill learning. Rill's current Skill tool is read-only and its automatic learning remains future work.
+- **Learning scope.** Hermes and Alma run background review or Skill extraction with code gates and user-facing controls. OpenClaw's Skill Workshop versions and undoes changes. Batty, harness-pi, Pi-Harness, PI-Desktop, and Orca have little or no personal Skill learning. Rill's Skill tool remains read-only, and automatic Skill writing is not implemented; its Phase 4 automatic learning stores memory records only.
 
 ## 5. Reusable packages and public APIs
 

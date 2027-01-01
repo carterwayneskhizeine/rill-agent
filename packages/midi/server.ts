@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import { allow, constant, deny, PI_WORKSPACE, defineFacet, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { callerKey, People, RolePersons, SessionAccess, admitOwner, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
+import { callerKey, People, RolePersons, SessionAccess, ServerRuntime, admitOwner, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
-import { lastingPreference, type Policy, type Grant, type RecallResult, type RecallStatus, memory, permissions, recall, primary } from "./contract.ts";
+import { lastingPreference, type Policy, type Grant, type LearningPolicy, type RecallResult, type RecallStatus, memory, permissions, recall, review, reviewWorker, primary } from "./contract.ts";
 import { type Entry, type MemoryState, type Snapshot, openMemory } from "./memory.ts";
+import { buildReviewPrompt, sanitizeTurns, REVIEW_BATCH_TURNS } from "./review.ts";
 
 type Store = Awaited<ReturnType<typeof openMemory>>;
 
@@ -48,20 +49,52 @@ async function openStore(root: string, person: string): Promise<Store> {
   return await openMemory(ownerDirectory(root, person), openNodeSqliteDatabase);
 }
 
-function policy(raw?: string): Policy {
-  if (raw === undefined) return { mode: "all", scopes: [], providers: [] };
+function validList(list: unknown): list is string[] {
+  return Array.isArray(list) && list.length <= 32 &&
+    list.every(item => typeof item === "string" && item.length <= 128 && item.trim() && item === item.trim());
+}
+
+function parseLearning(value: unknown): LearningPolicy | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const item = value as Record<string, unknown>;
+  if (!Array.isArray(item.scopes) || item.scopes.length === 0 || item.scopes.length > 32 ||
+      !item.scopes.every(scope => typeof scope === "string" && scope.trim() && scope === scope.trim() && scope.length <= 128)) return undefined;
+  if (typeof item.provider !== "string" || !item.provider.trim() || item.provider !== item.provider.trim() || item.provider.length > 128) return undefined;
+  if (typeof item.model !== "string" || !item.model.trim() || item.model !== item.model.trim() || item.model.length > 128) return undefined;
+  if (item.save !== "auto" && item.save !== "review") return undefined;
+  if (!Number.isSafeInteger(item.since) || (item.since as number) <= 0) return undefined;
+  return { scopes: [...item.scopes] as string[], provider: item.provider, model: item.model, save: item.save, since: item.since as number };
+}
+
+function parsePolicy(raw: string | undefined, strict = false): Policy | undefined {
+  if (raw === undefined) return strict ? undefined : { mode: "all", scopes: [], providers: [] };
   try {
     const p = JSON.parse(raw);
-    const valid = (list: unknown) => Array.isArray(list) && list.length <= 32 &&
-      list.every(item => typeof item === "string" && item.length <= 128 && item.trim() && item === item.trim());
-    if (["all", "ask", "disabled"].includes(p.mode) && valid(p.scopes) && valid(p.providers) &&
+    if (["all", "ask", "disabled"].includes(p.mode) && validList(p.scopes) && validList(p.providers) &&
         (!p.core || (typeof p.core.id === "string" && typeof p.core.revision === "string"))) {
-      return { mode: p.mode, scopes: p.scopes, providers: p.providers, core: p.core,
-        learning: p.learning && valid([p.learning.scope]) && Number.isSafeInteger(p.learning.since) && p.learning.since > 0
-          ? { scope: p.learning.scope, since: p.learning.since } : undefined };
+      let learning: LearningPolicy | undefined;
+      if (p.learning !== undefined) {
+        learning = parseLearning(p.learning);
+        if (!learning && strict) return undefined;
+      }
+      return { mode: p.mode, scopes: p.scopes, providers: p.providers, core: p.core, ...(learning ? { learning } : {}) };
     }
   } catch {}
-  return { mode: "disabled", scopes: [], providers: [] };
+  return undefined;
+}
+
+function policy(raw?: string): Policy {
+  return parsePolicy(raw) ?? { mode: "disabled", scopes: [], providers: [] };
+}
+
+function reviewLeaseMs() {
+  const value = Number(process.env.RILL_MEMORY_REVIEW_LEASE_MS);
+  return Number.isFinite(value) && value >= 0 ? Math.min(Math.floor(value), 3_600_000) : 120_000;
+}
+
+function reviewCooldownMs() {
+  const value = Number(process.env.RILL_MEMORY_REVIEW_COOLDOWN_MS);
+  return Number.isFinite(value) && value >= 0 ? Math.min(Math.floor(value), 3_600_000) : 60_000;
 }
 
 export default defineFacet((host, self) => {
@@ -79,11 +112,16 @@ export default defineFacet((host, self) => {
           const store = await openStore(root, person);
           try {
             if (action === "configure") {
+              const next = parsePolicy(scope, true);
+              if (!next) throw Error("Invalid memory settings");
+              if (next.learning && !next.providers.includes(next.learning.provider)) {
+                throw Error("Add the review provider to the allowed providers first");
+              }
               epoch++;
               grants.clear();
-              const next = policy(scope);
               if (next.learning) next.learning.since = Date.now();
               await store.policy(JSON.stringify(next));
+              await store.reviewManual(null);
               epoch++;
               grants.clear();
             }
@@ -129,9 +167,11 @@ export default defineFacet((host, self) => {
               time <= settings.learning.since || time > Date.now() || !(await store.verify()).ok) {
             return reply("denied", "ineligible");
           }
+          const date = new Date(time).toISOString().slice(0, 10);
           const saved = await store.learn({
-            kind: "preference", scope: settings.learning.scope, date: new Date(time).toISOString().slice(0, 10), text: query,
-          }, topic, "conversation:" + session + ":" + entry, raw, () => started === epoch && privateSession());
+            kind: "preference", scope: settings.learning.scopes[0]!, date, text: query,
+          }, topic, "conversation:" + session + ":" + entry, raw, () => started === epoch && privateSession(),
+          { session, entry, recorded: date, basis: "preference" });
           return reply(saved ? "ok" : "empty", "learning");
         }
         if (operation === "access" && observed.size < 64) observed.add(provider);
@@ -253,19 +293,142 @@ export default defineFacet((host, self) => {
   }), { admit: (_params, principal) => constant(principal.kind === "worker" ?
     allow({ session: principal.session }) : deny("Session workers only")) });
 
-  host.serve(memory, (_params, principal) => {
+  async function privateOwner(ctx: any, session: string) {
+    const owner = await (await ctx.get(People, {})).owner({}, ctx);
+    const roles = await ctx.get(RolePersons, { workspace: PI_WORKSPACE });
+    const access = await ctx.get(SessionAccess, { session, callerKey: callerKey({ kind: "person", ...owner }) });
+    const ok = roles.persons.value.length === 1 && roles.persons.value[0] === owner.person && access.answer.value !== null;
+    return ok ? owner : undefined;
+  }
+
+  host.serve(review, (_params, _principal, { session }) => ({
+    async resolve({ person, operation, data }, ctx) {
+      const root = memoryRoot();
+      if (!root) return JSON.stringify({ status: "denied", error: "no_root" });
+      if (!person || !operation || typeof data !== "string" || data.length > 200000) {
+        return JSON.stringify({ status: "denied", error: "bad_request" });
+      }
+      const owner = await privateOwner(ctx, session);
+      if (!owner || owner.person !== person) return JSON.stringify({ status: "denied", error: "private_session" });
+      let body: Record<string, unknown> = {};
+      if (data.trim()) {
+        try { body = JSON.parse(data); } catch { return JSON.stringify({ status: "denied", error: "bad_request" }); }
+        if (!body || typeof body !== "object" || Array.isArray(body)) return JSON.stringify({ status: "denied", error: "bad_request" });
+      }
+      let store: Store;
+      try { store = await openStore(root, person); }
+      catch (error) { return JSON.stringify({ status: "blocked", error: "store", message: String(error) }); }
+      try {
+        const raw = await store.policy();
+        const settings = policy(raw);
+        const learning = settings.learning;
+        const enabled = !!raw && !!learning && settings.providers.includes(learning.provider);
+        if (operation === "config") {
+          const verification = await store.verify();
+          const manual = await store.reviewManual();
+          return JSON.stringify({
+            enabled: enabled && verification.ok,
+            manualPending: manual !== undefined,
+            ...(verification.ok ? {} : { reason: "blocked", message: verification.problem }),
+            ...(enabled ? {} : { reason: raw && learning ? "unauthorized_provider" : "disabled" }),
+          });
+        }
+        if (operation === "offer") {
+          if (!enabled) return JSON.stringify({ due: false, reason: raw && learning ? "unauthorized_provider" : "disabled" });
+          const verification = await store.verify();
+          if (!verification.ok) return JSON.stringify({ due: false, reason: "blocked" });
+          if (!learning) return JSON.stringify({ due: false, reason: "disabled" });
+          const result = await store.reviewOffer({
+            session, since: learning.since, turns: sanitizeTurns(body.turns), batch: REVIEW_BATCH_TURNS,
+            cooldownMs: reviewCooldownMs(), leaseMs: reviewLeaseMs(), now: Date.now(),
+          });
+          return JSON.stringify(result);
+        }
+        if (operation === "claim") {
+          if (!enabled || !learning || !raw) {
+            return JSON.stringify({ run: null, reason: raw && learning ? "unauthorized_provider" : "disabled" });
+          }
+          const verification = await store.verify();
+          if (!verification.ok) return JSON.stringify({ run: null, reason: "blocked", message: verification.problem });
+          const result = await store.reviewClaim({
+            session, policyDigest: createHash("sha256").update(raw).digest("hex"),
+            provider: learning.provider, model: learning.model, scopes: learning.scopes, save: learning.save,
+            since: learning.since, turns: sanitizeTurns(body.turns), batch: REVIEW_BATCH_TURNS,
+            cooldownMs: reviewCooldownMs(), leaseMs: reviewLeaseMs(), now: Date.now(),
+          });
+          if (!result.run || !result.turns || !result.existing) return JSON.stringify({ run: null, reason: result.reason });
+          return JSON.stringify({
+            run: { id: result.run.id, provider: result.run.provider, model: result.run.model, scopes: learning.scopes, save: learning.save },
+            prompt: buildReviewPrompt(result.turns, result.existing, learning.scopes),
+            turns: result.turns.length,
+          });
+        }
+        if (operation === "finish") {
+          const runId = typeof body.runId === "string" && body.runId.length <= 100 ? body.runId : "";
+          const status = ["ok", "error", "cancelled", "timeout"].includes(body.status as string) ? body.status as "ok" | "error" | "cancelled" | "timeout" : undefined;
+          if (!runId || !status) return JSON.stringify({ status: "rejected", error: "bad_request" });
+          const overlong = typeof body.rawOutput === "string" && body.rawOutput.length > 200000;
+          const rawOutput = typeof body.rawOutput === "string" && !overlong ? body.rawOutput : "";
+          const allowed = enabled && !!(await privateOwner(ctx, session))?.person;
+          const digest = raw ? createHash("sha256").update(raw).digest("hex") : "";
+          const usage = body.usage && typeof body.usage === "object" && !Array.isArray(body.usage) ? body.usage as Record<string, unknown> : {};
+          const result = await store.reviewCommit({
+            runId, policyDigest: digest, allowed, status: overlong ? "error" : status,
+            errorCode: overlong ? "output_too_large" : typeof body.errorCode === "string" ? body.errorCode.slice(0, 80) : undefined,
+            rawOutput, usage, durationMs: body.durationMs, now: Date.now(),
+          });
+          return JSON.stringify(result);
+        }
+        return JSON.stringify({ status: "denied", error: "unsupported_operation" });
+      } finally { await store.close(); }
+    },
+  }), { admit: (_params, principal) => constant(principal.kind === "worker" ?
+    allow({ session: principal.session }) : deny("Session workers only")) });
+
+  host.serve(memory, (_params, principal, _admitted, self) => {
     const { person } = principal as Extract<PiRoamPrincipal, { kind: "person" }>;
     const owner = createHash("sha256").update(person).digest("hex");
+    const runtime = self.registry(ServerRuntime);
     return {
-      async manage({ action, kind, scope, date, text, id, revision, version }) {
+      async manage({ action, kind, scope, date, text, id, revision, version, session }, ctx) {
         const root = memoryRoot();
         if (!root) throw Error("Memory directory unavailable");
         const store = await openMemory(join(root, owner), openNodeSqliteDatabase);
         try {
+          if (action === "review-now") {
+            const raw = await store.policy();
+            const settings = policy(raw);
+            const learning = settings.learning;
+            if (!raw || !learning || !settings.providers.includes(learning.provider)) {
+              throw Error("Enable automatic learning and allow its provider before running a review.");
+            }
+            if (!session) throw Error("Open a private chat session before running a review.");
+            const sessionOwner = await privateOwner(ctx, session);
+            if (!sessionOwner || sessionOwner.person !== person) throw Error("Review requires the owner's private session.");
+            const verification = await store.verify();
+            if (!verification.ok) throw Error(verification.problem);
+            await store.reviewManual(Date.now());
+            try {
+              const result = await runtime.value.host.root(async (rootCtx: any) =>
+                (await rootCtx.get(reviewWorker, { session: session as any })).trigger({ person }, rootCtx), ctx);
+              return JSON.stringify({ requested: true, result });
+            } catch (error) {
+              await store.reviewManual(null);
+              throw Error("Could not start a review for this session. Open the session and try again.");
+            }
+          }
+          if (action === "approve" || action === "dismiss") {
+            const verification = await store.verify();
+            if (!verification.ok) throw Error(verification.problem);
+            const result = action === "approve" ? await store.approveCandidate(id) : await store.dismissCandidate(id);
+            for (const grant of grants.values()) if (grant.person === person) delete grant.proposal;
+            return JSON.stringify(result ?? { status: "dismissed" });
+          }
           if (action === "restore" || action === "review") {
             epoch++;
             grants.clear();
             await store.policy(JSON.stringify(policy()));
+            await store.reviewManual(null);
             epoch++;
             grants.clear();
           }
@@ -307,7 +470,11 @@ export default defineFacet((host, self) => {
           if (action === "state") return JSON.stringify(await store.state());
           if (action === "status") {
             const verification = await store.verify();
-            return JSON.stringify({ verification, state: verification.ok ? await store.state() : undefined });
+            return JSON.stringify({
+              verification,
+              state: verification.ok ? await store.state() : undefined,
+              review: await store.reviewStatus(),
+            });
           }
           return JSON.stringify(action === "export" ? await store.snapshot() : await store.list());
         } finally { await store.close(); }
