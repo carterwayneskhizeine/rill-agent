@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
+import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { userInfo } from "node:os";
 import { allow, constant, contribute, deny, int, nul, obj, opt, PI_WORKSPACE, PersonId, SessionId, str, Workspace, withTicks, defineFacet, method, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { callerKey, OwnerAccess, People, RolePersons, SessionAccess, ServerRuntime, Things, admitOwner, makeWorkspace, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
@@ -9,6 +11,7 @@ import { learning, mainChat, memory, memoryWorker, recall, primary, type RecallR
 import { type Change, type Doc, type MemoryStore, openMemory } from "./memory.ts";
 import { newTopicPath, normalizeDocPath } from "./reflection.ts";
 import { sanitizeTurns } from "./safety.ts";
+import { parseFrontmatter } from "./memory-format.ts";
 import { midi } from "./plugin.ts";
 
 function memoryRoot() {
@@ -51,6 +54,64 @@ function titleFromText(content: string, fallback: string) {
   const line = content.split("\n").map(item => item.trim()).find(Boolean) ?? fallback;
   const clean = line.replace(/^#+\s*/u, "").replace(/\s+/gu, " ").trim();
   return clean.slice(0, 120) || fallback;
+}
+
+type GraphSkill = { id: string; name: string; description: string; source: string; kind: "skill" };
+
+/** Names and descriptions of skills from authorized discovery roots. Content stays outside memory. */
+function graphSkills(): GraphSkill[] {
+  const raw = process.env.PI_ROAM_DISCOVERY;
+  if (!raw) return [];
+  let policy: any;
+  try { policy = JSON.parse(raw); } catch { return []; }
+  const roots = Array.isArray(policy?.skills?.roots) ? policy.skills.roots : [];
+  const home = userInfo().homedir;
+  const banned = (path: string) => path.split("/").includes(".pi") || path.includes("/.config/pi");
+  const skills = new Map<string, GraphSkill>();
+  const addSkillDir = (dir: string, source: string) => {
+    if (skills.size >= 100) return;
+    const file = join(dir, "SKILL.md");
+    let stat;
+    try { stat = lstatSync(file); } catch { return; }
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1 || stat.size > 65536) return;
+    let real: string;
+    try { real = realpathSync(file); } catch { return; }
+    if (banned(real)) return;
+    let text: string;
+    try { text = readFileSync(real, "utf8"); } catch { return; }
+    const parsed = parseFrontmatter(text);
+    const name = typeof parsed.fields.name === "string" ? parsed.fields.name.trim() : "";
+    if (!name) return;
+    const description = typeof parsed.fields.description === "string" ? parsed.fields.description.trim() : "";
+    const id = `skill:${source}:${name}`;
+    if (skills.has(id)) return;
+    skills.set(id, { id, name, description: description.slice(0, 240), source, kind: "skill" });
+  };
+  for (const root of roots) {
+    if (typeof root?.path !== "string" || !root.path) continue;
+    const source = root.source === "project" ? "project" : "user";
+    let path = root.path.replace(/^~(?=\/|$)/u, home);
+    if (path.includes("<folder>") || !isAbsolute(path) || banned(path)) continue;
+    let real: string;
+    try { real = realpathSync(path); } catch { continue; }
+    if (banned(real)) continue;
+    let stat;
+    try { stat = lstatSync(real); } catch { continue; }
+    if (stat.isDirectory()) {
+      addSkillDir(real, source);
+      let names: string[] = [];
+      try { names = readdirSync(real); } catch {}
+      for (const name of names.slice(0, 200)) {
+        if (!name || name.startsWith(".")) continue;
+        const child = join(real, name);
+        let childStat;
+        try { childStat = lstatSync(child); } catch { continue; }
+        if (childStat.isSymbolicLink() || !childStat.isDirectory()) continue;
+        addSkillDir(child, source);
+      }
+    }
+  }
+  return [...skills.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function parseWriteQuery(operation: string, query: string): { path?: string; content?: string; text?: string; error?: string } {
@@ -735,9 +796,11 @@ export default defineFacet((host, self) => {
             const runs = await store.recentRuns(8);
             const cursors = await store.cursorRows();
             const pending = cursors.filter(cursor => cursor.status === "pending" || cursor.status === "running");
+            const coreCount = docs.filter(doc => doc.core).length;
             return JSON.stringify({
               verification, paused: settings.paused,
-              counts: { files: docs.length, core: docs.filter(doc => doc.core).length, topics: docs.filter(doc => !doc.core).length },
+              counts: { files: docs.length, core: coreCount, topics: docs.filter(doc => !doc.core).length, external: docs.filter(doc => !doc.core).length },
+              git: await store.gitStatus(),
               runs,
               pending: pending.slice(0, 20),
               syncing: runs.some(run => run.status === "running") || pending.some(cursor => cursor.status === "running"),
@@ -748,7 +811,11 @@ export default defineFacet((host, self) => {
             const docs = await store.listMeta();
             const settings = await store.settings();
             const changes = await store.listChanges({ limit: 300 });
-            return JSON.stringify({ paused: settings.paused, docs, changes });
+            const commits = await store.gitHistory({ limit: 30 });
+            return JSON.stringify({
+              paused: settings.paused, docs, changes, git: await store.gitStatus(), commits,
+              skills: graphSkills(),
+            });
           }
           if (action === "file") {
             const doc = await store.getDoc(args.path);
@@ -787,12 +854,23 @@ export default defineFacet((host, self) => {
             });
             return JSON.stringify(result);
           }
+          if (action === "rename") {
+            const expectedVersion = args.expectedVersion ? Number(args.expectedVersion) : undefined;
+            return JSON.stringify(await store.renameDoc({
+              path: args.path, newPath: args.newPath || newTopicPath("notes", args.title || "memory"),
+              expectedVersion: Number.isFinite(expectedVersion) ? expectedVersion : undefined,
+              author: "owner", summary: "Renamed in Memory",
+            }));
+          }
           if (action === "delete-all") {
             const docs = await store.listMeta();
             let count = 0;
             for (const doc of docs) {
-              await store.deleteDoc({ path: doc.path, author: "owner", summary: "Deleted all memory" });
-              count++;
+              if (doc.core || doc.path.split("/").at(-1) === "MEMORY.md") continue;
+              try {
+                await store.deleteDoc({ path: doc.path, author: "owner", summary: "Deleted all external memory" });
+                count++;
+              } catch {}
             }
             return JSON.stringify({ deleted: count });
           }
@@ -801,6 +879,30 @@ export default defineFacet((host, self) => {
               path: args.path.trim() || undefined,
               limit: args.limit ? Number(args.limit) : 100,
             }));
+          }
+          if (action === "git-history") {
+            return JSON.stringify({ commits: await store.gitHistory({
+              path: args.path.trim() || args.commitPath.trim() || undefined,
+              limit: args.limit ? Number(args.limit) : 60,
+            }) });
+          }
+          if (action === "git-commit") {
+            return JSON.stringify({ commit: await store.gitCommit(args.sha.trim()) });
+          }
+          if (action === "git-status") {
+            return JSON.stringify(await store.gitStatus());
+          }
+          if (action === "restore-git-commit") {
+            return JSON.stringify(await store.restoreGitCommit(args.sha.trim(), {
+              path: args.commitPath.trim() || args.path.trim() || undefined,
+              side: args.side === "before" ? "before" : "after",
+            }));
+          }
+          if (action === "configure-remote") {
+            return JSON.stringify(await store.configureRemote(args.remote.trim()));
+          }
+          if (action === "skills") {
+            return JSON.stringify({ skills: graphSkills() });
           }
           if (action === "restore-change") {
             const id = Number(args.changeId);

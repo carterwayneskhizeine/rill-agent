@@ -3,7 +3,7 @@ import { defineFacet, sessionOf, Translations } from "@earendil-works/pi-roam/v1
 import { appView, ErrorLine, homePath, useAction, useHeld, useLinkHref, useLinks, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent } from "react";
 import { mainChat, memory } from "./contract.ts";
 import { midi } from "./plugin.ts";
 import { logo } from "./logo.ts";
@@ -16,59 +16,94 @@ type DocFull = DocMeta & { content: string };
 type Change = {
   id: number; at: number; author: "owner" | "assistant"; operation: string; path: string;
   before: string | null; after: string | null; summary: string; session?: string; entry?: string;
-  evidence?: string; version: number;
+  evidence?: string; version: number; commit?: string;
 };
 type Run = {
   id: string; session: string; started: number; finished?: number; status: string; model?: string; provider?: string;
   entries: number; input: number; output: number; cacheRead: number; cacheWrite: number; duration: number;
   changes: number; skipped: number; error?: string; fromCursor: number; toCursor: number;
 };
+type GitFile = { path: string; status: string; before?: string | null; after?: string | null };
+type GitCommit = {
+  sha: string; parents: string[]; at: number; authorName: string; authorEmail: string;
+  subject: string; body: string; files: GitFile[];
+};
+type GitStatus = {
+  head: string | null; remote: string | null; pending: number; lastError?: string;
+  push: { state: string; attempts: number; lastError?: string; updatedAt: number; head?: string };
+};
+type Skill = { id: string; name: string; description: string; source: string; kind: "skill" };
 type Status = {
   verification: { ok: boolean; problem?: string }; paused: boolean;
-  counts: { files: number; core: number; topics: number }; runs: Run[];
+  counts: { files: number; core: number; topics: number; external?: number }; runs: Run[];
   pending: { session: string; status: string; error?: string; updatedAt: number }[];
-  syncing: boolean; pendingCount: number;
+  syncing: boolean; pendingCount: number; git?: GitStatus;
 };
 type Args = {
   action: string; path: string; title: string; description: string; content: string; links: string;
-  expectedVersion: string; changeId: string; side: string; query: string; paused: string; text: string; limit: string;
+  expectedVersion: string; changeId: string; side: string; query: string; paused: string; text: string;
+  limit: string; newPath: string; sha: string; remote: string; commitPath: string;
 };
 const EMPTY_ARGS: Args = {
   action: "", path: "", title: "", description: "", content: "", links: "",
   expectedVersion: "", changeId: "", side: "", query: "", paused: "", text: "", limit: "",
+  newPath: "", sha: "", remote: "", commitPath: "",
 };
+
+const ui = {
+  canvas: "var(--semantic-color-background-canvas, transparent)",
+  fill: "var(--semantic-color-background-fill-secondary, rgba(127,127,127,0.08))",
+  ghost: "var(--semantic-color-background-fill-ghost-neutral, transparent)",
+  ghostHover: "var(--semantic-color-background-fill-ghost-neutral-hover, rgba(127,127,127,0.14))",
+  ghostActive: "var(--semantic-color-background-fill-ghost-neutral-active, rgba(127,127,127,0.2))",
+  border: "var(--semantic-color-border-primary, rgba(127,127,127,0.32))",
+  border2: "var(--semantic-color-border-secondary, rgba(127,127,127,0.2))",
+  text: "var(--semantic-color-text-primary, inherit)",
+  text2: "var(--semantic-color-text-secondary, inherit)",
+  link: "var(--semantic-color-text-link, LinkText)",
+  positive: "var(--semantic-color-text-positive, inherit)",
+  negative: "var(--semantic-color-text-negative, inherit)",
+  warning: "var(--semantic-color-text-warning, inherit)",
+  focus: "var(--semantic-color-focus-ring, Highlight)",
+};
+const buttonStyle = {
+  display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5,
+  border: `1px solid ${ui.border}`, borderRadius: 7, padding: "5px 10px", minHeight: 30,
+  background: ui.ghost, color: ui.text, cursor: "pointer", font: "inherit", fontSize: 12,
+} as const;
+const iconButton = { ...buttonStyle, padding: "4px 7px", minWidth: 30 } as const;
+const inputStyle = {
+  width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: 7,
+  border: `1px solid ${ui.border}`, background: ui.canvas, color: ui.text, font: "inherit", fontSize: 13,
+} as const;
 
 function shortTime(at: number) {
   const date = new Date(at);
-  const now = Date.now();
-  const diff = now - at;
-  if (diff >= 0 && diff < 86_400_000) return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (Date.now() - at < 86_400_000) return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 function fullTime(at: number) {
   return new Date(at).toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
-function authorLabel(author: string) { return author === "owner" ? "You" : "Rill"; }
+function originOf(commit: { body?: string; authorName?: string }) {
+  if (commit.body && /^Origin:\s*Owner\b/imu.test(commit.body)) return "Owner";
+  return "Rill";
+}
+function fileName(path: string) { return path.split("/").at(-1)?.replace(/\.md$/u, "") ?? path; }
+function dirName(path: string) { return path.includes("/") ? path.split("/")[0]! : ""; }
+function isIndex(path: string) { return path.split("/").at(-1) === "MEMORY.md"; }
+function isRoot(path: string) { return path === "human.md" || path === "persona.md" || path === "MEMORY.md"; }
 
 type DiffLine = { type: "same" | "add" | "remove"; text: string };
-function diffLines(before: string | null, after: string | null): DiffLine[] {
+function diffLines(before: string | null | undefined, after: string | null | undefined): DiffLine[] {
   const left = (before ?? "").split("\n");
   const right = (after ?? "").split("\n");
-  if (before === null) return right.map(text => ({ type: "add" as const, text }));
-  if (after === null) return left.map(text => ({ type: "remove" as const, text }));
-  if (left.length > 260 || right.length > 260) {
-    const out: DiffLine[] = [];
-    for (const line of left) out.push({ type: "remove", text: line });
-    for (const line of right) out.push({ type: "add", text: line });
-    return out;
-  }
+  if (before === null || before === undefined) return right.map(text => ({ type: "add" as const, text }));
+  if (after === null || after === undefined) return left.map(text => ({ type: "remove" as const, text }));
+  if (left.length > 260 || right.length > 260) return [...left.map(text => ({ type: "remove" as const, text })), ...right.map(text => ({ type: "add" as const, text }))];
   const n = left.length, m = right.length;
   const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i]![j] = left[i] === right[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
-    }
-  }
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i]![j] = left[i] === right[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
   const out: DiffLine[] = [];
   let i = 0, j = 0;
   while (i < n && j < m) {
@@ -81,25 +116,30 @@ function diffLines(before: string | null, after: string | null): DiffLine[] {
   return out;
 }
 
-function ChangeDiff({ change }: { change: Change }) {
-  const lines = useMemo(() => diffLines(change.before, change.after), [change]);
-  const shown = lines.slice(0, 400);
-  return <div style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12, lineHeight: 1.55, maxHeight: 260, overflow: "auto", border: "1px solid var(--color-border, #e2e8f0)", borderRadius: 8, padding: "6px 0", background: "var(--color-surface, #fff)" }}>
+function DiffView({ before, after }: { before: string | null | undefined; after: string | null | undefined }) {
+  const lines = useMemo(() => diffLines(before, after), [before, after]);
+  const shown = lines.slice(0, 500);
+  return <div style={{
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12, lineHeight: 1.55,
+    maxHeight: 300, overflow: "auto", border: `1px solid ${ui.border2}`, borderRadius: 8, padding: "5px 0", background: ui.canvas,
+  }}>
+    {shown.length === 0 && <div style={{ padding: "4px 8px", color: ui.text2 }}>No text changes.</div>}
     {shown.map((line, index) => (
       <div key={index} style={{
         whiteSpace: "pre-wrap", wordBreak: "break-word", padding: "0 8px",
-        color: line.type === "add" ? "#166534" : line.type === "remove" ? "#991b1b" : "inherit",
-        background: line.type === "add" ? "rgba(34,197,94,0.12)" : line.type === "remove" ? "rgba(239,68,68,0.12)" : "transparent",
+        color: line.type === "add" ? ui.positive : line.type === "remove" ? ui.negative : ui.text,
+        background: line.type === "add" ? "color-mix(in srgb, var(--semantic-color-text-positive, green) 12%, transparent)"
+          : line.type === "remove" ? "color-mix(in srgb, var(--semantic-color-text-negative, red) 12%, transparent)" : "transparent",
       }}>
         <span style={{ userSelect: "none", opacity: 0.55, marginRight: 6 }}>{line.type === "add" ? "+" : line.type === "remove" ? "−" : " "}</span>
         {line.text || " "}
       </div>
     ))}
-    {lines.length > shown.length && <div style={{ padding: "4px 8px", opacity: 0.6 }}>… {lines.length - shown.length} more lines</div>}
+    {lines.length > shown.length && <div style={{ padding: "4px 8px", color: ui.text2 }}>… {lines.length - shown.length} more lines</div>}
   </div>;
 }
 
-function Heatmap({ changes, weeks }: { changes: Change[]; weeks: number }) {
+function Heatmap({ changes, weeks = 26 }: { changes: Change[]; weeks?: number }) {
   const cells = useMemo(() => {
     const counts = new Map<string, number>();
     for (const change of changes) {
@@ -123,125 +163,316 @@ function Heatmap({ changes, weeks }: { changes: Change[]; weeks: number }) {
     }
     return columns;
   }, [changes, weeks]);
-  const shade = (count: number) => count === 0 ? "var(--color-border, #e2e8f0)" : count === 1 ? "#93c5fd" : count === 2 ? "#60a5fa" : count === 3 ? "#3b82f6" : "#1d4ed8";
-  const total = changes.filter(change => Date.now() - change.at < 183 * 86_400_000).length;
-  return <div>
-    <div style={{ display: "flex", gap: 2, overflow: "hidden" }}>
+  const shade = (count: number) => count === 0
+    ? ui.border2
+    : `color-mix(in srgb, ${ui.link} ${Math.min(90, 28 + count * 22)}%, transparent)`;
+  return <div style={{ overflow: "hidden" }}>
+    <div style={{ display: "flex", gap: 2, overflowX: "auto", paddingBottom: 2 }}>
       {cells.map((column, index) => <div key={index} style={{ display: "flex", flexDirection: "column", gap: 2, flex: "0 0 auto" }}>
         {column.map(cell => <div key={cell.day} title={`${cell.day}: ${cell.count} change${cell.count === 1 ? "" : "s"}`}
           style={{ width: 7, height: 7, borderRadius: 2, background: shade(cell.count) }} />)}
       </div>)}
     </div>
-    <div style={{ fontSize: 12, opacity: 0.65, marginTop: 4 }}>{total} change{total === 1 ? "" : "s"} in the last 6 months</div>
   </div>;
 }
 
-function GraphView({ docs, selectedPath, onSelect, narrow }: {
-  docs: DocMeta[]; selectedPath: string | null; onSelect: (path: string) => void; narrow: boolean;
+type GraphNode = {
+  id: string; kind: "core" | "external" | "skill"; label: string; path?: string;
+  description: string; chars: number; group: string; x: number; y: number; r: number;
+};
+function computeGraph(docs: DocMeta[], skills: Skill[]) {
+  const raw: Omit<GraphNode, "x" | "y">[] = [];
+  for (const doc of docs) {
+    const chars = doc.size ?? 0;
+    raw.push({
+      id: doc.path, kind: doc.core ? "core" : "external", label: isRoot(doc.path) ? fileName(doc.path) : fileName(doc.path),
+      path: doc.path, description: doc.description || doc.path, chars,
+      group: doc.core ? "Core" : (dirName(doc.path) || "External"),
+      r: Math.max(8, Math.min(17, 8 + Math.sqrt(Math.max(0, chars)) / 8)),
+    });
+  }
+  for (const skill of skills) {
+    raw.push({ id: skill.id, kind: "skill", label: skill.name, description: skill.description || `Skill (${skill.source})`, chars: 0, group: "Skills", r: 8 });
+  }
+  const groups = [...new Set(raw.map(node => node.group))].sort((a, b) => a.localeCompare(b));
+  const nodes: GraphNode[] = raw.map((node, index) => {
+    const groupIndex = groups.indexOf(node.group);
+    const centreAngle = (groupIndex / Math.max(1, groups.length)) * Math.PI * 2 - Math.PI / 2;
+    const centre = groups.length <= 1 ? { x: 460, y: 280 } : { x: 460 + Math.cos(centreAngle) * 210, y: 280 + Math.sin(centreAngle) * 165 };
+    const members = raw.filter(item => item.group === node.group);
+    const memberIndex = members.indexOf(node);
+    const angle = (memberIndex / Math.max(1, members.length)) * Math.PI * 2;
+    const radius = members.length === 1 ? 0 : Math.min(85, 26 + members.length * 4);
+    return { ...node, x: centre.x + Math.cos(angle) * radius + ((index % 3) - 1) * 4, y: centre.y + Math.sin(angle) * radius };
+  });
+  const indexById = new Map(nodes.map((node, index) => [node.id, index]));
+  const edges: { source: number; target: number }[] = [];
+  const seen = new Set<string>();
+  for (const doc of docs) {
+    const from = indexById.get(doc.path);
+    if (from === undefined) continue;
+    for (const target of doc.links ?? []) {
+      const to = indexById.get(target);
+      if (to === undefined || to === from) continue;
+      const key = from < to ? `${from}:${to}` : `${to}:${from}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edges.push({ source: from, target: to });
+    }
+  }
+  return { nodes, edges, groups };
+}
+function layoutPositions(nodes: GraphNode[], edges: { source: number; target: number }[]) {
+  const count = Math.min(nodes.length, 120);
+  const list = nodes.slice(0, count);
+  const groupCentre = new Map<string, { x: number; y: number; n: number }>();
+  for (const node of list) {
+    const value = groupCentre.get(node.group) ?? { x: 0, y: 0, n: 0 };
+    value.x += node.x; value.y += node.y; value.n++;
+    groupCentre.set(node.group, value);
+  }
+  for (const value of groupCentre.values()) { value.x /= value.n; value.y /= value.n; }
+  for (let iteration = 0; iteration < 110; iteration++) {
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const a = list[i]!, b = list[j]!;
+      let dx = b.x - a.x, dy = b.y - a.y;
+      let dist = Math.hypot(dx, dy) || 0.01;
+      const min = a.r + b.r + 26;
+      if (dist < 130) {
+        const push = (130 - dist) * 0.012;
+        dx /= dist; dy /= dist;
+        a.x -= dx * push; a.y -= dy * push; b.x += dx * push; b.y += dy * push;
+        if (dist < min) { const extra = (min - dist) * 0.22; a.x -= dx * extra; a.y -= dy * extra; b.x += dx * extra; b.y += dy * extra; }
+      }
+    }
+    for (const edge of edges) {
+      if (edge.source >= list.length || edge.target >= list.length) continue;
+      const a = list[edge.source]!, b = list[edge.target]!;
+      let dx = b.x - a.x, dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy) || 0.01;
+      if (dist > 115) { const pull = (dist - 115) * 0.018; dx /= dist; dy /= dist; a.x += dx * pull; a.y += dy * pull; b.x -= dx * pull; b.y -= dy * pull; }
+    }
+    for (const node of list) {
+      const centre = groupCentre.get(node.group)!;
+      node.x += (centre.x - node.x) * 0.025;
+      node.y += (centre.y - node.y) * 0.025;
+      node.x += (460 - node.x) * 0.004;
+      node.y += (280 - node.y) * 0.004;
+      node.x = Math.max(70, Math.min(850, node.x));
+      node.y = Math.max(60, Math.min(500, node.y));
+    }
+  }
+  return list;
+}
+
+function GraphView({ docs, skills, selectedPath, onSelect }: {
+  docs: DocMeta[]; skills: Skill[]; selectedPath: string | null; onSelect: (path: string) => void;
 }) {
+  const graph = useMemo(() => computeGraph(docs, skills), [docs, skills]);
+  const [positions, setPositions] = useState<GraphNode[]>([]);
   const [zoom, setZoom] = useState(1);
-  const layout = useMemo(() => {
-    const existing = new Set(docs.map(doc => doc.path));
-    const groups = new Map<string, DocMeta[]>();
-    for (const doc of docs) {
-      const key = doc.core ? "core" : doc.category;
-      const list = groups.get(key) ?? [];
-      list.push(doc);
-      groups.set(key, list);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<{ kind: "node" | "pan"; id?: string; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragRef = useRef(dragging);
+  dragRef.current = dragging;
+  useEffect(() => { setPositions(layoutPositions(graph.nodes, graph.edges)); }, [graph]);
+  const nodes = positions.length ? positions : layoutPositions(graph.nodes, graph.edges);
+  const indexById = new Map(nodes.map((node, index) => [node.id, index]));
+  const neighbours = new Set<string>();
+  if (selectedPath) neighbours.add(selectedPath);
+  if (hovered) {
+    neighbours.add(hovered);
+    for (const edge of graph.edges) {
+      const a = nodes[edge.source]?.id, b = nodes[edge.target]?.id;
+      if (a === hovered && b) neighbours.add(b);
+      if (b === hovered && a) neighbours.add(a);
     }
-    const keys = [...groups.keys()].sort((a, b) => a === "core" ? -1 : b === "core" ? 1 : a.localeCompare(b));
-    const positions = new Map<string, { x: number; y: number; r: number; doc: DocMeta }>();
-    const boxes: { x: number; y: number; w: number; h: number; label: string; count: number }[] = [];
-    const cols = narrow ? 1 : 2;
-    const groupWidth = narrow ? 278 : 390;
-    const gap = narrow ? 16 : 28;
-    const origin = narrow ? 10 : 20;
-    let x = origin, y = origin, col = 0, rowY = origin, rowH = 0;
-    for (const key of keys) {
-      const list = groups.get(key)!;
-      const colsInGroup = Math.min(3, Math.max(1, Math.ceil(Math.sqrt(list.length))));
-      const rows = Math.ceil(list.length / colsInGroup);
-      const cellW = (groupWidth - 30) / colsInGroup;
-      const cellH = 78;
-      const boxH = 34 + rows * cellH + 8;
-      if (col >= cols) { col = 0; x = origin; y = rowY + rowH + gap; rowY = y; rowH = 0; }
-      boxes.push({ x, y, w: groupWidth, h: boxH, label: key === "core" ? "Core memory" : key, count: list.length });
-      list.sort((a, b) => a.path.localeCompare(b.path));
-      for (let index = 0; index < list.length; index++) {
-        const doc = list[index]!;
-        const cx = x + 16 + (index % colsInGroup) * cellW + cellW / 2;
-        const cy = y + 34 + Math.floor(index / colsInGroup) * cellH + cellH / 2;
-        const r = Math.max(8, Math.min(24, Math.sqrt(Math.max(40, doc.size ?? 180)) / 5.5));
-        positions.set(doc.path, { x: cx, y: cy, r, doc });
-      }
-      rowH = Math.max(rowH, boxH);
-      x += groupWidth + gap;
-      col++;
+  }
+  const groupBoxes = graph.groups.map(group => {
+    const members = nodes.filter(node => node.group === group);
+    if (members.length === 0) return null;
+    const minX = Math.min(...members.map(node => node.x - node.r)) - 26;
+    const maxX = Math.max(...members.map(node => node.x + node.r)) + 26;
+    const minY = Math.min(...members.map(node => node.y - node.r)) - 26;
+    const maxY = Math.max(...members.map(node => node.y + node.r)) + 30;
+    return { group, minX, minY, width: maxX - minX, height: maxY - minY };
+  }).filter(Boolean) as { group: string; minX: number; minY: number; width: number; height: number }[];
+  const hoverNode = hovered ? nodes.find(node => node.id === hovered) : undefined;
+  const pointToSvg = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg) return { x: 0, y: 0 };
+    const rect = svg.getBoundingClientRect();
+    return { x: ((clientX - rect.left) / rect.width) * 920, y: ((clientY - rect.top) / rect.height) * 560 };
+  };
+  const startPan = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setDragging({ kind: "pan", startX: event.clientX, startY: event.clientY, originX: pan.x, originY: pan.y, moved: false });
+  };
+  const startNode = (event: ReactPointerEvent<SVGGElement>, node: GraphNode) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setDragging({ kind: "node", id: node.id, startX: event.clientX, startY: event.clientY, originX: node.x, originY: node.y, moved: false });
+  };
+  const pointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const current = dragRef.current;
+    if (!current) return;
+    const dx = event.clientX - current.startX, dy = event.clientY - current.startY;
+    if (Math.abs(dx) + Math.abs(dy) > 3) current.moved = true;
+    if (current.kind === "pan") setPan({ x: current.originX + dx, y: current.originY + dy });
+    else if (current.id) {
+      const point = pointToSvg(event.clientX, event.clientY);
+      setPositions(previous => previous.map(node => node.id === current.id ? { ...node, x: (point.x - pan.x) / zoom, y: (point.y - pan.y) / zoom } : node));
     }
-    const edges: { from: string; to: string }[] = [];
-    for (const doc of docs) {
-      for (const raw of doc.links ?? []) {
-        const target = raw.startsWith("#") ? `${doc.path.split("/").slice(0, -1).join("/")}/${raw.slice(1)}` : raw;
-        if (existing.has(target) && target !== doc.path) edges.push({ from: doc.path, to: target });
-      }
+  };
+  const pointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const current = dragRef.current;
+    setDragging(null);
+    if (current && current.kind === "node" && !current.moved && current.id) {
+      const node = nodes.find(item => item.id === current.id);
+      if (node?.path) onSelect(node.path);
     }
-    const width = Math.max(narrow ? 300 : 400, ...boxes.map(box => box.x + box.w + origin));
-    const height = Math.max(320, ...boxes.map(box => box.y + box.h + origin));
-    return { positions, boxes, edges, width, height };
-  }, [docs, narrow]);
-
-  if (docs.length === 0) return <EmptyMemory />;
-  return <div style={{ minWidth: 0, width: "100%" }}>
-    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8, fontSize: 12 }}>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 10, height: 10, borderRadius: 5, background: "#2563eb", display: "inline-block" }} />Core</span>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 10, height: 10, borderRadius: 5, background: "#64748b", display: "inline-block" }} />External</span>
-      <span style={{ opacity: 0.65, flex: "1 1 190px", minWidth: 0 }}>Node size follows file length. Links are real references stored in the files.</span>
-      <span style={{ marginLeft: narrow ? 0 : "auto", display: "inline-flex", gap: 4 }}>
-        <button type="button" aria-label="Zoom out" onClick={() => setZoom(value => Math.max(0.5, Number((value - 0.15).toFixed(2))))} style={smallButton}>−</button>
-        <span style={{ minWidth: 40, textAlign: "center" }}>{Math.round(zoom * 100)}%</span>
-        <button type="button" aria-label="Zoom in" onClick={() => setZoom(value => Math.min(2, Number((value + 0.15).toFixed(2))))} style={smallButton}>+</button>
-        <button type="button" onClick={() => setZoom(1)} style={smallButton}>Reset</button>
-      </span>
-    </div>
-    <div style={{ border: "1px solid var(--color-border, #e2e8f0)", borderRadius: 10, overflow: "auto", background: "var(--color-surface, #fff)", maxHeight: "68vh", minWidth: 0, width: "100%", boxSizing: "border-box" }}>
-      <svg role="img" aria-label="Memory graph of files and their references" width={Math.round(layout.width * zoom)} height={Math.round(layout.height * zoom)} viewBox={`0 0 ${layout.width} ${layout.height}`} style={{ display: "block" }}>
-        {layout.boxes.map(box => <g key={box.label}>
-          <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={10} fill="rgba(148,163,184,0.08)" stroke="#cbd5e1" strokeDasharray="4 4" />
-          <text x={box.x + 12} y={box.y + 20} fontSize={12} fill="#475569" fontWeight={600}>{box.label} · {box.count}</text>
-        </g>)}
-        {layout.edges.map((edge, index) => {
-          const a = layout.positions.get(edge.from), b = layout.positions.get(edge.to);
-          if (!a || !b) return null;
-          return <line key={index} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#94a3b8" strokeWidth={1.2} strokeOpacity={0.7} />;
-        })}
-        {[...layout.positions.values()].map(node => {
-          const selected = node.doc.path === selectedPath;
-          const fill = node.doc.core ? "#2563eb" : "#64748b";
-          const label = node.doc.path.split("/").pop()!.replace(/\.md$/u, "");
-          return <g key={node.doc.path} role="button" tabIndex={0} aria-label={`${node.doc.title} (${node.doc.path})`}
-            onClick={() => onSelect(node.doc.path)}
-            onKeyDown={(event: { key: string; preventDefault(): void }) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(node.doc.path); } }}
-            style={{ cursor: "pointer", outline: "none" }}>
-            <title>{node.doc.title} — {node.doc.path}</title>
-            <circle cx={node.x} cy={node.y} r={node.r} fill={selected ? "#f59e0b" : fill} fillOpacity={selected ? 1 : 0.9}
-              stroke={selected ? "#92400e" : "#fff"} strokeWidth={selected ? 2.5 : 1.5} />
-            <text x={node.x} y={node.y + node.r + 12} textAnchor="middle" fontSize={10} fill="#334155">{label.length > 18 ? label.slice(0, 16) + "…" : label}</text>
-          </g>;
-        })}
+  };
+  const zoomBy = (factor: number) => setZoom(value => Math.max(0.12, Math.min(2.4, Number((value * factor).toFixed(3)))));
+  if (nodes.length === 0) {
+    return <div style={{ padding: "48px 16px", textAlign: "center", color: ui.text2, border: `1px dashed ${ui.border}`, borderRadius: 10 }}>No memory files to show.</div>;
+  }
+  const showLabels = zoom >= 0.33;
+  return <div style={{ position: "relative", width: "100%", minWidth: 0 }}>
+    <div style={{ position: "relative", border: `1px solid ${ui.border2}`, borderRadius: 10, overflow: "hidden", background: ui.canvas }}>
+      <svg ref={svgRef} role="img" aria-label="Memory graph (core, external and skills)" width="100%" height="100%" viewBox="0 0 920 560"
+        style={{ display: "block", minHeight: 360, maxHeight: "70vh", touchAction: "none", cursor: dragging ? "grabbing" : "grab", background: ui.canvas }}
+        onWheel={(event: WheelEvent<SVGSVGElement>) => { event.preventDefault(); zoomBy(event.deltaY < 0 ? 1.08 : 0.92); }}
+        onDoubleClick={() => setZoom(value => value < 1.6 ? Math.min(2.4, value * 1.35) : 1)}
+        onPointerDown={startPan} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
+        <defs>
+          <pattern id="rill-memory-dots" width="18" height="18" patternUnits="userSpaceOnUse">
+            <circle cx="1.5" cy="1.5" r="1" fill={ui.border2} />
+          </pattern>
+        </defs>
+        <rect x="0" y="0" width="920" height="560" fill="url(#rill-memory-dots)" />
+        <g transform={`translate(${pan.x},${pan.y}) scale(${zoom})`}>
+          {groupBoxes.map(box => <g key={box.group} pointerEvents="none">
+            <rect x={box.minX} y={box.minY} width={box.width} height={box.height} rx={2} fill="none" stroke={ui.border} strokeWidth={1} strokeDasharray="4 4" />
+            <text x={box.minX + 6} y={box.minY + 14} fontSize={10} fontWeight={600} fill={ui.text2} style={{ textTransform: "uppercase", letterSpacing: "0.05em" }}>{box.group}</text>
+          </g>)}
+          {graph.edges.map((edge, index) => {
+            const a = nodes[edge.source], b = nodes[edge.target];
+            if (!a || !b) return null;
+            const active = (hovered && (a.id === hovered || b.id === hovered)) || (selectedPath && (a.id === selectedPath || b.id === selectedPath));
+            const dim = hovered && !active;
+            return <line key={index} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
+              stroke={active ? "#2737d0" : ui.text2} strokeWidth={active ? 1.3 : 0.85}
+              opacity={dim ? 0.08 : active ? 0.7 : 0.2} pointerEvents="none" />;
+          })}
+          {nodes.map(node => {
+            const selected = selectedPath === node.id;
+            const isHover = hovered === node.id;
+            const dim = hovered && !isHover && !neighbours.has(node.id);
+            const fill = node.kind === "core" ? "#3033c8" : node.kind === "skill" ? "#efc15d" : "#d7dbe0";
+            const labelVisible = showLabels || selected || isHover || neighbours.has(node.id);
+            return <g key={node.id} data-graph-node={node.kind} transform={`translate(${node.x},${node.y})`}
+              style={{ cursor: node.path ? "pointer" : "default", opacity: dim ? 0.24 : 1 }}
+              onPointerDown={(event: ReactPointerEvent<SVGGElement>) => startNode(event, node)}
+              onMouseEnter={() => setHovered(node.id)} onMouseLeave={() => setHovered(null)}>
+              {selected && <circle r={node.r + 5} fill="none" stroke="#2737d0" strokeWidth={2} opacity={0.75} />}
+              <circle r={node.r} fill={fill} stroke="var(--semantic-color-background-canvas, white)" strokeWidth={1.6} />
+              {labelVisible && <text y={node.r + 13} textAnchor="middle" fontSize={11} fill={ui.text} style={{ pointerEvents: "none", fontWeight: selected ? 600 : 400 }}>
+                {node.label.length > 24 ? node.label.slice(0, 22) + "…" : node.label}
+              </text>}
+            </g>;
+          })}
+        </g>
       </svg>
+      <div data-graph-legend="" style={{ position: "absolute", left: 12, bottom: 12, display: "flex", flexDirection: "column", gap: 5, padding: "8px 10px", borderRadius: 8, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 88%, transparent)", border: `1px solid ${ui.border2}`, fontSize: 11, color: ui.text, pointerEvents: "none" }}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <span>Nodes:</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 9, height: 9, borderRadius: 5, background: "#3033c8", display: "inline-block" }} />Core</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 9, height: 9, borderRadius: 5, background: "#d7dbe0", display: "inline-block" }} />External</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 9, height: 9, borderRadius: 5, background: "#efc15d", display: "inline-block" }} />Skills</span>
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <span>File length:</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 14, height: 14, borderRadius: 8, background: ui.text2, opacity: 0.6, display: "inline-block" }} />10k</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 10, height: 10, borderRadius: 6, background: ui.text2, opacity: 0.6, display: "inline-block" }} />5k</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 7, height: 7, borderRadius: 5, background: ui.text2, opacity: 0.6, display: "inline-block" }} />0k</span>
+        </div>
+        <div>Map: References · Groups</div>
+      </div>
+      {hoverNode && <div style={{ position: "absolute", left: 12, top: 12, maxWidth: 280, padding: "7px 10px", borderRadius: 8, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 92%, transparent)", border: `1px solid ${ui.border}`, fontSize: 12, color: ui.text, pointerEvents: "none" }}>
+        <div style={{ fontWeight: 600 }}>{hoverNode.label}</div>
+        {hoverNode.path && <div style={{ color: ui.text2, fontSize: 11 }}>{hoverNode.path} · {hoverNode.chars.toLocaleString()} chars</div>}
+        <div style={{ color: ui.text2, marginTop: 3 }}>{hoverNode.description}</div>
+      </div>}
+      <div style={{ position: "absolute", right: 12, bottom: 12, display: "flex", flexDirection: "column", gap: 4 }}>
+        <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1.2)} style={{ ...iconButton, width: 28, height: 28, padding: 0, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 90%, transparent)" }}>+</button>
+        <button type="button" aria-label="Zoom out" onClick={() => zoomBy(1 / 1.2)} style={{ ...iconButton, width: 28, height: 28, padding: 0, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 90%, transparent)" }}>−</button>
+        <button type="button" aria-label="Reset view" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); setPositions(layoutPositions(graph.nodes, graph.edges)); }} style={{ ...iconButton, width: 28, height: 28, padding: 0, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 90%, transparent)" }}>↺</button>
+      </div>
     </div>
   </div>;
 }
 
-const smallButton = {
-  border: "1px solid var(--color-border, #cbd5e1)", background: "var(--color-surface, #fff)", color: "inherit",
-  borderRadius: 6, padding: "2px 8px", cursor: "pointer", fontSize: 12,
-} as const;
+function CommitDetail({ detail, onRestore, restoring, pathFilter }: {
+  detail: GitCommit; onRestore?: (side: "before" | "after") => void; restoring?: boolean; pathFilter?: string;
+}) {
+  const files = pathFilter ? detail.files.filter(file => file.path === pathFilter) : detail.files;
+  return <div style={{ display: "grid", gap: 10 }}>
+    <div style={{ display: "flex", gap: 8, justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap" }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontWeight: 600, fontSize: 14, overflowWrap: "anywhere" }}>{detail.subject}</div>
+        <div style={{ fontSize: 12, color: ui.text2, marginTop: 2 }}>
+          {originOf(detail)} · {fullTime(detail.at)} · {detail.sha.slice(0, 8)}
+        </div>
+      </div>
+      {onRestore && <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button type="button" disabled={restoring} onClick={() => onRestore("before")} style={buttonStyle}>Undo this change</button>
+        <button type="button" disabled={restoring} onClick={() => onRestore("after")} style={buttonStyle}>Restore this version</button>
+      </div>}
+    </div>
+    {detail.body.trim() && <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12, color: ui.text2, fontFamily: "inherit" }}>{detail.body.trim()}</pre>}
+    {files.map(file => <div key={file.path} style={{ display: "grid", gap: 5 }}>
+      <div style={{ fontSize: 12, fontWeight: 600, display: "flex", gap: 6, alignItems: "center" }}>
+        <span style={{ padding: "1px 5px", borderRadius: 4, background: ui.fill, color: ui.text2, fontSize: 10 }}>{file.status}</span>
+        <span style={{ overflowWrap: "anywhere" }}>{file.path}</span>
+      </div>
+      <DiffView before={file.before} after={file.after} />
+    </div>)}
+    {files.length === 0 && <div style={{ fontSize: 12, color: ui.text2 }}>No file changes for this view.</div>}
+  </div>;
+}
 
-function EmptyMemory() {
-  return <div style={{ padding: "40px 16px", textAlign: "center", opacity: 0.75, border: "1px dashed var(--color-border, #cbd5e1)", borderRadius: 10 }}>
-    <div style={{ fontWeight: 600, marginBottom: 6 }}>No memories yet</div>
-    <div>Chat with Rill in a private conversation about your projects, preferences and plans. Durable details are saved here automatically in the background.</div>
+function CommitList({ commits, selectedSha, onSelect }: { commits: GitCommit[]; selectedSha: string | null; onSelect: (commit: GitCommit) => void }) {
+  if (commits.length === 0) return <div style={{ fontSize: 12, color: ui.text2 }}>No Git history yet. Each memory change creates a commit.</div>;
+  return <div style={{ display: "grid", gap: 2, maxHeight: 280, overflow: "auto" }}>
+    {commits.map(commit => {
+      const active = selectedSha === commit.sha;
+      return <button key={commit.sha} type="button" onClick={() => onSelect(commit)} style={{
+        ...buttonStyle, justifyContent: "space-between", textAlign: "left", width: "100%", padding: "7px 9px",
+        background: active ? ui.ghostActive : ui.ghost, borderColor: active ? ui.border : "transparent",
+      }}>
+        <span style={{ minWidth: 0, display: "grid", gap: 2 }}>
+          <span style={{ fontSize: 12, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{commit.subject}</span>
+          <span style={{ fontSize: 11, color: ui.text2 }}>{originOf(commit)} · {shortTime(commit.at)}</span>
+        </span>
+        <span style={{ fontSize: 10, color: ui.text2, fontFamily: "ui-monospace, monospace" }}>{commit.sha.slice(0, 7)}</span>
+      </button>;
+    })}
+  </div>;
+}
+
+function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+  return <div role="dialog" aria-modal="true" aria-label={title} style={{
+    position: "fixed", inset: 0, zIndex: 50, display: "grid", placeItems: "center", padding: 16,
+    background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 40%, rgba(0,0,0,0.5))",
+  }} onMouseDown={(event: MouseEvent<HTMLDivElement>) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div style={{ width: "min(460px, 100%)", boxSizing: "border-box", padding: 16, borderRadius: 12, border: `1px solid ${ui.border}`, background: ui.canvas, color: ui.text, display: "grid", gap: 12, boxShadow: "0 16px 48px rgba(0,0,0,0.3)" }}>
+      <div style={{ fontWeight: 650, fontSize: 15 }}>{title}</div>
+      {children}
+    </div>
   </div>;
 }
 
@@ -249,24 +480,37 @@ function MemoryPage() {
   const hold = useHeld(memory, {}, []);
   const action = useAction();
   const narrow = useNarrowViewport();
-  const [tab, setTab] = useState<"files" | "graph" | "history">("files");
+  const [mode, setMode] = useState<"files" | "graph">("files");
+  const [pane, setPane] = useState<"memory" | "history">("memory");
+  const [fileTab, setFileTab] = useState<"core" | "external">("core");
   const [docs, setDocs] = useState<DocMeta[]>([]);
   const [changes, setChanges] = useState<Change[]>([]);
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
+  const [commits, setCommits] = useState<GitCommit[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
   const [paused, setPaused] = useState(false);
   const [search, setSearch] = useState("");
   const [searchPaths, setSearchPaths] = useState<Set<string> | null>(null);
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ doc: DocFull; changes: Change[] } | null>(null);
+  const [fileCommits, setFileCommits] = useState<GitCommit[]>([]);
+  const [selectedCommit, setSelectedCommit] = useState<string | null>(null);
+  const [commitDetail, setCommitDetail] = useState<GitCommit | null>(null);
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [draftContent, setDraftContent] = useState("");
-  const [selectedChange, setSelectedChange] = useState<number | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const [recompile, setRecompile] = useState(true);
+  const [cancelDialog, setCancelDialog] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [manageOpen, setManageOpen] = useState(false);
   const [backupText, setBackupText] = useState("");
+  const [remoteDraft, setRemoteDraft] = useState("");
   const [loaded, setLoaded] = useState(false);
 
   const call = async (ctx: any, actionName: string, fields: Partial<Args> = {}) => {
@@ -277,23 +521,40 @@ function MemoryPage() {
     const data = await call(ctx, "files");
     setDocs(data.docs ?? []);
     setChanges(data.changes ?? []);
+    setSkills(data.skills ?? []);
+    setGitStatus(data.git ?? null);
     setPaused(!!data.paused);
+    if (!selectedPath) setCommits(data.commits ?? []);
     const state = await call(ctx, "status");
     setStatus(state);
+    if (state?.git) setGitStatus(state.git);
   };
-  const openDoc = async (ctx: any, path: string) => {
+  const loadCommit = async (ctx: any, sha: string, path?: string) => {
+    setSelectedCommit(sha);
+    const data = await call(ctx, "git-commit", { sha });
+    if (!data.commit) throw Error("That commit could not be loaded.");
+    setCommitDetail(data.commit);
+    if (path === undefined) setCommits(previous => previous.map(commit => commit.sha === sha ? { ...commit, files: data.commit.files ?? commit.files } : commit));
+  };
+  const openDoc = async (ctx: any, path: string, nextPane?: "memory" | "history") => {
     setSelectedPath(path);
     setEditing(false);
-    setConfirm(null);
+    setRenameOpen(false);
+    setDeleteOpen(false);
+    setCancelDialog(false);
+    setSelectedCommit(null);
+    setCommitDetail(null);
+    if (nextPane) setPane(nextPane);
     const data = await call(ctx, "file", { path });
     setDetail({ doc: data.doc, changes: data.changes ?? [] });
+    if (nextPane === "history" || pane === "history") {
+      const history = await call(ctx, "git-history", { path: data.doc.path, limit: "80" });
+      setFileCommits(history.commits ?? []);
+    }
   };
   const loadInitial = () => {
     if (hold.kind !== "ready" || loaded) return;
-    action.run(async ctx => {
-      await refresh(ctx);
-      setLoaded(true);
-    });
+    action.run(async ctx => { await refresh(ctx); setLoaded(true); });
   };
   useEffect(() => { loadInitial(); }, [hold.kind]);
   useEffect(() => {
@@ -310,324 +571,432 @@ function MemoryPage() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [hold.kind, loaded, search, docs.length]);
   useEffect(() => {
+    if (!search.trim() || fileTab !== "core") return;
+    const q = search.trim().toLowerCase();
+    const matches = searchPaths ?? new Set(docs.filter(doc => [doc.title, doc.description, doc.path].join(" ").toLowerCase().includes(q)).map(doc => doc.path));
+    const coreHit = docs.some(doc => doc.core && matches.has(doc.path));
+    const externalHit = docs.some(doc => !doc.core && matches.has(doc.path));
+    if (!coreHit && externalHit) setFileTab("external");
+  }, [search, searchPaths, docs, fileTab]);
+  useEffect(() => {
     if (hold.kind !== "ready" || !loaded) return;
     const timer = setInterval(() => {
+      if (editing || renameOpen || deleteOpen) return;
       action.run(async ctx => {
         const state = await call(ctx, "status");
         setStatus(state);
-        if (!editing) {
-          const data = await call(ctx, "files");
-          setDocs(data.docs ?? []);
-          setChanges(data.changes ?? []);
-          setPaused(!!data.paused);
-        }
+        const data = await call(ctx, "files");
+        setDocs(data.docs ?? []);
+        setChanges(data.changes ?? []);
+        setSkills(data.skills ?? []);
+        setGitStatus(data.git ?? null);
+        setPaused(!!data.paused);
+        if (!selectedPath) setCommits(data.commits ?? []);
       });
-    }, 6000);
+    }, 7000);
     return () => clearInterval(timer);
-  }, [hold.kind, loaded, editing]);
+  }, [hold.kind, loaded, editing, renameOpen, deleteOpen, selectedPath]);
 
-  const grouped = useMemo(() => {
-    const core = docs.filter(doc => doc.core);
-    const topics = docs.filter(doc => !doc.core);
-    const categories = new Map<string, DocMeta[]>();
-    for (const doc of topics) {
-      const list = categories.get(doc.category) ?? [];
+  const coreDocs = useMemo(() => docs.filter(doc => doc.core).sort((a, b) => (a.path === "human.md" ? 0 : a.path === "persona.md" ? 1 : 2) - (b.path === "human.md" ? 0 : b.path === "persona.md" ? 1 : 2)), [docs]);
+  const externalDirs = useMemo(() => {
+    const map = new Map<string, DocMeta[]>();
+    for (const doc of docs) {
+      if (doc.core) continue;
+      const directory = dirName(doc.path) || "General";
+      const list = map.get(directory) ?? [];
       list.push(doc);
-      categories.set(doc.category, list);
+      map.set(directory, list);
     }
-    return { core, categories: [...categories.entries()].sort((a, b) => a[0].localeCompare(b[0])) };
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([directory, list]) => [directory, list.sort((a, b) => a.path.localeCompare(b.path))] as const);
   }, [docs]);
   const filtered = useMemo(() => {
     if (!search.trim()) return null;
     if (searchPaths) return searchPaths;
     const q = search.trim().toLowerCase();
-    return new Set(docs.filter(doc =>
-      [doc.title, doc.description, doc.path, doc.legacy?.id ?? ""].join(" ").toLowerCase().includes(q)).map(doc => doc.path));
+    return new Set(docs.filter(doc => [doc.title, doc.description, doc.path, doc.legacy?.id ?? ""].join(" ").toLowerCase().includes(q)).map(doc => doc.path));
   }, [docs, search, searchPaths]);
-  const activeChange = useMemo(() => changes.find(change => change.id === selectedChange) ?? null, [changes, selectedChange]);
+  const dirty = editing && detail !== null && (draftContent !== detail.doc.content || draftTitle !== detail.doc.title || draftDescription !== detail.doc.description);
+  const endpoint = status?.git ?? gitStatus;
   const latestRun = status?.runs?.[0];
 
-  if (hold.kind === "failed") return <div style={{ padding: 24 }}><ErrorLine text={hold.error} /></div>;
-  if (hold.kind !== "ready") return <div style={{ padding: 24, opacity: 0.7 }}>Loading memory…</div>;
-
-  const saveEdit = () => action.run(async ctx => {
-    if (!detail) return;
-    const saved = await call(ctx, "save", {
-      path: detail.doc.path, title: draftTitle, description: draftDescription, content: draftContent,
-      links: JSON.stringify(detail.doc.links ?? []), expectedVersion: String(detail.doc.version),
-    });
-    await refresh(ctx);
-    await openDoc(ctx, saved.path);
-    setNotice("Memory saved.");
-  });
-  const deleteDoc = () => action.run(async ctx => {
-    if (!detail) return;
-    await call(ctx, "delete", { path: detail.doc.path, expectedVersion: String(detail.doc.version) });
-    setDetail(null);
-    setSelectedPath(null);
-    setEditing(false);
-    setConfirm(null);
-    await refresh(ctx);
-    setNotice("Memory deleted and forgotten.");
-  });
-  const restoreChange = (change: Change) => action.run(async ctx => {
-    await call(ctx, "restore-change", { changeId: String(change.id), side: "before" });
-    setConfirm(null);
-    setNotice("Memory change restored.");
-    await refresh(ctx);
-    if (selectedPath) await openDoc(ctx, selectedPath);
-  });
-  const togglePause = () => action.run(async ctx => {
-    const data = await call(ctx, "set-paused", { paused: paused ? "0" : "1" });
-    setPaused(!!data.paused);
-    await refresh(ctx);
-    setNotice(data.paused ? "Automatic learning and memory use are paused." : "Automatic learning resumed.");
-  });
-  const exportBackup = () => action.run(async ctx => {
-    const text = await call(ctx, "export");
-    const blob = new Blob([typeof text === "string" ? text : JSON.stringify(text)], { type: "application/json" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = "rill-memory-backup.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    setNotice("Backup exported.");
-  });
-  const restoreBackup = () => action.run(async ctx => {
-    if (!backupText.trim()) throw Error("Choose a backup file first.");
-    const report = await call(ctx, "restore-backup", { text: backupText });
-    await refresh(ctx);
-    setNotice(`Restored ${report.restored?.length ?? 0} file(s)${report.skipped?.length ? `; skipped ${report.skipped.length}` : ""}.`);
-  });
-  const deleteAll = () => action.run(async ctx => {
-    const result = await call(ctx, "delete-all");
-    setDetail(null); setSelectedPath(null); setConfirm(null);
-    await refresh(ctx);
-    setNotice(`Deleted ${result.deleted ?? 0} memory file(s). Forgotten topics will not be recreated automatically.`);
-  });
-
-  const selectNode = (path: string) => {
-    setTab("files");
+  const saveEdit = () => {
+    if (!detail || action.pending) return;
     action.run(async ctx => {
-      await openDoc(ctx, path);
+      const saved = await call(ctx, "save", {
+        path: detail.doc.path, title: draftTitle, description: draftDescription, content: draftContent,
+        expectedVersion: String(detail.doc.version), links: "",
+      });
+      await refresh(ctx);
+      if (recompile) await openDoc(ctx, saved.path);
+      else {
+        setDetail(previous => previous ? { ...previous, doc: saved } : previous);
+        setEditing(false);
+      }
+      setNotice(`Saved ${saved.path}.`);
     });
   };
+  const cancelEdit = () => {
+    if (dirty) { setCancelDialog(true); return; }
+    setEditing(false);
+    setCancelDialog(false);
+  };
+  const saveRef = useRef(saveEdit);
+  saveRef.current = saveEdit;
+  const cancelRef = useRef(cancelEdit);
+  cancelRef.current = cancelEdit;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        if (!editing) return;
+        event.preventDefault();
+        if (dirty) saveRef.current();
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "e") {
+        if (!detail || editing || renameOpen || deleteOpen) return;
+        event.preventDefault();
+        beginEditRef.current();
+      } else if (event.key === "Escape" && editing) {
+        event.preventDefault();
+        cancelRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing, dirty, detail, renameOpen, deleteOpen]);
+  const beginEditRef = useRef(() => {});
   const beginEdit = () => {
     if (!detail) return;
     setDraftTitle(detail.doc.title);
-    setDraftDescription(detail.doc.description ?? "");
+    setDraftDescription(detail.doc.description);
     setDraftContent(detail.doc.content);
+    setRecompile(true);
+    setPane("memory");
     setEditing(true);
+    setNotice("");
+  };
+  beginEditRef.current = beginEdit;
+
+  const doRename = () => action.run(async ctx => {
+    if (!detail) return;
+    const next = renameDraft.trim();
+    if (!next) throw Error("Enter a new file path.");
+    const result = await call(ctx, "rename", { path: detail.doc.path, newPath: next, expectedVersion: String(detail.doc.version) });
+    setRenameOpen(false);
+    await refresh(ctx);
+    await openDoc(ctx, result.path);
+    setNotice(`Renamed ${result.previousPath} to ${result.path}.`);
+  });
+  const doDelete = () => action.run(async ctx => {
+    if (!detail) return;
+    const path = detail.doc.path;
+    await call(ctx, "delete", { path, expectedVersion: String(detail.doc.version) });
+    setDeleteOpen(false);
+    setSelectedPath(null);
+    setDetail(null);
+    setFileCommits([]);
+    setCommitDetail(null);
+    setSelectedCommit(null);
+    await refresh(ctx);
+    setNotice(`Deleted ${path}. It will not be recreated by summaries or restore.`);
+  });
+  const doRestore = (sha: string, path: string, side: "before" | "after") => action.run(async ctx => {
+    const result = await call(ctx, "restore-git-commit", { sha, commitPath: path, side });
+    await refresh(ctx);
+    if (selectedPath) await openDoc(ctx, selectedPath);
+    const skipped = result.skipped ?? [];
+    setNotice(skipped.length ? `Restored ${result.restored?.length ?? 0} file(s); skipped ${skipped.length}: ${skipped[0]?.reason ?? ""}` : "Memory restored from Git history.");
+  });
+  const exportBackup = () => action.run(async ctx => {
+    const backup = await call(ctx, "export");
+    const text = JSON.stringify(backup, null, 2);
+    setBackupText(text);
+    try {
+      const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url; link.download = "rill-memory-backup.json";
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {}
+    setNotice("Memory backup exported.");
+  });
+  const restoreBackup = () => action.run(async ctx => {
+    if (!backupText.trim()) throw Error("Choose a backup file first.");
+    const result = await call(ctx, "restore-backup", { text: backupText });
+    await refresh(ctx);
+    if (selectedPath) await openDoc(ctx, selectedPath);
+    setNotice(`Restored ${result.restored?.length ?? 0} file(s); skipped ${result.skipped?.length ?? 0}.`);
+  });
+  const togglePause = () => action.run(async ctx => {
+    const next = !paused;
+    await call(ctx, "set-paused", { paused: next ? "1" : "0" });
+    setPaused(next);
+    await refresh(ctx);
+  });
+  const deleteAll = () => action.run(async ctx => {
+    const result = await call(ctx, "delete-all");
+    setSelectedPath(null); setDetail(null); setCommitDetail(null);
+    await refresh(ctx);
+    setNotice(`Deleted ${result.deleted ?? 0} external memory file(s); root files stayed in place.`);
+  });
+  const configureRemote = () => action.run(async ctx => {
+    const url = remoteDraft.trim();
+    if (!url) throw Error("Enter a Git remote URL.");
+    const state = await call(ctx, "configure-remote", { remote: url });
+    setGitStatus(state);
+    setNotice("Memory Git remote saved. Push runs in the background.");
+  });
+  const switchPane = (next: "memory" | "history") => {
+    setPane(next);
+    setSelectedCommit(null);
+    setCommitDetail(null);
+    if (next === "history" && selectedPath) {
+      action.run(async ctx => {
+        const history = await call(ctx, "git-history", { path: selectedPath, limit: "80" });
+        setFileCommits(history.commits ?? []);
+      });
+    }
   };
 
-  const tabButton = (id: "files" | "graph" | "history", label: string) => <button
-    type="button" role="tab" aria-selected={tab === id}
-    onClick={() => setTab(id)}
-    style={{
-      border: "none", background: tab === id ? "var(--color-fill-subtle, rgba(37,99,235,0.10))" : "transparent",
-      color: "inherit", fontWeight: tab === id ? 600 : 400, padding: "6px 12px", borderRadius: 7, cursor: "pointer", fontSize: 13,
-    }}>{label}</button>;
+  if (hold.kind === "failed") return <div style={{ padding: 24 }}><ErrorLine text={hold.error} /></div>;
+  if (hold.kind !== "ready") return <div style={{ padding: 24, color: ui.text2 }}>Loading memory…</div>;
 
-  const changesPanel = (showHeading: boolean) => <div style={{ display: "grid", gap: 10 }}>
-    {showHeading && <div style={{ fontWeight: 600, fontSize: 14 }}>Recent changes</div>}
-    <Heatmap changes={changes} weeks={narrow ? 13 : 26} />
-    <div style={{ display: "grid", gap: 4, maxHeight: narrow ? 220 : 200, overflow: "auto", paddingRight: 2 }}>
-      {changes.length === 0 && <div style={{ fontSize: 12, opacity: 0.65 }}>Changes appear here after Rill learns or you edit memory.</div>}
-      {changes.slice(0, 80).map(change => <button key={change.id} type="button" onClick={() => setSelectedChange(change.id)}
-        style={{
-          textAlign: "left", border: "1px solid var(--color-border, #e2e8f0)", borderRadius: 8, padding: "6px 8px",
-          background: selectedChange === change.id ? "var(--color-fill-subtle, rgba(37,99,235,0.08))" : "var(--color-surface, #fff)",
-          color: "inherit", cursor: "pointer", display: "grid", gap: 2,
-        }}>
-        <span style={{ fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{change.path}</span>
-        <span style={{ fontSize: 11, opacity: 0.75 }}>{authorLabel(change.author)} · {change.summary} · {shortTime(change.at)}</span>
-      </button>)}
+  const displayDocs = filtered ? docs.filter(doc => filtered.has(doc.path)) : docs;
+  const displayCore = coreDocs.filter(doc => !filtered || filtered.has(doc.path));
+  const displayDirs = externalDirs.map(([directory, list]) => [directory, list.filter(doc => !filtered || filtered.has(doc.path))] as const).filter(([, list]) => list.length > 0);
+  const selectedExternal = selectedPath && !isRoot(selectedPath);
+  const commitItems = selectedPath ? fileCommits : commits;
+
+  const treePane = <div style={{ display: "grid", gridTemplateRows: "auto auto minmax(0, 1fr)", gap: 10, minWidth: 0, height: "100%", minHeight: 0 }}>
+    <div style={{ display: "flex", gap: 4, borderBottom: `1px solid ${ui.border2}` }}>
+      {(["core", "external"] as const).map(tab => <button key={tab} type="button" onClick={() => setFileTab(tab)} style={{
+        ...buttonStyle, border: "none", borderBottom: fileTab === tab ? `2px solid ${ui.link}` : "2px solid transparent", borderRadius: 0,
+        background: "transparent", padding: "8px 10px", color: fileTab === tab ? ui.text : ui.text2, fontWeight: fileTab === tab ? 600 : 400,
+      }}>{tab === "core" ? `Core (${coreDocs.length})` : `External (${docs.length - coreDocs.length})`}</button>)}
     </div>
-    {activeChange && <div style={{ display: "grid", gap: 8, borderTop: "1px solid var(--color-border, #e2e8f0)", paddingTop: 10 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-        <div style={{ fontWeight: 600, fontSize: 13, overflowWrap: "anywhere" }}>{activeChange.path}</div>
-        <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 10, background: activeChange.author === "owner" ? "rgba(245,158,11,0.16)" : "rgba(37,99,235,0.12)" }}>{authorLabel(activeChange.author)}</span>
-      </div>
-      <div style={{ fontSize: 12, opacity: 0.75 }}>{fullTime(activeChange.at)} · v{activeChange.version} · {activeChange.operation}</div>
-      <div style={{ fontSize: 12 }}>{activeChange.summary}</div>
-      {activeChange.evidence && <div style={{ fontSize: 12, fontStyle: "italic", opacity: 0.85, borderLeft: "3px solid var(--color-border, #cbd5e1)", paddingLeft: 8 }}>“{activeChange.evidence}”</div>}
-      {(activeChange.session || activeChange.entry) && <div style={{ fontSize: 11, opacity: 0.65, overflowWrap: "anywhere" }}>
-        Source: chat {activeChange.session ? activeChange.session.slice(0, 13) : "—"} · entry {activeChange.entry ?? "—"}
-      </div>}
-      <ChangeDiff change={activeChange} />
-      {confirm === `restore:${activeChange.id}` ? <div style={{ display: "flex", gap: 6, fontSize: 12 }}>
-        <button type="button" onClick={() => restoreChange(activeChange)} style={smallButton}>{activeChange.operation === "delete" ? "Restore this file" : "Undo this change"}</button>
-        <button type="button" onClick={() => setConfirm(null)} style={smallButton}>Cancel</button>
-      </div> : <div>
-        <button type="button" onClick={() => setConfirm(`restore:${activeChange.id}`)} style={smallButton}>
-          {activeChange.operation === "delete" ? "Restore this file" : "Undo this change"}
-        </button>
-      </div>}
-    </div>}
-  </div>;
-
-  const filesPanel = <div style={{ display: "grid", gridTemplateColumns: narrow ? "1fr" : "minmax(190px, 230px) minmax(0, 1fr)", gap: 14, alignItems: "start" }}>
-    <div style={{ display: "grid", gap: 8, border: narrow ? "1px solid var(--color-border, #e2e8f0)" : "none", borderRadius: 10, padding: narrow ? 10 : 0 }}>
-      <input aria-label="Search memory files" placeholder="Search memory…" value={search} onChange={event => setSearch(event.target.value)}
-        style={{ width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 7, border: "1px solid var(--color-border, #cbd5e1)", background: "var(--color-surface, #fff)", color: "inherit" }} />
-      {docs.length === 0 ? <EmptyMemory /> : <>
-        {search.trim() && filtered && filtered.size === 0 && <div style={{ fontSize: 12, opacity: 0.7 }}>No memory file matches “{search.trim()}”.</div>}
-        <div style={{ display: "grid", gap: 10, fontSize: 13 }}>
-        <FileGroup label={`Core memory · ${grouped.core.length}`} docs={grouped.core.filter(doc => !filtered || filtered.has(doc.path))}
-          selectedPath={selectedPath} onOpen={path => action.run(async ctx => { setTab("files"); await openDoc(ctx, path); })} />
-        <div style={{ fontWeight: 600, opacity: 0.7, fontSize: 12 }}>External memory · {docs.length - grouped.core.length}</div>
-        {grouped.categories.map(([category, list]) => {
-          const visible = list.filter(doc => !filtered || filtered.has(doc.path));
-          if (visible.length === 0) return null;
-          return <div key={category} style={{ display: "grid", gap: 3 }}>
-            <div style={{ fontSize: 11, opacity: 0.6, paddingLeft: 2 }}>{category}</div>
-            {visible.map(doc => <FileRow key={doc.path} doc={doc} active={selectedPath === doc.path}
-              onOpen={() => action.run(async ctx => { setTab("files"); await openDoc(ctx, doc.path); })}
-              titleOverride={doc.title} />)}
+    <input aria-label="Search memory files" placeholder="Search memory files" value={search} onChange={(event: ChangeEvent<HTMLInputElement>) => setSearch(event.target.value)} style={inputStyle} />
+    <div style={{ overflow: "auto", minHeight: 0, paddingRight: 2 }}>
+      {fileTab === "core" ? <div style={{ display: "grid", gap: 6 }}>
+        {displayCore.length === 0 && <div style={{ fontSize: 12, color: ui.text2 }}>No core file matches this search.</div>}
+        {displayCore.map(doc => {
+          const active = selectedPath === doc.path;
+          return <button key={doc.path} type="button" data-file-row={doc.path} onClick={() => action.run(async ctx => { await openDoc(ctx, doc.path); setMode("files"); })}
+            style={{ ...buttonStyle, display: "grid", gap: 4, textAlign: "left", width: "100%", padding: "9px 10px", background: active ? ui.ghostActive : ui.fill, borderColor: active ? ui.link : ui.border2 }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
+              <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 5px", borderRadius: 4, background: ui.ghostActive, color: ui.text, fontFamily: "ui-monospace, monospace" }}>{fileName(doc.path)}</span>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>{doc.path}</span>
+            </span>
+            <span style={{ fontSize: 11, color: ui.text2, lineHeight: 1.4 }}>{doc.description}</span>
+          </button>;
+        })}
+      </div> : <div style={{ display: "grid", gap: 6 }}>
+        {displayDirs.length === 0 && <div style={{ fontSize: 12, color: ui.text2 }}>No external memory matches this search.</div>}
+        {displayDirs.map(([directory, list]) => {
+          const open = expandedDirs[directory] ?? true;
+          return <div key={directory} style={{ border: `1px solid ${ui.border2}`, borderRadius: 8, overflow: "hidden" }}>
+            <button type="button" aria-expanded={open} onClick={() => setExpandedDirs(previous => ({ ...previous, [directory]: !open }))}
+              style={{ ...buttonStyle, width: "100%", justifyContent: "space-between", border: "none", borderRadius: 0, padding: "8px 10px", background: ui.fill }}>
+              <span style={{ fontWeight: 600, fontSize: 13 }}>{directory}</span>
+              <span style={{ fontSize: 11, color: ui.text2 }}>{list.length} {open ? "▾" : "▸"}</span>
+            </button>
+            {open && <div style={{ display: "grid", gap: 1, padding: 3 }}>
+              {list.map(doc => {
+                const active = selectedPath === doc.path;
+                return <button key={doc.path} type="button" data-file-row={doc.path} onClick={() => action.run(async ctx => { await openDoc(ctx, doc.path); setMode("files"); })}
+                  title={doc.description || doc.path}
+                  style={{ ...buttonStyle, width: "100%", justifyContent: "space-between", textAlign: "left", border: "none", borderRadius: 6, padding: "6px 8px", minHeight: 32, background: active ? ui.ghostActive : "transparent" }}>
+                  <span style={{ display: "grid", gap: 1, minWidth: 0 }}>
+                    <span style={{ fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{isIndex(doc.path) ? "MEMORY.md" : fileName(doc.path)}</span>
+                    <span style={{ fontSize: 10, color: ui.text2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{doc.path}</span>
+                  </span>
+                  <span style={{ fontSize: 10, color: ui.text2, flex: "0 0 auto" }}>{(doc.size ?? 0).toLocaleString()}</span>
+                </button>;
+              })}
+            </div>}
           </div>;
         })}
-      </div>
-      </>}
+      </div>}
     </div>
-    <div style={{ minWidth: 0, border: "1px solid var(--color-border, #e2e8f0)", borderRadius: 10, padding: 14, background: "var(--color-surface, #fff)" }}>
-      {!detail ? <div style={{ opacity: 0.7, fontSize: 13, padding: "24px 4px" }}>
-        {docs.length ? "Choose a memory file to browse its Markdown, source and history." : "No memory file is selected."}
-      </div> : <>
-        <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap", marginBottom: 8 }}>
-          <div style={{ minWidth: 0, flex: "1 1 200px" }}>
-            <div style={{ fontWeight: 600, fontSize: 17, overflowWrap: "anywhere" }}>{detail.doc.title}</div>
-            <div style={{ fontSize: 12, opacity: 0.65, overflowWrap: "anywhere" }}>{detail.doc.path} · v{detail.doc.version} · {fullTime(detail.doc.updatedAt)}</div>
-          </div>
-          <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 10, background: detail.doc.core ? "rgba(37,99,235,0.14)" : "rgba(100,116,139,0.14)" }}>{detail.doc.core ? "Core" : "External"}</span>
-          {!editing && <div style={{ display: "flex", gap: 6 }}>
-            <button type="button" onClick={beginEdit} style={smallButton}>Edit</button>
-            {confirm === "doc" ? <>
-              <button type="button" onClick={deleteDoc} style={smallButton}>Confirm delete</button>
-              <button type="button" onClick={() => setConfirm(null)} style={smallButton}>Cancel</button>
-            </> : <button type="button" onClick={() => setConfirm("doc")} style={smallButton}>Delete</button>}
-          </div>}
+  </div>;
+
+  const recentPane = <div style={{ display: "grid", gap: 12, alignContent: "start" }}>
+    <div>
+      <div style={{ fontWeight: 650, fontSize: 15 }}>Recent memory changes</div>
+      <div style={{ fontSize: 12, color: ui.text2, marginTop: 3 }}>Each change is a Git commit in the memory repository.</div>
+    </div>
+    <Heatmap changes={changes} />
+    <div style={{ display: "grid", gridTemplateColumns: narrow ? "1fr" : selectedCommit && commitDetail ? "minmax(160px, 230px) minmax(0, 1fr)" : "1fr", gap: 12, alignItems: "start" }}>
+      <CommitList commits={commits} selectedSha={selectedCommit} onSelect={commit => action.run(async ctx => {
+        if (selectedCommit === commit.sha) { setSelectedCommit(null); setCommitDetail(null); return; }
+        await loadCommit(ctx, commit.sha);
+      })} />
+      {selectedCommit && commitDetail && <div style={{ border: `1px solid ${ui.border2}`, borderRadius: 10, padding: 12, background: ui.fill }}>
+        <CommitDetail detail={commitDetail} />
+      </div>}
+    </div>
+  </div>;
+
+  const detailPane = detail && <div style={{ display: "grid", gap: 12, alignContent: "start", minWidth: 0 }}>
+    <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}>
+      {narrow && <button type="button" aria-label="Back to files" onClick={() => { setSelectedPath(null); setDetail(null); setEditing(false); setCancelDialog(false); }} style={iconButton}>←</button>}
+      <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+        <div style={{ fontWeight: 650, fontSize: 16, overflowWrap: "anywhere" }}>{isRoot(detail.doc.path) ? (detail.doc.path === "MEMORY.md" ? "MEMORY" : fileName(detail.doc.path)) : fileName(detail.doc.path)}</div>
+        <div style={{ fontSize: 12, color: ui.text2, marginTop: 2, display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <span>{detail.doc.path}</span>
+          <span>{detail.doc.content.length.toLocaleString()} chars</span>
+          <span>v{detail.doc.version}</span>
         </div>
-        {detail.doc.description && <div style={{ fontSize: 13, opacity: 0.8, marginBottom: 10 }}>{detail.doc.description}</div>}
-        {!editing && <div style={{ fontSize: 12, opacity: 0.7, marginBottom: 10 }}>
-          {detail.doc.legacy?.id ? <span>Old memory ID {detail.doc.legacy.id} · </span> : null}
-          {detail.changes[0] && <span>Last changed by {authorLabel(detail.changes[0].author)}: {detail.changes[0].summary}{detail.changes[0].session ? ` (chat ${detail.changes[0].session.slice(0, 13)})` : ""}</span>}
-        </div>}
-        {detail.doc.links?.length > 0 && !editing && <div style={{ fontSize: 12, marginBottom: 10, display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <span style={{ opacity: 0.65 }}>Links:</span>
-          {detail.doc.links.map(link => <button key={link} type="button" onClick={() => action.run(async ctx => openDoc(ctx, link))}
-            style={{ ...smallButton, padding: "1px 6px" }}>{link}</button>)}
-        </div>}
-        {editing ? <div style={{ display: "grid", gap: 8 }}>
-          <input aria-label="Memory title" value={draftTitle} onChange={event => setDraftTitle(event.target.value)}
-            style={{ padding: "6px 8px", borderRadius: 7, border: "1px solid var(--color-border, #cbd5e1)", background: "var(--color-surface, #fff)", color: "inherit", width: "100%", boxSizing: "border-box" }} />
-          <input aria-label="Memory description" placeholder="Short description" value={draftDescription} onChange={event => setDraftDescription(event.target.value)}
-            style={{ padding: "6px 8px", borderRadius: 7, border: "1px solid var(--color-border, #cbd5e1)", background: "var(--color-surface, #fff)", color: "inherit", width: "100%", boxSizing: "border-box" }} />
-          <textarea aria-label="Memory content" value={draftContent} onChange={event => setDraftContent(event.target.value)} rows={14}
-            style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 7, border: "1px solid var(--color-border, #cbd5e1)", background: "var(--color-surface, #fff)", color: "inherit", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12, resize: "vertical" }} />
-          <div style={{ display: "flex", gap: 6 }}>
-            <button type="button" onClick={saveEdit} disabled={action.pending} style={smallButton}>Save</button>
-            <button type="button" onClick={() => setEditing(false)} style={smallButton}>Cancel</button>
-          </div>
-        </div> : <div style={{ overflowWrap: "anywhere", fontSize: 14, lineHeight: 1.6 }}>
-          <Markdown text={detail.doc.content} />
-        </div>}
-      </>}
+        {detail.doc.description && <div style={{ fontSize: 12, color: ui.text2, marginTop: 4 }}>{detail.doc.description}</div>}
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button type="button" onClick={() => switchPane("memory")} disabled={editing} style={{ ...buttonStyle, background: pane === "memory" ? ui.ghostActive : ui.ghost }}>Memory</button>
+        <button type="button" onClick={() => switchPane("history")} disabled={editing} style={{ ...buttonStyle, background: pane === "history" ? ui.ghostActive : ui.ghost }}>History</button>
+        <button type="button" onClick={() => { setRenameDraft(detail.doc.path); setRenameOpen(true); }} disabled={!selectedExternal || isIndex(detail.doc.path) || editing || action.pending}
+          title={isRoot(detail.doc.path) || isIndex(detail.doc.path) ? "Root files and directory indexes cannot be renamed." : "Rename this memory file"} style={buttonStyle}>Rename</button>
+        <button type="button" onClick={() => setDeleteOpen(true)} disabled={isRoot(detail.doc.path) || editing || action.pending}
+          title={isRoot(detail.doc.path) ? "The three root memory files must stay; edit them instead." : "Delete this memory file"}
+          style={{ ...buttonStyle, color: ui.negative }}>Delete</button>
+      </div>
     </div>
+    {pane === "memory" && (editing ? <div style={{ display: "grid", gap: 9 }}>
+      {!isIndex(detail.doc.path) && !isRoot(detail.doc.path) && <div style={{ display: "grid", gap: 8 }}>
+        <label style={{ display: "grid", gap: 4, fontSize: 12, color: ui.text2 }}>Name
+          <input aria-label="Memory name" value={draftTitle} onChange={(event: ChangeEvent<HTMLInputElement>) => setDraftTitle(event.target.value)} style={inputStyle} />
+        </label>
+        <label style={{ display: "grid", gap: 4, fontSize: 12, color: ui.text2 }}>Description
+          <input aria-label="Memory description" value={draftDescription} onChange={(event: ChangeEvent<HTMLInputElement>) => setDraftDescription(event.target.value)} style={inputStyle} />
+        </label>
+      </div>}
+      <textarea aria-label="Memory content" value={draftContent} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setDraftContent(event.target.value)} spellCheck={false}
+        style={{ ...inputStyle, minHeight: narrow ? 260 : 340, resize: "vertical", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 13, lineHeight: 1.55 }} />
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between", borderTop: `1px solid ${ui.border2}`, paddingTop: 9 }}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 11, color: ui.text2 }}>Ctrl+S to save · Esc to cancel</span>
+          <label style={{ display: "inline-flex", gap: 5, alignItems: "center", fontSize: 12, color: ui.text2 }}>
+            <input type="checkbox" checked={recompile} onChange={(event: ChangeEvent<HTMLInputElement>) => setRecompile(event.target.checked)} /> Recompile
+          </label>
+        </div>
+        <div style={{ display: "flex", gap: 6 }}>
+          <button type="button" onClick={cancelEdit} style={buttonStyle}>Cancel</button>
+          <button type="button" onClick={() => { setDraftTitle(detail.doc.title); setDraftDescription(detail.doc.description); setDraftContent(detail.doc.content); }} disabled={!dirty} style={buttonStyle}>Reset</button>
+          <button type="button" onClick={saveEdit} disabled={!dirty || action.pending} style={{ ...buttonStyle, background: dirty ? ui.link : ui.ghost, color: dirty ? "var(--semantic-color-text-on-accent, white)" : ui.text, borderColor: dirty ? ui.link : ui.border }}>
+            {action.pending ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </div>
+    </div> : <div style={{ fontSize: 14, lineHeight: 1.65, overflowWrap: "anywhere", minWidth: 0 }}>
+      <Markdown text={detail.doc.content} />
+    </div>)}
+    {pane === "history" && <div style={{ display: "grid", gap: 10 }}>
+      <div style={{ fontSize: 12, color: ui.text2 }}>History uses the memory Git repository. Undo restores the version before the selected commit; Restore uses the selected version. Forgotten topics stay blocked.</div>
+      <div style={{ display: "grid", gridTemplateColumns: narrow ? "1fr" : "minmax(170px, 230px) minmax(0, 1fr)", gap: 12, alignItems: "start" }}>
+        <CommitList commits={fileCommits} selectedSha={selectedCommit} onSelect={commit => action.run(async ctx => {
+          if (selectedCommit === commit.sha) { setSelectedCommit(null); setCommitDetail(null); return; }
+          await loadCommit(ctx, commit.sha, detail.doc.path);
+          setFileCommits(previous => previous.map(item => item.sha === commit.sha ? { ...item, files: commitDetail?.files ?? item.files } : item));
+        })} />
+        {selectedCommit && commitDetail ? <div style={{ border: `1px solid ${ui.border2}`, borderRadius: 10, padding: 12, background: ui.fill }}>
+          <CommitDetail detail={commitDetail} pathFilter={detail.doc.path} restoring={action.pending}
+            onRestore={side => doRestore(selectedCommit, detail.doc.path, side)} />
+        </div> : <div style={{ fontSize: 12, color: ui.text2 }}>Choose a commit to see its diff and restore controls.</div>}
+      </div>
+    </div>}
+    {pane === "memory" && !editing && <button type="button" aria-label="Edit memory (Ctrl+E)" onClick={beginEdit}
+      style={{ ...buttonStyle, position: "static", marginTop: 6, justifySelf: "end", padding: "8px 14px", borderRadius: 999, borderColor: ui.border, background: ui.fill, fontWeight: 600 }}>
+      ✎ Edit (Ctrl+E)
+    </button>}
   </div>;
 
-  const historyPanel = <div style={{ border: "1px solid var(--color-border, #e2e8f0)", borderRadius: 10, padding: 14, background: "var(--color-surface, #fff)" }}>
-    {changesPanel(true)}
-  </div>;
-
-  const managePanel = <div style={{ display: "grid", gap: 10, fontSize: 13 }}>
-    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-      <button type="button" onClick={togglePause} disabled={action.pending} style={smallButton}>{paused ? "Resume automatic learning" : "Pause automatic learning"}</button>
-      <button type="button" onClick={exportBackup} disabled={action.pending} style={smallButton}>Export backup</button>
-      <label style={{ ...smallButton, display: "inline-flex", alignItems: "center", gap: 6 }}>
-        Choose backup
-        <input type="file" accept=".json,application/json" style={{ display: "none" }} onChange={async event => {
+  const managePanel = <div style={{ border: `1px solid ${ui.border}`, borderRadius: 10, padding: 12, background: ui.fill, display: "grid", gap: 10, fontSize: 12 }}>
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+      <div><strong>Memory limits</strong><div style={{ color: ui.text2, marginTop: 2 }}>Root files human.md, persona.md and MEMORY.md are always loaded together (65,536 characters budget). External memory opens on demand.</div></div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button type="button" onClick={togglePause} disabled={action.pending} style={buttonStyle}>{paused ? "Resume automatic learning" : "Pause automatic learning"}</button>
+        <button type="button" onClick={() => action.run(async ctx => { await refresh(ctx); })} disabled={action.pending} style={buttonStyle}>Refresh</button>
+      </div>
+    </div>
+    <div style={{ display: "grid", gap: 3, color: ui.text2 }}>
+      <div>Files: {docs.length} · Core: {coreDocs.length} · External: {docs.length - coreDocs.length}</div>
+      <div>Storage: {status?.verification.ok ? "ok" : status?.verification.problem ?? "checking"} · {status?.syncing ? "Summarizing chats…" : status?.pendingCount ? `${status.pendingCount} chat(s) waiting` : "Memory up to date"}</div>
+      <div>Git: {endpoint?.head ? endpoint.head.slice(0, 8) : "no commits"} · Remote: {endpoint?.remote ?? "not configured"} · Push: {endpoint?.push?.state ?? "idle"}{endpoint?.push?.lastError ? ` (${endpoint.push.lastError})` : ""}{endpoint?.pending ? ` · ${endpoint.pending} pending commit(s)` : ""}</div>
+      {latestRun && <div>Last summary: {latestRun.status} · {latestRun.model ?? "model"} · {latestRun.changes} change(s) · {latestRun.input + latestRun.output} tokens</div>}
+    </div>
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+      <button type="button" onClick={exportBackup} disabled={action.pending} style={buttonStyle}>Export backup</button>
+      <label style={{ ...buttonStyle, cursor: "pointer" }}>Choose backup
+        <input type="file" accept=".json,application/json" style={{ display: "none" }} onChange={async (event: ChangeEvent<HTMLInputElement>) => {
           const file = event.target.files?.[0];
           if (file) setBackupText(await file.text());
+          event.target.value = "";
         }} />
       </label>
-      <button type="button" onClick={restoreBackup} disabled={!backupText || action.pending} style={smallButton}>Restore backup</button>
-      {confirm === "all" ? <>
-        <button type="button" onClick={deleteAll} disabled={action.pending} style={{ ...smallButton, color: "#b91c1c" }}>Confirm delete all</button>
-        <button type="button" onClick={() => setConfirm(null)} style={smallButton}>Cancel</button>
-      </> : <button type="button" onClick={() => setConfirm("all")} style={{ ...smallButton, color: "#b91c1c" }}>Delete all memory</button>}
+      <button type="button" onClick={restoreBackup} disabled={!backupText.trim() || action.pending} style={buttonStyle}>Restore backup</button>
+      <button type="button" onClick={() => action.run(async ctx => {
+        if (!window.confirm("Delete all external memory files? Root files stay and forgotten topics stay blocked.")) return;
+        await deleteAll();
+      })} disabled={action.pending} style={{ ...buttonStyle, color: ui.negative }}>Delete all external memory</button>
     </div>
-    {status && <div style={{ fontSize: 12, opacity: 0.75, display: "grid", gap: 3 }}>
-      <div>Storage check: {status.verification.ok ? "ok" : status.verification.problem}</div>
-      <div>Files: {status.counts.files} ({status.counts.core} core, {status.counts.topics} external) · pending chats: {status.pendingCount}</div>
-      {latestRun && <div>Latest summary: {latestRun.status} · {latestRun.changes} changed, {latestRun.skipped} skipped · {latestRun.model || "current model"} · {latestRun.duration} ms · tokens in {latestRun.input} out {latestRun.output} cache {latestRun.cacheRead}/{latestRun.cacheWrite}{latestRun.error ? ` · ${latestRun.error}` : ""}</div>}
-      {status.pending.length > 0 && <div>Waiting or retrying: {status.pending.map(item => `${item.session.slice(0, 8)} (${item.status}${item.error ? ": " + item.error : ""})`).join(", ")}</div>}
-    </div>}
-    <div style={{ fontSize: 12, opacity: 0.65 }}>
-      Memory is stored privately in ~/.rill on this server. Pausing stops automatic learning and memory use in chats; it does not delete anything. Forgetting a file also blocks it from being recreated from old chats.
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+      <input aria-label="Memory Git remote" placeholder="https://github.com/owner/repo.git" value={remoteDraft} onChange={(event: ChangeEvent<HTMLInputElement>) => setRemoteDraft(event.target.value)} style={{ ...inputStyle, flex: "1 1 240px", width: "auto" }} />
+      <button type="button" onClick={configureRemote} disabled={action.pending || !remoteDraft.trim()} style={buttonStyle}>Save Git remote</button>
     </div>
   </div>;
 
-  return <div style={{ padding: narrow ? 12 : "18px 22px", display: "grid", gap: 14, minWidth: 0, width: "100%", maxWidth: 1380, margin: "0 auto", boxSizing: "border-box" }}>
-    <div style={{ display: "flex", gap: 10, alignItems: "flex-start", flexWrap: "wrap" }}>
-      <div style={{ minWidth: 0, flex: "1 1 260px" }}>
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 650 }}>Memory</h1>
-        <div style={{ fontSize: 13, opacity: 0.72, marginTop: 4 }}>
-          Rill remembers durable details from your private chats. Core memory is always in reach; topic files are read when needed.
-        </div>
+  return <div style={{ padding: narrow ? 10 : "16px 22px", display: "grid", gap: 12, minWidth: 0, width: "100%", maxWidth: 1380, margin: "0 auto", boxSizing: "border-box", color: ui.text, background: ui.canvas, minHeight: "100%" }}>
+    <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between" }}>
+      <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+        <button type="button" style={{ ...buttonStyle, border: "none", borderBottom: `2px solid ${ui.link}`, borderRadius: 0, background: "transparent", padding: "7px 8px", fontWeight: 650, fontSize: 15 }}>Rill's memory</button>
+        <button type="button" onClick={() => setManageOpen(value => !value)} aria-expanded={manageOpen} style={{ ...buttonStyle, border: "none", background: "transparent", color: ui.text2 }}>Memory limits</button>
       </div>
       <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-        {paused && <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 10, background: "rgba(245,158,11,0.18)" }}>Paused</span>}
-        {status?.verification.ok === false && <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 10, background: "rgba(239,68,68,0.15)" }}>Storage needs attention</span>}
-        <span style={{ fontSize: 12, opacity: 0.72 }}>{status?.syncing ? "Summarizing chats…" : status?.pendingCount ? `${status.pendingCount} chat(s) waiting to summarize` : "Memory up to date"}</span>
-        <button type="button" onClick={() => action.run(async ctx => { await refresh(ctx); if (selectedPath) await openDoc(ctx, selectedPath); })} disabled={action.pending} style={smallButton}>Refresh</button>
-        <button type="button" aria-expanded={manageOpen} onClick={() => setManageOpen(value => !value)} style={smallButton}>Manage</button>
+        {paused && <span style={{ fontSize: 11, padding: "2px 7px", borderRadius: 10, background: ui.fill, color: ui.warning }}>Paused</span>}
+        {status?.verification.ok === false && <span style={{ fontSize: 11, padding: "2px 7px", borderRadius: 10, background: ui.fill, color: ui.negative }}>Storage needs attention</span>}
+        <div role="tablist" aria-label="Memory view" style={{ display: "inline-flex", padding: 2, borderRadius: 8, background: ui.fill, gap: 2 }}>
+          {(["files", "graph"] as const).map(item => <button key={item} type="button" role="tab" aria-selected={mode === item} onClick={() => setMode(item)} style={{
+            ...buttonStyle, border: "none", padding: "4px 12px", background: mode === item ? ui.canvas : "transparent",
+            color: mode === item ? ui.text : ui.text2, fontWeight: mode === item ? 600 : 400,
+          }}>{item === "files" ? "Files" : "Graph"}</button>)}
+        </div>
+        <button type="button" aria-label="Refresh memory" onClick={() => action.run(async ctx => { await refresh(ctx); if (selectedPath) await openDoc(ctx, selectedPath); })} disabled={action.pending} style={iconButton}>↻</button>
       </div>
     </div>
-    {notice && <div style={{ fontSize: 13, padding: "6px 10px", borderRadius: 8, background: "rgba(37,99,235,0.08)" }}>{notice}</div>}
-    {status?.verification.ok === false && <div style={{ fontSize: 13, color: "#b91c1c" }}>{status.verification.problem}</div>}
-    {manageOpen && <div style={{ border: "1px solid var(--color-border, #e2e8f0)", borderRadius: 10, padding: 12, background: "var(--color-surface, #fff)" }}>{managePanel}</div>}
-    {narrow ? <>
-      <div role="tablist" style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--color-border, #e2e8f0)", paddingBottom: 6 }}>
-        {tabButton("files", "Files")}{tabButton("graph", "Graph")}{tabButton("history", "History")}
-      </div>
-      {tab === "files" && filesPanel}
-      {tab === "graph" && <div style={{ border: "1px solid var(--color-border, #e2e8f0)", borderRadius: 10, padding: 10, background: "var(--color-surface, #fff)" }}>
-        <GraphView docs={docs} selectedPath={selectedPath} onSelect={selectNode} narrow />
+    {manageOpen && managePanel}
+    {notice && <div style={{ fontSize: 12, padding: "6px 10px", borderRadius: 8, background: ui.fill, color: ui.text }}>{notice}</div>}
+    {action.error && <ErrorLine text={action.error} />}
+    {status?.verification.ok === false && <div style={{ fontSize: 12, color: ui.negative }}>{status.verification.problem}</div>}
+    {mode === "graph" ? <div style={{ display: "grid", gap: 8 }}>
+      <div style={{ fontSize: 12, color: ui.text2 }}>Node size follows file length; links are real Markdown references. Skills come from authorized discovery roots.</div>
+      <GraphView docs={docs} skills={skills} selectedPath={selectedPath} onSelect={path => action.run(async ctx => { await openDoc(ctx, path); setMode("files"); })} />
+    </div> : <div style={{ display: "grid", gridTemplateColumns: narrow ? "1fr" : "minmax(240px, 300px) minmax(0, 1fr)", gap: 0, border: `1px solid ${ui.border2}`, borderRadius: 10, overflow: "hidden", minHeight: 540 }}>
+      {!(narrow && detail) && <div style={{ borderRight: narrow ? "none" : `1px solid ${ui.border2}`, borderBottom: narrow ? `1px solid ${ui.border2}` : "none", padding: 12, minWidth: 0, maxHeight: narrow ? 360 : "none", overflow: "hidden", display: "grid", minHeight: 0 }}>
+        {treePane}
       </div>}
-      {tab === "history" && historyPanel}
-    </> : <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(280px, 380px)", gap: 16, alignItems: "start" }}>
-      <div style={{ display: "grid", gap: 10, minWidth: 0 }}>
-        <div role="tablist" style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--color-border, #e2e8f0)", paddingBottom: 6 }}>
-          {tabButton("files", "Files")}{tabButton("graph", "Graph")}
-        </div>
-        {tab === "files" ? filesPanel : <GraphView docs={docs} selectedPath={selectedPath} onSelect={selectNode} narrow={false} />}
-      </div>
-      <div style={{ border: "1px solid var(--color-border, #e2e8f0)", borderRadius: 10, padding: 14, background: "var(--color-surface, #fff)", maxHeight: "76vh", overflow: "auto" }}>
-        {changesPanel(true)}
+      <div style={{ padding: narrow ? 12 : 18, minWidth: 0, minHeight: 0, overflow: "auto", maxHeight: "78vh" }}>
+        {detail ? detailPane : recentPane}
       </div>
     </div>}
-    <ErrorLine text={action.error} />
-  </div>;
-}
-
-function FileRow({ doc, active, onOpen }: { doc: DocMeta; active: boolean; onOpen: () => void; titleOverride?: string }) {
-  return <button type="button" onClick={onOpen} title={doc.description || doc.path}
-    style={{
-      textAlign: "left", width: "100%", border: "1px solid transparent", borderRadius: 7, padding: "5px 7px",
-      background: active ? "var(--color-fill-subtle, rgba(37,99,235,0.10))" : "transparent",
-      color: "inherit", cursor: "pointer", display: "grid", gap: 1, minWidth: 0,
-    }}>
-    <span style={{ fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{doc.title}</span>
-    <span style={{ fontSize: 11, opacity: 0.6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{doc.path}</span>
-  </button>;
-}
-
-function FileGroup({ label, docs, selectedPath, onOpen }: {
-  label: string; docs: DocMeta[]; selectedPath: string | null; onOpen: (path: string) => void;
-}) {
-  return <div style={{ display: "grid", gap: 3 }}>
-    <div style={{ fontWeight: 600, opacity: 0.7, fontSize: 12 }}>{label}</div>
-    {docs.map(doc => <FileRow key={doc.path} doc={doc} active={selectedPath === doc.path} onOpen={() => onOpen(doc.path)} />)}
+    {cancelDialog && <Modal title="Save your changes?" onClose={() => setCancelDialog(false)}>
+      <div style={{ fontSize: 13, color: ui.text2 }}>You changed this memory file. Save before closing the editor?</div>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+        <button type="button" onClick={() => setCancelDialog(false)} style={buttonStyle}>Cancel</button>
+        <button type="button" onClick={() => { setCancelDialog(false); setEditing(false); }} style={buttonStyle}>Discard</button>
+        <button type="button" onClick={() => { setCancelDialog(false); saveEdit(); }} style={{ ...buttonStyle, background: ui.link, color: "var(--semantic-color-text-on-accent, white)", borderColor: ui.link }}>Save</button>
+      </div>
+    </Modal>}
+    {renameOpen && detail && <Modal title="Rename memory file" onClose={() => setRenameOpen(false)}>
+      <label style={{ display: "grid", gap: 5, fontSize: 12, color: ui.text2 }}>New path (for example notes/preferences.md)
+        <input aria-label="New memory path" value={renameDraft} onChange={(event: ChangeEvent<HTMLInputElement>) => setRenameDraft(event.target.value)} style={inputStyle} />
+      </label>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <button type="button" onClick={() => setRenameOpen(false)} style={buttonStyle}>Cancel</button>
+        <button type="button" onClick={doRename} disabled={action.pending || !renameDraft.trim()} style={buttonStyle}>Rename</button>
+      </div>
+    </Modal>}
+    {deleteOpen && detail && <Modal title="Delete memory file?" onClose={() => setDeleteOpen(false)}>
+      <div style={{ fontSize: 13, color: ui.text2 }}>Delete <strong>{detail.doc.path}</strong>? It will be marked forgotten so summaries, backups and restores cannot bring it back. Old Git commits may still contain it.</div>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <button type="button" onClick={() => setDeleteOpen(false)} style={buttonStyle}>Cancel</button>
+        <button type="button" onClick={doDelete} disabled={action.pending} style={{ ...buttonStyle, color: ui.negative }}>Delete</button>
+      </div>
+    </Modal>}
   </div>;
 }
 

@@ -114,7 +114,8 @@ export default defineFacet((_host, self) => {
     const raw = await client.root(async (ctx: any) =>
       (await ctx.get(memory, {})).manage({
         action: "files", path: "", title: "", description: "", content: "", links: "",
-        expectedVersion: "", changeId: "", side: "before", query: "", paused: "", text: "", limit: "100", ...args,
+        expectedVersion: "", changeId: "", side: "before", query: "", paused: "", text: "", limit: "100",
+        newPath: "", sha: "", remote: "", commitPath: "", ...args,
       }, ctx), context);
     return JSON.parse(raw);
   };
@@ -156,8 +157,8 @@ test("two new private chats need no setup: background learning saves memory and 
       assert.match(String(request.messages[0]?.content ?? ""), /edits/);
       return message([text(JSON.stringify({
         edits: [
-          { op: "put", path: "core/profile.md", title: "Profile", description: "Owner profile", content: "Lives in Chengdu.", links: ["topics/preferences/replies.md"], summary: "Recorded location", evidence: "I live in Chengdu" },
-          { op: "put", path: "topics/preferences/replies.md", title: "Reply style", description: "How the owner likes answers", content: "Prefers concise replies.", summary: "Recorded reply preference", evidence: "I prefer concise replies" },
+          { op: "put", path: "human.md", title: "Profile", description: "Owner profile", content: "Lives in Chengdu.", links: ["preferences/replies.md"], summary: "Recorded location", evidence: "I live in Chengdu" },
+          { op: "put", path: "preferences/replies.md", title: "Reply style", description: "How the owner likes answers", content: "Prefers concise replies.", summary: "Recorded reply preference", evidence: "I prefer concise replies" },
         ],
       }))], { stopReason: "stop" });
     },
@@ -166,12 +167,14 @@ test("two new private chats need no setup: background learning saves memory and 
   assert.equal(first.status, "done");
   const files = await waitFor(async () => {
     const value = await f.manage({ action: "files" });
-    return value.docs.length === 2 ? value : undefined;
+    const paths = value.docs.map((doc: any) => doc.path);
+    return paths.includes("human.md") && paths.includes("preferences/replies.md") ? value : undefined;
   });
-  assert.deepEqual(files.docs.map((doc: any) => doc.path).sort(), ["core/profile.md", "topics/preferences/replies.md"]);
-  const profile = await f.manage({ action: "file", path: "core/profile.md" });
-  assert.equal(profile.doc.content, "Lives in Chengdu.");
-  assert.equal(profile.doc.links[0], "topics/preferences/replies.md");
+  assert.ok(files.docs.some((doc: any) => doc.path === "human.md"));
+  assert.ok(files.docs.some((doc: any) => doc.path === "preferences/replies.md"));
+  const profile = await f.manage({ action: "file", path: "human.md" });
+  assert.match(profile.doc.content, /Lives in Chengdu/);
+  assert.ok(profile.doc.links.includes("preferences/replies.md"));
   assert.equal(profile.changes[0].author, "assistant");
   assert.equal(profile.changes[0].session, h.session);
   assert.equal(profile.changes[0].evidence, "I live in Chengdu");
@@ -190,9 +193,9 @@ test("two new private chats need no setup: background learning saves memory and 
   assert.equal(answer.status, "done");
   assert.match(second.sections().get("rill_memory_core") ?? "", /Lives in Chengdu/);
   const results = toolResults(captured);
-  assert.match(results.find(row => row.tool === "memory_search")!.text, /core\/profile\.md|topics\/preferences\/replies\.md/);
+  assert.match(results.find(row => row.tool === "memory_search")!.text, /human\.md|preferences\/replies\.md/);
   assert.match(JSON.stringify(captured), /Chengdu/);
-  const history = await f.manage({ action: "history", path: "core/profile.md" });
+  const history = await f.manage({ action: "history", path: "human.md" });
   assert.equal(history.length, 1);
   assert.equal(history[0].author, "assistant");
 });
@@ -203,37 +206,37 @@ test("owner explicit remember, correct and forget tools take effect immediately 
   const noop = () => message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" });
   let captured: any[] = [];
   h.respond([
-    message([call("memory_remember", { query: "core/preferences.md|Prefers short replies." })], { stopReason: "toolUse" }),
+    message([call("memory_remember", { query: "notes/preferences.md|Prefers short replies." })], { stopReason: "toolUse" }),
     (request: any) => { captured = request.messages; return message([text("Saved that preference.")], { stopReason: "stop" }); },
     noop,
   ]);
   assert.equal((await h.ask("Remember that I prefer short replies.", f.context)).status, "done");
-  let detail = await f.manage({ action: "file", path: "core/preferences.md" });
+  let detail = await f.manage({ action: "file", path: "notes/preferences.md" });
   assert.equal(detail.doc.content, "Prefers short replies.");
   assert.equal(detail.changes[0].author, "assistant");
   assert.equal(detail.changes[0].operation, "create");
-  assert.match(JSON.stringify(toolResults(captured)), /core\/preferences\.md/);
+  assert.match(JSON.stringify(toolResults(captured)), /notes\/preferences\.md/);
 
   h.respond([
-    message([call("memory_correct", { query: "core/preferences.md|Prefers detailed replies." })], { stopReason: "toolUse" }),
+    message([call("memory_correct", { query: "notes/preferences.md|Prefers detailed replies." })], { stopReason: "toolUse" }),
     message([text("Updated that preference.")], { stopReason: "stop" }),
     noop,
   ]);
   await h.ask("Correct that: I prefer detailed replies.", f.context);
-  detail = await f.manage({ action: "file", path: "core/preferences.md" });
+  detail = await f.manage({ action: "file", path: "notes/preferences.md" });
   assert.equal(detail.doc.content, "Prefers detailed replies.");
   assert.equal(detail.doc.version, 2);
   assert.equal(detail.changes[0].operation, "update");
 
   h.respond([
-    message([call("memory_forget", { query: "core/preferences.md" })], { stopReason: "toolUse" }),
+    message([call("memory_forget", { query: "notes/preferences.md" })], { stopReason: "toolUse" }),
     message([text("Forgot that preference.")], { stopReason: "stop" }),
     noop,
   ]);
   await h.ask("Forget my reply preference.", f.context);
   const files = await f.manage({ action: "files" });
-  assert.equal(files.docs.some((doc: any) => doc.path === "core/preferences.md"), false);
-  const history = await f.manage({ action: "history", path: "core/preferences.md" });
+  assert.equal(files.docs.some((doc: any) => doc.path === "notes/preferences.md"), false);
+  const history = await f.manage({ action: "history", path: "notes/preferences.md" });
   assert.equal(history[0].operation, "delete");
   await assert.rejects(f.manage({ action: "restore-change", changeId: String(history[0].id), side: "before" }), /forgotten/);
 
@@ -252,7 +255,7 @@ test("pausing blocks memory and other tools, and resuming summarizes the old bac
   const f = (await fixture(t))!;
   const { harness: h, fauxAssistantMessage: message, fauxText: text, fauxToolCall: call } = f;
   await f.withStore(async store => {
-    await store.saveDoc({ path: "core/profile.md", title: "Profile", content: "Private owner profile is Harbor House.", author: "owner" });
+    await store.saveDoc({ path: "human.md", content: "Private owner profile is Harbor House.", author: "owner" });
   });
   await f.manage({ action: "set-paused", paused: "1" });
   let captured: any[] = [];
@@ -293,8 +296,8 @@ test("pausing blocks memory and other tools, and resuming summarizes the old bac
     promptSeen = reflectionPrompt(request);
     return message([text(JSON.stringify({
       edits: [
-        { op: "put", path: "topics/possessions/bicycle.md", title: "Bicycle", content: "Keeps the bicycle in the garden shed.", summary: "Bicycle", evidence: "I keep my bicycle in the garden shed" },
-        { op: "put", path: "topics/people/sister.md", title: "Sister", content: "Sister lives in Kunming near the lake.", summary: "Sister", evidence: "My sister lives in Kunming near the lake" },
+        { op: "put", path: "possessions/bicycle.md", title: "Bicycle", description: "Bicycle storage", content: "Keeps the bicycle in the garden shed.", summary: "Bicycle", evidence: "I keep my bicycle in the garden shed" },
+        { op: "put", path: "people/sister.md", title: "Sister", description: "Sister location", content: "Sister lives in Kunming near the lake.", summary: "Sister", evidence: "My sister lives in Kunming near the lake" },
       ],
     }))], { stopReason: "stop" });
   }]);
@@ -306,9 +309,9 @@ test("pausing blocks memory and other tools, and resuming summarizes the old bac
   const learned = await waitFor(async () => {
     const value = await f.manage({ action: "files" });
     const paths = value.docs.map((doc: any) => doc.path);
-    return paths.includes("topics/possessions/bicycle.md") && paths.includes("topics/people/sister.md") ? value : undefined;
+    return paths.includes("possessions/bicycle.md") && paths.includes("people/sister.md") ? value : undefined;
   });
-  assert.ok(learned.docs.length >= 3);
+  assert.ok(learned.docs.length >= 5);
   const users = promptSeen.newConversation.map((turn: any) => turn.user);
   assert.ok(users.some((value: string) => value.includes("bicycle")), "old paused turn is included");
   assert.ok(users.some((value: string) => value.includes("sister")), "second old paused turn is included");
@@ -317,11 +320,11 @@ test("pausing blocks memory and other tools, and resuming summarizes the old bac
 test("current memory edits revalidate and withhold stale tool results and answers", { skip }, async t => {
   const f = (await fixture(t))!;
   const { harness: h, fauxAssistantMessage: message, fauxText: text, fauxToolCall: call } = f;
-  await f.manage({ action: "save", path: "topics/work/office.md", title: "Office", content: "Office is at North Pier.", expectedVersion: "" });
+  await f.manage({ action: "save", path: "work/office.md", title: "Office", description: "Office location", content: "Office is at North Pier.", expectedVersion: "" });
   const noop = () => message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" });
   let captured: any[] = [];
   h.respond([
-    message([call("memory_read", { query: "topics/work/office.md" })], { stopReason: "toolUse" }),
+    message([call("memory_read", { query: "work/office.md" })], { stopReason: "toolUse" }),
     (request: any) => { captured = request.messages; return message([text("Your office is at North Pier.")], { stopReason: "stop" }); },
     noop,
   ]);
@@ -332,7 +335,7 @@ test("current memory edits revalidate and withhold stale tool results and answer
     return !status.syncing && status.pendingCount === 0 && status.runs.length > 0 ? status : undefined;
   });
 
-  await f.manage({ action: "save", path: "topics/work/office.md", title: "Office", content: "Office is at South Pier.", expectedVersion: "1" });
+  await f.manage({ action: "save", path: "work/office.md", title: "Office", description: "Office location", content: "Office is at South Pier.", expectedVersion: "1" });
   h.respond([
     (request: any) => { captured = request.messages; return message([text("Your office is now at South Pier.")], { stopReason: "stop" }); },
     noop,
@@ -342,7 +345,7 @@ test("current memory edits revalidate and withhold stale tool results and answer
   assert.match(historical.text, /Earlier memory result revalidated live/);
   assert.match(JSON.stringify(captured), /withheld because its memory evidence/);
   assert.doesNotMatch(JSON.stringify(captured), /North Pier/);
-  assert.match(h.sections().get("rill_memory_core") ?? "", /topics\/work\/office\.md/, "external files stay in the index, not core content");
+  assert.match(h.sections().get("rill_memory_core") ?? "", /work\/office\.md/, "external files stay in the index, not core content");
 });
 
 test("a failed model call leaves the batch pending and a retry succeeds without duplication", { skip }, async t => {
@@ -355,23 +358,23 @@ test("a failed model call leaves the batch pending and a retry succeeds without 
     () => {
       calls++;
       return message([text(JSON.stringify({
-        edits: [{ op: "put", path: "topics/preferences/tea.md", title: "Tea", content: "Prefers jasmine tea in the afternoon.", summary: "Tea", evidence: "I prefer jasmine tea in the afternoon" }],
+        edits: [{ op: "put", path: "preferences/tea.md", title: "Tea", description: "Tea preference", content: "Prefers jasmine tea in the afternoon.", summary: "Tea", evidence: "I prefer jasmine tea in the afternoon" }],
       }))], { stopReason: "stop" });
     },
   ]);
   assert.equal((await h.ask("I prefer jasmine tea in the afternoon.", f.context)).status, "done");
   const files = await waitFor(async () => {
     const value = await f.manage({ action: "files" });
-    return value.docs.length === 1 ? value : undefined;
+    return value.docs.some((doc: any) => doc.path === "preferences/tea.md") ? value : undefined;
   });
-  assert.equal(files.docs[0].path, "topics/preferences/tea.md");
+  assert.ok(files.docs.some((doc: any) => doc.path === "preferences/tea.md"));
   assert.equal(calls, 2);
   const status = await f.manage({ action: "status" });
   const teaRuns = status.runs.filter((run: any) => run.trigger === "turn" || run.trigger === "retry");
   assert.ok(teaRuns.some((run: any) => run.status === "error" && run.error === "model_error"));
   assert.ok(teaRuns.some((run: any) => run.status === "ok" && run.changes === 1));
   assert.equal(status.pendingCount, 0);
-  const history = await f.manage({ action: "history", path: "topics/preferences/tea.md" });
+  const history = await f.manage({ action: "history", path: "preferences/tea.md" });
   assert.equal(history.filter((row: any) => row.operation !== "migrate").length, 1);
 });
 
@@ -379,7 +382,7 @@ test("a shared session denies memory, blocks other tools, and never learns the o
   const f = (await fixture(t))!;
   const { fauxAssistantMessage: message, fauxText: text, fauxToolCall: call } = f;
   await f.withStore(async store => {
-    await store.saveDoc({ path: "core/profile.md", title: "Profile", content: "Private owner profile is Cedar House.", author: "owner" });
+    await store.saveDoc({ path: "human.md", content: "Private owner profile is Cedar House.", author: "owner" });
   });
   const shared = await f.testing.testHarness(f.server, { plugins: [f.plugin, f.tools] }, f.context);
   t.after(() => shared.close(f.context));
@@ -409,7 +412,7 @@ test("a shared session denies memory, blocks other tools, and never learns the o
   await (await opened.durable.submission(submitted, f.context)).wait(f.context);
   await new Promise(resolve => setTimeout(resolve, 100));
   const files = await f.manage({ action: "files" });
-  assert.equal(files.docs.length, 1);
+  assert.ok(files.docs.some((doc: any) => doc.path === "human.md"));
   assert.doesNotMatch(JSON.stringify(files), /Durian Garden/);
 });
 
@@ -419,12 +422,12 @@ test("live source verification confirms a quote belongs to the owner's private c
   h.respond([
     message([text("Noted.")], { stopReason: "stop" }),
     message([text(JSON.stringify({
-      edits: [{ op: "put", path: "core/profile.md", title: "Profile", content: "Lives in Chengdu.", summary: "City", evidence: "I live in Chengdu" }],
+      edits: [{ op: "put", path: "human.md", content: "Lives in Chengdu.", summary: "City", evidence: "I live in Chengdu" }],
     }))], { stopReason: "stop" }),
   ]);
   await h.ask("I live in Chengdu and work on Rill.", f.context);
-  await waitFor(async () => (await f.manage({ action: "files" })).docs.length === 1);
-  const detail = await f.manage({ action: "file", path: "core/profile.md" });
+  await waitFor(async () => (await f.manage({ action: "files" })).docs.some((doc: any) => doc.path === "human.md" && doc.version > 1));
+  const detail = await f.manage({ action: "file", path: "human.md" });
   const entry = detail.changes[0].entry;
   const verify = async (entryValue: string, quote: string) => await h.host.root(async (ctx: any) =>
     (await ctx.get(f.memoryWorker, { session: h.session })).verifySource({ person: f.by.person, entry: entryValue, quote }, ctx),
@@ -452,7 +455,7 @@ test("a worker restart during reflection keeps the batch and finishes it after r
       return message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" });
     },
     () => message([text(JSON.stringify({
-      edits: [{ op: "put", path: "topics/travel/chengdu.md", title: "Chengdu trip", content: "Plans a Chengdu trip in April.", summary: "Trip plan", evidence: "I plan a Chengdu trip in April" }],
+      edits: [{ op: "put", path: "travel/chengdu.md", title: "Chengdu trip", description: "Chengdu travel plan", content: "Plans a Chengdu trip in April.", summary: "Trip plan", evidence: "I plan a Chengdu trip in April" }],
     }))], { stopReason: "stop" }),
   ]);
   await h.ask("I plan a Chengdu trip in April.", f.context);
@@ -465,10 +468,10 @@ test("a worker restart during reflection keeps the batch and finishes it after r
   assert.equal(released, true, "the in-flight model request was cancelled by the restart");
   const files = await waitFor(async () => {
     const value = await f.manage({ action: "files" });
-    return value.docs.some((doc: any) => doc.path === "topics/travel/chengdu.md") ? value : undefined;
+    return value.docs.some((doc: any) => doc.path === "travel/chengdu.md") ? value : undefined;
   }, 8000);
-  assert.equal(files.docs.filter((doc: any) => doc.path === "topics/travel/chengdu.md").length, 1);
-  const history = await f.manage({ action: "history", path: "topics/travel/chengdu.md" });
+  assert.equal(files.docs.filter((doc: any) => doc.path === "travel/chengdu.md").length, 1);
+  const history = await f.manage({ action: "history", path: "travel/chengdu.md" });
   assert.equal(history.length, 1);
   const status = await f.manage({ action: "status" });
   const travelRuns = status.runs.filter((run: any) => run.toCursor > 0);
@@ -498,8 +501,8 @@ test("a new owner message cancels active reflection and the next batch includes 
       promptSeen = reflectionPrompt(request);
       return message([text(JSON.stringify({
         edits: [
-          { op: "put", path: "core/profile.md", title: "Profile", description: "Home city", content: "Lives in Dali.", summary: "Home", evidence: "I live in Dali" },
-          { op: "put", path: "topics/preferences/food.md", title: "Food", content: "Favorite food is noodles.", summary: "Food", evidence: "My favorite food is noodles" },
+          { op: "put", path: "human.md", title: "Profile", description: "Home city", content: "Lives in Dali.", summary: "Home", evidence: "I live in Dali" },
+          { op: "put", path: "preferences/food.md", title: "Food", description: "Favorite food", content: "Favorite food is noodles.", summary: "Food", evidence: "My favorite food is noodles" },
         ],
       }))], { stopReason: "stop" });
     },
@@ -510,13 +513,40 @@ test("a new owner message cancels active reflection and the next batch includes 
   assert.equal(second.status, "done");
   const files = await waitFor(async () => {
     const value = await f.manage({ action: "files" });
-    return value.docs.length === 2 ? value : undefined;
+    const paths = value.docs.map((doc: any) => doc.path);
+    return paths.includes("human.md") && paths.includes("preferences/food.md") && value.status !== "x" ? value : undefined;
   }, 8000);
-  assert.deepEqual(files.docs.map((doc: any) => doc.path).sort(), ["core/profile.md", "topics/preferences/food.md"]);
+  assert.ok(files.docs.some((doc: any) => doc.path === "human.md"));
+  assert.ok(files.docs.some((doc: any) => doc.path === "preferences/food.md"));
   const users = promptSeen.newConversation.map((turn: any) => turn.user);
   assert.ok(users.some((value: string) => value.includes("Dali")));
   assert.ok(users.some((value: string) => value.includes("noodles")));
   const status = await f.manage({ action: "status" });
   assert.equal(status.runs.filter((run: any) => run.status === "ok").length, 1);
   assert.equal(status.pendingCount, 0);
+});
+
+test("memory management exposes Git history, rename and only authorized skill nodes", { skip }, async t => {
+  const f = (await fixture(t))!;
+  const skillRoot = join(f.tmp, "skills-authorized");
+  mkdirSync(join(skillRoot, "weekly-review"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(skillRoot, "weekly-review", "SKILL.md"), "---\nname: weekly-review\ndescription: Review the week.\n---\n\nPrivate skill instructions stay outside memory.\n");
+  const piRoot = join(f.tmp, ".pi", "skills");
+  mkdirSync(join(piRoot, "forbidden-skill"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(piRoot, "forbidden-skill", "SKILL.md"), "---\nname: forbidden-skill\ndescription: Must never appear.\n---\n\nNope.\n");
+  const previous = process.env.PI_ROAM_DISCOVERY;
+  process.env.PI_ROAM_DISCOVERY = JSON.stringify({ skills: { roots: [{ path: skillRoot, source: "user" }, { path: piRoot, source: "user" }] } });
+  t.after(() => { if (previous === undefined) delete process.env.PI_ROAM_DISCOVERY; else process.env.PI_ROAM_DISCOVERY = previous; });
+  await f.manage({ action: "save", path: "notes/skills.md", title: "Skills note", description: "Authorized skills only", content: "Graph shows real files and skills.", expectedVersion: "" });
+  const data = await f.manage({ action: "files" });
+  assert.deepEqual(data.skills.map((skill: any) => skill.name), ["weekly-review"]);
+  assert.ok(data.git.head, "files response includes Git status");
+  assert.ok(Array.isArray(data.commits) && data.commits.length >= 1);
+  const renamed = await f.manage({ action: "rename", path: "notes/skills.md", newPath: "guides/skills.md", expectedVersion: "1" });
+  assert.equal(renamed.path, "guides/skills.md");
+  assert.equal(renamed.previousPath, "notes/skills.md");
+  const history = await f.manage({ action: "git-history", path: "guides/skills.md", limit: "10" });
+  assert.ok(history.commits.some((commit: any) => /Renamed/.test(commit.subject)));
+  const commit = await f.manage({ action: "git-commit", sha: history.commits[0].sha });
+  assert.ok(commit.commit.files.some((file: any) => file.path === "guides/skills.md"));
 });

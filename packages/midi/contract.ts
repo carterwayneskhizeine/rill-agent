@@ -43,7 +43,7 @@ export const mainChat = midi.remote("main-chat", {
 });
 
 export const memory = midi.remote("memory", {
-  version: 2,
+  version: 3,
   params: {},
   hostAddress: () => Server(),
   admission: obj({}),
@@ -51,6 +51,7 @@ export const memory = midi.remote("memory", {
     manage: method(obj({
       action: str(), path: str(), title: str(), description: str(), content: str(), links: str(),
       expectedVersion: str(), changeId: str(), side: str(), query: str(), paused: str(), text: str(), limit: str(),
+      newPath: str(), sha: str(), remote: str(), commitPath: str(),
     }), str()),
   },
 });

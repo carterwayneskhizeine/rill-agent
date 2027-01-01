@@ -79,7 +79,8 @@ async function fixture(t: test.TestContext) {
   const manage = async (args: Record<string, unknown> = {}) => JSON.parse(await client.root(async (ctx: any) =>
     (await ctx.get(memory, {})).manage({
       action: "files", path: "", title: "", description: "", content: "", links: "",
-      expectedVersion: "", changeId: "", side: "before", query: "", paused: "", text: "", limit: "100", ...args,
+      expectedVersion: "", changeId: "", side: "before", query: "", paused: "", text: "", limit: "100",
+      newPath: "", sha: "", remote: "", commitPath: "", ...args,
     }, ctx), context));
   return {
     tmp, api, testing, plugin, server, by, client, things, context,
@@ -230,7 +231,7 @@ test("rename, archive and delete retire the old main chat; the next open creates
 test("main chat identity survives a server restart and keeps the owner's memory", { skip }, async t => {
   const f = (await fixture(t))!;
   const first = await f.open();
-  await f.manage({ action: "save", path: "core/profile.md", title: "Profile", description: "Owner profile", content: "Owns a harbor boat.", expectedVersion: "" });
+  await f.manage({ action: "save", path: "human.md", title: "Profile", description: "Owner profile", content: "Owns a harbor boat.", expectedVersion: "" });
   const next = await f.server.restart(f.context);
   t.after(() => next.close(f.context));
   const by = await f.testing.owner(next, f.context);
@@ -244,7 +245,8 @@ test("main chat identity survives a server restart and keeps the owner's memory"
   assert.equal(reopened.created, false);
   const profile = await client.root(async (ctx: any) =>
     (await ctx.get(f.memory, {})).manage({
-      action: "file", path: "core/profile.md", title: "", description: "", content: "", links: "",
+      action: "file", path: "human.md", title: "", description: "", content: "", links: "",
+      newPath: "", sha: "", remote: "", commitPath: "",
       expectedVersion: "", changeId: "", side: "before", query: "", paused: "", text: "", limit: "100",
     }, ctx), f.context);
   assert.match(JSON.parse(profile).doc.content, /harbor boat/);

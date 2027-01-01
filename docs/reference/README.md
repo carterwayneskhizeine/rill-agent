@@ -98,7 +98,7 @@ These notes come from the same earlier research project, which designed a platfo
 
 ## Long-term memory
 
-The [Letta follow-up](long-term-memory/letta-comparison.md) on 2027-01-01 compares [Letta's archived REST server](https://github.com/letta-ai/letta/tree/archive), [Letta Code](https://github.com/letta-ai/letta-code), the [Agent SDK](https://github.com/letta-ai/letta-agent-sdk), the [OSS UI](https://github.com/letta-ai/letta-oss-ui), and the [ACP adapter](https://github.com/letta-ai/letta-acp).
+The [Letta follow-up](long-term-memory/letta-comparison.md) on 2027-01-01 compares [Letta's archived REST server](https://github.com/letta-ai/letta/tree/archive), [Letta Code](https://github.com/letta-ai/letta-code), the [Agent SDK](https://github.com/letta-ai/letta-agent-sdk), the [OSS UI](https://github.com/letta-ai/letta-oss-ui), and the [ACP adapter](https://github.com/letta-ai/letta-acp); it also records the MemFS v2, Git and Memory page reading and the desensitized [Rill Memory page screenshots](long-term-memory/rill-memory-ui/README.md).
 
 The [Phase 4 study](long-term-memory/README.md) compares [packages and public interfaces](long-term-memory/options.md), describes the [Midi integration](long-term-memory/integration-design.md) and [personal memory design](long-term-memory/reflection-design.md) and reports a [synthetic retrieval trial](long-term-memory/evaluation.md). The following sources were read on 2026-12-31. The package comparison links each inspected distribution.
 
