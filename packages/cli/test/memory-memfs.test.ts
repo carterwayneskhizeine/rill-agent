@@ -153,7 +153,10 @@ test("memory Git commits, local bare remote push, failure recovery and credentia
   assert.doesNotMatch(configRaw, /x-access-token/iu);
 
   // Foreground writes succeed even when the remote is unreachable; retry status is recorded.
-  await store.configureRemote("file:///nonexistent/rill-memory-remote.git");
+  await assert.rejects(store.configureRemote("file:///nonexistent/rill-memory-remote.git"), /verify/);
+  const unavailable = bareRemote(root, "unavailable.git");
+  await store.configureRemote(unavailable);
+  rmSync(join(root, "unavailable.git"), { recursive: true, force: true });
   const stillSaved = await store.saveDoc({ path: "notes/tea.md", title: "Tea", description: "Tea", content: "Drinks tea.", author: "owner" });
   assert.equal(stillSaved.path, "notes/tea.md");
   const failed = await waitFor(async () => {
@@ -266,4 +269,8 @@ test("backup v2 restores remote configuration and keeps new tombstones", async t
   assert.equal((await store.getDoc("notes/keep.md"))?.content, "Original kept text.");
   assert.equal(await store.getDoc("notes/later-forgotten.md"), undefined);
   assert.equal((await store.gitStatus()).remote, remote, "backup restore restores the configured Git remote");
+  const unapproved = bareRemote(root, "unapproved.git");
+  await store.restoreBackup(JSON.stringify({ ...backup, gitRemote: unapproved }));
+  assert.equal((await store.gitStatus()).remote, remote);
+  assert.equal(existsSync(join(root, "unapproved.git/refs/heads/main")), false);
 });

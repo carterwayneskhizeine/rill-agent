@@ -1,10 +1,12 @@
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 // Local Git history and private-remote push for the MemFS v2 memory tree.
 // Git identity always comes from the owner's global Git configuration; no separate identity is configured here.
 
-import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { realpathSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { normalizeMemoryPath } from "./memory-format.ts";
 
 export type GitIdentity = { name: string; email: string };
@@ -173,12 +175,49 @@ export function isSafeRemoteUrl(url: string) {
   return false;
 }
 
+// Only an owner action can authorize a destination. A portable backup is untrusted input.
+export function approvedRemote(root: string, url: string) {
+  const result = run(root, ["config", "--local", "--get-all", "rill.memoryRemote"], { allowFail: true });
+  return isSafeRemoteUrl(url) && result.status === 0 && result.stdout.split("\n").includes(url);
+}
+
+async function privateDestination(url: string) {
+  try {
+    if (url.startsWith("file:///")) {
+      const path = fileURLToPath(url);
+      const parent = lstatSync(dirname(path));
+      return realpathSync(path) === path && parent.uid === process.getuid?.() && (parent.mode & 0o077) === 0 &&
+        lstatSync(path).uid === parent.uid && run(path, ["rev-parse", "--is-bare-repository"]).stdout.trim() === "true";
+    }
+    const repo = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+?)\.git$/iu.exec(url)?.[1];
+    if (!repo) return false;
+    const { stdout } = await promisify(execFile)("gh", ["repo", "view", "github.com/" + repo,
+      "--json", "nameWithOwner,isPrivate,viewerPermission"], { env: gitEnvironment(true), timeout: 10000 });
+    const info = JSON.parse(stdout);
+    return info.nameWithOwner === repo && info.isPrivate === true && info.viewerPermission === "ADMIN";
+  } catch { return false; }
+}
+
+export async function authorizeRemote(root: string, url: string) {
+  if (!isSafeRemoteUrl(url) || !await privateDestination(url)) throw Error("Cannot verify a private memory destination under your control.");
+  if (!approvedRemote(root, url)) run(root, ["config", "--local", "--add", "rill.memoryRemote", url]);
+}
+
+export async function canPush(root: string, url: string) {
+  if (!approvedRemote(root, url) || !await privateDestination(url)) return false;
+  // Git may rewrite URLs or use a separate push destination. Resolve it in the push environment.
+  const resolved = spawnSync("git", ["-C", root, "remote", "get-url", "--push", "--all", "origin"],
+    { env: gitEnvironment(true), encoding: "utf8", timeout: 5000 });
+  return resolved.status === 0 && resolved.stdout.trim() === url && getRemoteUrl(root) === url;
+}
+
 export function setRemoteUrl(root: string, url: string) {
   if (!isSafeRemoteUrl(url)) throw Error("The memory repository URL must not contain credentials.");
   ensureMemoryRepo(root);
   const existing = getRemoteUrl(root);
   if (existing) run(root, ["remote", "set-url", "origin", url.trim()]);
   else run(root, ["remote", "add", "origin", url.trim()]);
+  markPushPending(root);
 }
 
 const COMMIT_FORMAT = "%H%x00%P%x00%an%x00%ae%x00%aI%x00%s%x00%b%x1e";
@@ -291,7 +330,7 @@ function pushDelays() {
   return { retryMs, maxAttempts };
 }
 
-function runPushOnce(root: string): Promise<{ ok: boolean; error?: string }> {
+function runPushOnce(root: string, remote: string): Promise<{ ok: boolean; error?: string }> {
   return new Promise(resolve => {
     const identity = ownerGitIdentity();
     const child = spawn("git", [
@@ -299,7 +338,7 @@ function runPushOnce(root: string): Promise<{ ok: boolean; error?: string }> {
       "-c", `user.name=${identity.name}`,
       "-c", `user.email=${identity.email}`,
       "-c", "commit.gpgsign=false",
-      "push", "-u", "origin", "main",
+      "-c", "http.followRedirects=false", "push", remote, "refs/heads/main:refs/heads/main",
     ], {
       env: gitEnvironment(true),
       stdio: ["ignore", "pipe", "pipe"],
@@ -340,7 +379,8 @@ async function pushLoop(root: string, state: PushState) {
       state.dirty = false;
       attempts += 1;
       writePushStatus(root, { state: "pushing", attempts, updatedAt: Date.now(), head: gitHead(root) });
-      const result = await runPushOnce(root);
+      const result = await canPush(root, remote) ? await runPushOnce(root, remote)
+        : { ok: false, error: "Memory push paused. The private destination could not be verified." };
       if (result.ok) {
         writePushStatus(root, { state: "ok", attempts, updatedAt: Date.now(), head: gitHead(root) });
         if (state.dirty) continue;
@@ -378,6 +418,8 @@ export function schedulePush(root: string) {
     if (current.state !== "unconfigured") writePushStatus(root, { state: "unconfigured", attempts: 0, updatedAt: Date.now(), head: gitHead(root) });
     return;
   }
+  const status = readPushStatus(root);
+  if (status.state === "ok" && status.head === gitHead(root)) return;
   let state = pushStates.get(root);
   if (!state) {
     state = { running: false, dirty: false };

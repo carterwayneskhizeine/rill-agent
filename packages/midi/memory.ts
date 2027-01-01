@@ -9,7 +9,7 @@ import {
   relativeMemoryLink, resolveRelativeTarget, ROOT_FILES, serializeMemoryFile, validateMemoryFileFrontmatter, MAX_CORE_CHARS, MAX_FILE_CHARS,
 } from "./memory-format.ts";
 import {
-  commitMemoryTree, ensureMemoryRepo, getRemoteUrl, gitCommitDetail, gitContentAt, gitHead, gitLog, gitLogForPath,
+  approvedRemote, authorizeRemote, commitMemoryTree, ensureMemoryRepo, getRemoteUrl, gitCommitDetail, gitContentAt, gitHead, gitLog, gitLogForPath,
   isGitRepo, isSafeRemoteUrl, markPushPending, readPushStatus, schedulePush, setRemoteUrl,
 } from "./memory-git.ts";
 import {
@@ -1809,6 +1809,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     async configureRemote(url: string) {
       if (!isSafeRemoteUrl(url)) throw Error("Use a remote URL without embedded credentials.");
       ensureMemoryRepo(root);
+      await authorizeRemote(root, url);
       setRemoteUrl(root, url);
       schedulePush(root);
       return await store.gitStatus();
@@ -1996,8 +1997,9 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       if (restoredPaths.length === 0 && skipped.length > 0 && typeof parsed.gitRemote !== "string") {
         return { restored, skipped };
       }
-      if (parsed.version === 2 && parsed.gitRemote && isSafeRemoteUrl(parsed.gitRemote)) {
+      if (parsed.version === 2 && parsed.gitRemote && approvedRemote(root, parsed.gitRemote)) {
         ensureMemoryRepo(root);
+        await authorizeRemote(root, parsed.gitRemote);
         setRemoteUrl(root, parsed.gitRemote);
         schedulePush(root);
       }
