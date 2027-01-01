@@ -20,7 +20,7 @@ The [record types](integration-design.md#one-authority-per-record) determine whi
 
 Sources and grants start empty. The owner selects read-only files or explicitly imports passages. Only approved private sessions and providers receive personal evidence. Only preferences the owner approves for recurring use enter the core. The [withdrawal rules](../../behavior.md#memory-and-preferences) distinguish live evidence from existing conversations. Synthetic acceptance precedes any use of real material; the first small owner-approved real-data acceptance is recorded in the [evaluation](evaluation.md#real-data-acceptance).
 
-The [assistant behavior](../../behavior.md#memory-and-preferences), [architecture](../../architecture.md#memory-architecture) and [integration design](integration-design.md) describe Step 1.2b. The [synthetic acceptance](evaluation.md#synthetic-acceptance) and the small [real-data acceptance](evaluation.md#real-data-acceptance) passed. Automatic learning, scheduled review, proactive work and cross-client delivery remain later steps.
+The [assistant behavior](../../behavior.md#memory-and-preferences), [architecture](../../architecture.md#memory-architecture) and [integration design](integration-design.md) describe Step 1.2b. The [synthetic acceptance](evaluation.md#synthetic-acceptance) and the small [real-data acceptance](evaluation.md#real-data-acceptance) passed. [Local preference learning](evaluation.md#local-preference-acceptance) covers the first part of Step 2. Model review, verified work lessons, proactive work and cross-client delivery remain open.
 
 ## Evidence and scope
 

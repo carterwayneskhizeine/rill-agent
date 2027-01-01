@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { allow, constant, deny, PI_WORKSPACE, defineFacet, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { callerKey, People, RolePersons, SessionAccess, admitOwner, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
-import { type Grant, type RecallResult, type RecallStatus, memory, permissions, recall, primary } from "./contract.ts";
+import { lastingPreference, type Policy, type Grant, type RecallResult, type RecallStatus, memory, permissions, recall, primary } from "./contract.ts";
 import { type Entry, type MemoryState, type Snapshot, openMemory } from "./memory.ts";
 
 type Store = Awaited<ReturnType<typeof openMemory>>;
@@ -48,13 +48,48 @@ async function openStore(root: string, person: string): Promise<Store> {
   return await openMemory(ownerDirectory(root, person), openNodeSqliteDatabase);
 }
 
+function policy(raw?: string): Policy {
+  if (raw === undefined) return { mode: "all", scopes: [], providers: [] };
+  try {
+    const p = JSON.parse(raw);
+    const valid = (list: unknown) => Array.isArray(list) && list.length <= 32 &&
+      list.every(item => typeof item === "string" && item.length <= 128 && item.trim() && item === item.trim());
+    if (["all", "ask", "disabled"].includes(p.mode) && valid(p.scopes) && valid(p.providers) &&
+        (!p.core || (typeof p.core.id === "string" && typeof p.core.revision === "string"))) {
+      return { mode: p.mode, scopes: p.scopes, providers: p.providers, core: p.core,
+        learning: p.learning && valid([p.learning.scope]) && Number.isSafeInteger(p.learning.since) && p.learning.since > 0
+          ? { scope: p.learning.scope, since: p.learning.since } : undefined };
+    }
+  } catch {}
+  return { mode: "disabled", scopes: [], providers: [] };
+}
+
 export default defineFacet((host, self) => {
   self.contribute(Preferences, [primary]);
+  const observed = new Set<string>();
+  let epoch = 0;
   const grants = new Map<string, Grant>();
   host.serve(permissions, (_params, principal) => {
     const { person } = principal as Extract<PiRoamPrincipal, { kind: "person" }>;
     return {
       async access({ action, key, scope, id, revision }) {
+        if (action === "policy" || action === "configure") {
+          const root = memoryRoot();
+          if (!root) throw Error("Memory is unavailable");
+          const store = await openStore(root, person);
+          try {
+            if (action === "configure") {
+              epoch++;
+              grants.clear();
+              const next = policy(scope);
+              if (next.learning) next.learning.since = Date.now();
+              await store.policy(JSON.stringify(next));
+              epoch++;
+              grants.clear();
+            }
+            return JSON.stringify({ ...policy(await store.policy()), observed: [...observed] });
+          } finally { await store.close(); }
+        }
         const grant = grants.get(key);
         if (grant?.person === person) {
           if (action === "remove") grants.delete(key);
@@ -73,32 +108,58 @@ export default defineFacet((host, self) => {
       if (!root) return reply("denied", "no-root", { message: "Memory is not configured." });
       if (!provider || !person) return reply("denied", "bad-request", { message: "Access denied" });
       const key = JSON.stringify([person, session, provider]);
-      const grant = grants.get(key);
-      if (operation === "core" && !grant?.core) return reply("ok", ["core", ""], { core: "" });
+      const started = epoch;
       const owner = await (await ctx.get(People, {})).owner({}, ctx);
       if (owner.person !== person) return reply("denied", "owner", { message: "Owner only" });
       const roles = await ctx.get(RolePersons, { workspace: PI_WORKSPACE });
       const access = await ctx.get(SessionAccess, { session, callerKey: callerKey({ kind: "person", ...owner }) });
       const privateSession = () => roles.persons.value.length === 1 && roles.persons.value[0] === person && access.answer.value !== null;
       if (!privateSession()) return reply("denied", "private-session", { message: "Private owner session required" });
-      if (!grant?.scope) {
-        if (!grant) grants.set(key, { session, provider, person, scope: "" });
-        return reply("denied", "no-grant", { message: "Ask the owner to refresh Memory and approve this session, provider and scope." });
-      }
-      const scope = grant.scope;
-      if (!["access", "core", "search", "catalog", "read", "remember", "correct", "forget"].includes(operation)) {
-        return reply("denied", ["operation", operation], { message: "Unsupported memory operation" });
-      }
-      if (query.length > 2000) return reply("denied", "query-length", { message: "Request rejected" });
       let store: Store;
       try { store = await openStore(root, person); }
       catch (error) { return reply("blocked", ["store", String(error)], { message: "Memory storage is unavailable pending owner review." }); }
       try {
+        const raw = await store.policy();
+        const settings = policy(raw);
+        if (operation === "learn") {
+          const topic = query.length <= 100 && lastingPreference(query);
+          const [entry, timestamp] = turn.split(":");
+          const time = Number(timestamp);
+          if (!topic || !raw || !settings.learning || !entry || !Number.isSafeInteger(time) ||
+              time <= settings.learning.since || time > Date.now() || !(await store.verify()).ok) {
+            return reply("denied", "ineligible");
+          }
+          const saved = await store.learn({
+            kind: "preference", scope: settings.learning.scope, date: new Date(time).toISOString().slice(0, 10), text: query,
+          }, topic, "conversation:" + session + ":" + entry, raw, () => started === epoch && privateSession());
+          return reply(saved ? "ok" : "empty", "learning");
+        }
+        if (operation === "access" && observed.size < 64) observed.add(provider);
+        const shared = settings.mode === "all";
+        const grant = shared ? {
+          session, person, provider, scope: settings.scopes[0] ?? "", core: settings.core,
+          proposal: grants.get(key)?.proposal,
+        } : grants.get(key);
+        if (started !== epoch || settings.mode === "disabled" ||
+            (shared && (!settings.providers.includes(provider) || !settings.scopes.length))) {
+          return reply("denied", "policy", { message: "Check scopes and providers in Memory settings." });
+        }
+        if (!grant?.scope) {
+          if (!grant) grants.set(key, { session, provider, person, scope: "" });
+          return reply("denied", "no-grant", { message: "Ask the owner to refresh Memory and approve this session, provider and scope." });
+        }
+        const scope = shared ? settings.scopes : grant.scope;
+        const propose = ["propose:remember", "propose:correct", "propose:forget"].includes(operation);
+        if (propose) operation = operation.slice("propose:".length);
+        if (!["access", "core", "search", "catalog", "read", "remember", "correct", "forget"].includes(operation)) {
+          return reply("denied", ["operation", operation], { message: "Unsupported memory operation" });
+        }
+        if (query.length > 2000) return reply("denied", "query-length", { message: "Request rejected" });
         const verification = await store.verify();
         if (!verification.ok) {
           return reply("blocked", ["verify", verification.problem], { message: `Memory requires owner review: ${verification.problem}` });
         }
-        const stillAllowed = () => privateSession() && grants.get(key) === grant && grant.scope === scope && grant.person === person;
+        const stillAllowed = () => privateSession() && started === epoch && (shared || (grants.get(key) === grant && grant.scope === scope && grant.person === person));
         if (operation === "access") {
           return stillAllowed() ? reply("ok", ["access", scope]) : reply("denied", ["access-withdrawn"], { message: "Access withdrawn" });
         }
@@ -125,7 +186,18 @@ export default defineFacet((host, self) => {
             entry = found.entry;
           }
           if (text.length > 2000 || !stillAllowed()) return reply("denied", "proposal-rejected", { message: "Request rejected" });
-          grant.proposal = { action: operation, text, id: entry?.id ?? "", revision: entry?.revision ?? "", turn };
+          const revision = entry?.revision ?? "";
+          const target = entry?.id ?? "";
+          if (propose && turn) {
+            if (shared) grants.set(key, grant);
+            grant.proposal = { action: operation, text, id: target, revision, turn };
+          } else {
+            const pending = grant.proposal;
+            if (!pending || pending.turn !== turn || pending.action !== operation || pending.text !== text ||
+                pending.id !== target || pending.revision !== revision) {
+              return reply("empty", "expired-proposal", { message: "This proposal is no longer pending." });
+            }
+          }
           return reply("pending", ["proposal", operation, entry?.id ?? "", entry?.revision ?? ""], {
             message: "Pending only. Tell the owner to open Memory, refresh, review and confirm. No record has changed.",
           });
@@ -190,6 +262,13 @@ export default defineFacet((host, self) => {
         if (!root) throw Error("Memory directory unavailable");
         const store = await openMemory(join(root, owner), openNodeSqliteDatabase);
         try {
+          if (action === "restore" || action === "review") {
+            epoch++;
+            grants.clear();
+            await store.policy(JSON.stringify(policy()));
+            epoch++;
+            grants.clear();
+          }
           if (action === "save") await store.remember({ kind, scope, date, text });
           if (action === "link" || action === "import") {
             if (!isAbsolute(text) || text.split("/").includes(".pi") || !/\.md$/i.test(text)) {

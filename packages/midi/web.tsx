@@ -6,7 +6,7 @@ import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
 import type { Entry } from "./memory.ts";
-import { type Grant, memory, permissions, primary } from "./contract.ts";
+import { type Policy, type Grant, memory, permissions, primary } from "./contract.ts";
 import { midi } from "./plugin.ts";
 import { logo } from "./logo.ts";
 
@@ -18,6 +18,16 @@ type RestoreReport = { restored: string[]; skipped: { id: string; reason: string
 function MemoryPanel() {
   const hold = useHeld(memory, {}, []);
   const access = useHeld(permissions, {}, []);
+  const [policy, setPolicy] = useState<(Policy & { observed: string[] }) | null>(null);
+  function saveSettings() {
+    if (!policy || access.kind !== "ready") return;
+    action.run(async ctx => {
+      setPolicy(JSON.parse(await access.held.plain.access({
+        action: "configure", key: "", scope: JSON.stringify(policy), id: "", revision: "",
+      }, ctx)));
+      setGrants([]);
+    });
+  }
   const [grants, setGrants] = useState<[string, Grant][]>([]);
   function change(key: string, actionName: "allow" | "remove" | "core" | "dismiss", row?: Entry) {
     if (access.kind !== "ready") return;
@@ -37,6 +47,9 @@ function MemoryPanel() {
   function refresh(operation: Operation, entry?: Entry) {
     return action.run(async ctx => {
       if (hold.kind !== "ready") return;
+      if (access.kind === "ready" && operation === "list") {
+        setPolicy(JSON.parse(await access.held.plain.access({ action: "policy", key: "", scope: "", id: "", revision: "" }, ctx)));
+      }
       if (access.kind === "ready") setGrants(JSON.parse(await access.held.plain.access({ action: "list", key: "", scope: "", id: "", revision: "" }, ctx)));
       const ref = hold.held.plain;
       const base = { kind, scope, date, text, id: entry?.id ?? "", revision: entry?.revision ?? "", version: String(entry?.version ?? 0) };
@@ -109,6 +122,40 @@ function MemoryPanel() {
       <textarea aria-label="Restore result" readOnly value={report} style={{ width: "100%", minHeight: 60 }} />
     </div>}
     <fieldset disabled={action.pending} style={{ display: "grid", gap: 6, minWidth: 0 }}>
+      {policy && <>
+        <strong>Read memory</strong>
+        <select aria-label="Read memory" value={policy.mode} onChange={e => setPolicy({ ...policy, mode: e.target.value as Policy["mode"] })}>
+          <option value="all">All my private conversations</option>
+          <option value="ask">Ask per conversation</option>
+          <option value="disabled">Disabled</option>
+        </select>
+        {policy.mode === "all" && <>
+          {(!policy.scopes.length || !policy.providers.length) && <p>Sharing mode enabled. Select scopes and providers before any conversation can read memory.</p>}
+          <p>Scopes</p>
+          {[...new Set([...policy.scopes, scope.trim(), ...rows.map(row => row.scope)])].filter(Boolean).map(name =>
+            <label key={name}><input type="checkbox" checked={policy.scopes.includes(name)} onChange={e =>
+              setPolicy({ ...policy, core: undefined, scopes: e.target.checked ? [...policy.scopes, name] : policy.scopes.filter(x => x !== name) })} />{name}</label>)}
+          <p>Providers seen in private chats. Send a greeting and refresh to register a provider ID.</p>
+          {[...new Set([...policy.providers, ...policy.observed])].map(name =>
+            <label key={name}><input type="checkbox" checked={policy.providers.includes(name)} onChange={e =>
+              setPolicy({ ...policy, providers: e.target.checked ? [...policy.providers, name] : policy.providers.filter(x => x !== name) })} />{name}</label>)}
+          <select aria-label="Standing preference" value={policy.core?.id ?? ""} onChange={e => {
+            const row = rows.find(item => item.id === e.target.value);
+            setPolicy({ ...policy, core: row ? { id: row.id, revision: row.revision } : undefined });
+          }}>
+            <option value="">No preference included every turn</option>
+            {rows.filter(row => row.kind === "preference" && !row.unavailable && policy.scopes.includes(row.scope) && new TextEncoder().encode(row.text).length <= 256)
+              .map(row => <option key={row.id} value={row.id}>{row.text}</option>)}
+          </select>
+        </>}
+        <strong>Automatic learning</strong>
+        <label><input type="checkbox" checked={!!policy.learning} onChange={e => setPolicy({
+          ...policy, learning: e.target.checked ? { scope: scope.trim(), since: 1 } : undefined,
+        })} />Save explicit standing preferences for concise replies or Chinese locally after successful private chats</label>
+        {policy.learning && <input aria-label="Learning scope" value={policy.learning.scope} onChange={e =>
+          setPolicy({ ...policy, learning: { scope: e.target.value, since: 1 } })} />}
+        <button disabled={!!policy.learning && !policy.learning.scope.trim()} onClick={saveSettings}>Save settings and clear temporary approvals</button>
+      </>}
       {!editing && <>
         <input aria-label="Scope" value={scope} onChange={e => setScope(e.target.value)} />
         <input aria-label="Date" type="date" value={date} onChange={e => setDate(e.target.value)} />
@@ -136,11 +183,13 @@ function MemoryPanel() {
       </div>
       {grants.map(([key, grant]) => <div key={key}>
         <p>Session {grant.session} · Provider {grant.provider} · {grant.scope || "No access"}</p>
+        {policy?.mode === "ask" && <>
         <button onClick={() => change(key, "allow")}>Allow {scope}</button>
         <button onClick={() => change(key, "remove")}>Revoke</button>
         {grant.core && <button onClick={() => change(key, "core")}>Stop including preference</button>}
         {rows.filter(row => row.kind === "preference" && row.scope === grant.scope && new TextEncoder().encode(row.text).length <= 256).map(row =>
           <button key={row.id} onClick={() => change(key, "core", row)}>Include every turn: {row.text}</button>)}
+        </>}
         {grant.proposal && <div>
           <p>Review {grant.proposal.action} · {grant.proposal.text}</p>
           <button onClick={() => {

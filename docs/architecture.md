@@ -234,7 +234,7 @@ A new provider can use the same stored knowledge and preferences without fetchin
 
 ## Memory retrieval
 
-Current retrieval uses direct record lookup and bounded literal substring search, not FTS5 or vector search. Every grant names one exact scope. Before a lookup, the server checks the owner, a private session, the session/provider/scope grant, store verification and the record version, then rechecks access before returning evidence. A session does not widen its own scope; the owner grants another scope in Memory.
+Current retrieval uses direct record lookup and bounded literal substring search, not FTS5 or vector search. The server checks owner identity, session privacy, provider, authorized scopes, storage integrity and record versions before disclosure. The owner’s SQLite metadata holds separate read and learning settings outside portable exports. The [server policy and run-end checks](reference/long-term-memory/integration-design.md#local-preference-learning) explain how a private conversation becomes eligible and how the worker supplies evidence.
 
 For a catalog request, Rill returns up to twelve authorized record metadata rows: ID, kind, date and source name, without passages. A record read accepts one exact ID. A model-supplied filename or path never grants filesystem access.
 

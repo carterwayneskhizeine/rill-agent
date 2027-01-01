@@ -49,3 +49,4 @@ Use these headings; omit a field only when it does not apply.
 | [021](021-memory-repeat-read.md) | Repeated current memory reads were filtered to an empty result and looped | Midi memory | Resolved and covered by integration test |
 | [022](022-memory-approval-and-query.md) | A denied memory session skipped approval registration and a spaced literal query missed | Midi memory | Resolved for tested sessions |
 | [023](023-stale-memory-call-argument.md) | A corrected memory value remained in a stale tool call argument | Midi memory | Resolved and covered by integration test |
+| [024](024-memory-proposal-replay.md) | A greeting recreated a dismissed memory proposal | Midi memory | Resolved and covered by integration test |

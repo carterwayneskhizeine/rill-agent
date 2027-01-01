@@ -140,3 +140,13 @@ The 44 observed attempts across the trial included retries by the assistant, per
 The provider probe observed four normal streams with short cache retention and no additional stream during about five minutes of idle time after revocation. The [exact replacement](../../../patches/pi-roam/adaptation/rules.json) makes the warming predicate return false; ordinary cache retention remains.
 
 A separate lookup benchmark used 13 short synthetic Markdown notes in one scope, one matching Chinese term and one English alternative. After one warm-up, 100 searches with live file reads took 0.59 ms at the median and 3.86 ms at the 95th percentile. The measurement excludes Web transport, model inference and larger collections.
+
+## Local preference acceptance
+
+On 2027-01-01 a disposable Roam profile on loopback port 43865 used a synthetic preference and OpenCode Go with `deepseek-v4.1-flash`. The Web panel opened in shared mode with both lists empty. The tester enabled local learning, restarted the disposable service, said “I prefer concise answers.” and verified one Personal preference with the session and input ID. Reading was still off for that provider. The tester selected Personal and the observed provider once and opened a fresh conversation.
+
+The tester asked which style to use and why leaves look green. A temporary fetch observer recorded the model, request roles, time and whether the exact preference appeared. The first request in the new chat omitted it. Search and catalog led to a read by ID. Only the fourth request carried the passage. The answer cited the saved record and explained chlorophyll in one sentence. The UI reported 0 and 4 seconds for the two step groups, excluding startup. End-to-end latency was not instrumented.
+
+Across the two chats, Durable reported five foreground requests with 7,474 input, 971 output, 17,152 cache-read and zero cache-write tokens. The estimated total was $0.001755156. Local learning made zero model requests and consumed zero model tokens. One record was saved. No provider rejection or error appeared in this trial. No other live provider was tested.
+
+The [scripted Roam tests](../../../packages/cli/test/memory-roam.test.ts) exercise four private sessions using distinct faux providers, a worker restart, two scopes, bilingual duplicate suppression, withdrawal and per-conversation approval. The live trial did not exercise a paid reviewer, automatic lesson extraction, task-result validation, model timeouts, missed-notification recovery or a second live provider. These remain open in [Step 2b](../../phase.md#phase-4--personal-memory-and-learning).

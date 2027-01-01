@@ -302,12 +302,32 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
   const store = {
     close: () => db.close(),
     verify,
+    async policy(value?: string) {
+      if (value !== undefined) await setMeta(db, "owner-policy", value);
+      return meta(db, "owner-policy");
+    },
     async state(): Promise<MemoryState> {
       const stored = readStateFile();
       if (!stored) throw Error("Memory state requires review");
       const check = await verify();
       if (!check.ok) throw Error(check.problem);
       return stored;
+    },
+    async learn(input: Input, topic: string, source: string, expected: string, allowed: () => boolean) {
+      const id = hash(JSON.stringify(["preference", input.scope, topic]));
+      const saved = await db.transaction(async tx => {
+        if (!allowed() || await meta(tx, "owner-policy") !== expected ||
+            await tx.get("SELECT id FROM versions WHERE id=?", id) ||
+            await tx.get("SELECT id FROM excluded WHERE id=?", id) ||
+            await tx.get("SELECT id FROM records WHERE scope=? AND kind='preference' AND source NOT LIKE 'conversation:%'", input.scope)) return false;
+        const revision = hash(input.text);
+        await insert(tx, { ...input, id, source, version: 1, revision, originRevision: revision });
+        await bumpGeneration(tx);
+        if (!allowed()) throw Error("Learning permission changed");
+        return true;
+      });
+      if (saved) await syncState();
+      return saved;
     },
     async remember(input: Input) {
       const entry = await db.transaction(async tx => {
@@ -350,14 +370,14 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       if (dirty) await syncState();
       return entries;
     },
-    async catalog(scope: string) {
+    async catalog(scope: string | string[]) {
       return db.all<Pick<Entry, "id" | "kind" | "date" | "scope" | "source" | "version" | "revision">>(
-        "SELECT id,kind,date,scope,source,version,revision FROM records WHERE scope=? AND kind<>'inference' ORDER BY date DESC,id", scope);
+        "SELECT id,kind,date,scope,source,version,revision FROM records WHERE scope IN (SELECT value FROM json_each(?)) AND kind<>'inference' ORDER BY date DESC,id", JSON.stringify([scope].flat()));
     },
-    async entry(scope: string, id: string): Promise<EntryLookup> {
+    async entry(scope: string | string[], id: string): Promise<EntryLookup> {
       let dirty = false;
       const result = await db.transaction(async tx => {
-        const row = await tx.get<Row>("SELECT * FROM records WHERE scope=? AND id=?", scope, id);
+        const row = await tx.get<Row>("SELECT * FROM records WHERE scope IN (SELECT value FROM json_each(?)) AND id=?", JSON.stringify([scope].flat()), id);
         if (!row || row.kind === "inference") return { status: "empty" } as const;
         try { return { status: "ok", entry: await current(tx, row, () => { dirty = true; }) } as const; }
         catch (error) {
@@ -377,13 +397,13 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       if (found.status !== "ok") return undefined;
       return found.entry.version === reference.version && found.entry.revision === reference.revision ? found.entry : undefined;
     },
-    async search(scope: string, terms: string[]): Promise<SearchResult> {
+    async search(scope: string | string[], terms: string[]): Promise<SearchResult> {
       let dirty = false;
       const result = await db.transaction(async tx => {
         const hits: { entry: Entry; score: number }[] = [];
         const unavailable: string[] = [];
         const queries = terms.slice(0, 4).map(t => t.trim().toLowerCase()).filter(Boolean);
-        for (const row of await tx.all<Row>("SELECT * FROM records WHERE scope=? ORDER BY date DESC,id", scope)) {
+        for (const row of await tx.all<Row>("SELECT * FROM records WHERE scope IN (SELECT value FROM json_each(?)) ORDER BY date DESC,id", JSON.stringify([scope].flat()))) {
           if (row.kind === "inference") continue;
           let entry: Entry;
           try { entry = await current(tx, row, () => { dirty = true; }); }

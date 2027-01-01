@@ -4,10 +4,10 @@ import {
   CompactionTask, GenerationTask, ToolTask, chord, defineExtension, hook, section, wrapSection,
 } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
-import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import { inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { midi } from "./plugin.ts";
 import { renderIdentity } from "./prompt.ts";
-import { type RecallResult, type RecallStatus, recall } from "./contract.ts";
+import { lastingPreference, type RecallResult, type RecallStatus, recall } from "./contract.ts";
 
 type AnyMessage = {
   role: string;
@@ -238,7 +238,7 @@ async function memoryEntriesStale(
       if (message.role === "assistant" && Array.isArray(message.content)) {
         for (const part of message.content as ContentPart[]) {
           if (part?.type === "toolCall" && typeof part.id === "string" && typeof part.name === "string" &&
-              part.name.startsWith("memory_")) {
+              part.name.startsWith("memory_") && operations.includes(part.name.slice(7) as typeof operations[number])) {
             calls.set(part.id, { operation: part.name.slice(7), query: typeof part.arguments?.query === "string" ? part.arguments.query : "" });
           }
         }
@@ -307,7 +307,8 @@ function memoryExtension() {
         const current = latestInput(entries);
         const author = current?.author;
         const provider = await modelProvider(api as unknown as EntryApi, context);
-        const result = await resolveRecall(api as unknown as EntryApi, context, author, provider, operation, query,
+        const result = await resolveRecall(api as unknown as EntryApi, context, author, provider,
+          ["remember", "correct", "forget"].includes(operation) ? "propose:" + operation : operation, query,
           current?.entry ? String(current.entry.id) : "");
         track(api.callId, result.status);
         return { output: [{ type: "text", text: placeholder(result) }] };
@@ -367,6 +368,25 @@ function memoryExtension() {
         }
       },
     }), hook(GenerationTask, {
+      onRunEnd: async (end, api, context) => {
+        if (end.kind !== "answered" || end.cut || end.reason !== "answer") return;
+        const page = await api.entries({ minEntryId: end.first, maxEntryId: end.last }, 32, undefined, context);
+        if (page.next) return;
+        const inputs = page.items.filter(entry => inputAuthor(entry));
+        if (inputs.length !== 1) return;
+        const entry = inputs[0]!;
+        const author = inputAuthor(entry);
+        if (author?.kind !== "person" || entry.kind !== "pi.harness.input" || entry.model?.length !== 1) return;
+        const message = entry.model[0]!;
+        if (message.role !== "user" || !Array.isArray(message.content) || message.content.length !== 2) return;
+        const parts = saidParts(message.content, entry);
+        if (parts.length !== 1 || parts[0]?.type !== "text") return;
+        const query = parts[0].text;
+        if (query.length > 100 || !lastingPreference(query)) return;
+        await chord(async ctx => (await ctx.get(recall, {})).resolve({
+          person: author.person, provider: "local", operation: "learn", query, turn: entry.id + ":" + message.timestamp,
+        }, ctx), context);
+      },
       beforeRequest: async ({ messages }, api, context) => {
         const projected = [...messages] as AnyMessage[];
         const boundary = projected.findLastIndex(message => message.role === "user");
