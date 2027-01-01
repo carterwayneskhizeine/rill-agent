@@ -490,6 +490,65 @@ test("a worker restart during reflection keeps the batch and finishes it after r
   assert.equal(status.pendingCount, 0);
 });
 
+test("an interrupted reflection restores its saved draft after restart without staging it twice", { skip }, async t => {
+  const f = (await fixture(t))!;
+  const { harness: h, fauxAssistantMessage: message, fauxText: text } = f;
+  let stageCalls = 0;
+  let resumedStarted = false;
+  let resumedPrompt: any;
+  let released = false;
+  const edit = {
+    op: "put", path: "preferences/seat.md", title: "Seat", description: "Seat preference",
+    content: "Prefers aisle seats.", summary: "Seat preference", evidence: "I prefer aisle seats",
+  };
+  h.respond([
+    message([text("Okay.")], { stopReason: "stop" }),
+    () => { stageCalls++; return stage(f, [edit]); },
+    async (_request: any, options: any) => {
+      await new Promise<void>((_resolve, reject) => {
+        const signal = options?.signal as AbortSignal | undefined;
+        const stop = () => { released = true; reject(new Error("aborted")); };
+        if (signal?.aborted) stop();
+        else signal?.addEventListener("abort", stop, { once: true });
+      });
+      return message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" });
+    },
+    (request: any) => {
+      resumedStarted = true;
+      resumedPrompt = reflectionPrompt(request);
+      assert.equal(stageCalls, 1, "the staged edit was restored instead of staged again");
+      assert.ok(Array.isArray(resumedPrompt.existingDraft));
+      assert.equal(resumedPrompt.existingDraft[0].path, "preferences/seat.md");
+      assert.match(resumedPrompt.existingDraft[0].content, /aisle seats/);
+      return message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" });
+    },
+  ]);
+  await h.ask("I prefer aisle seats.", f.context);
+  await waitFor(async () => {
+    if (!stageCalls) return false;
+    const status = await f.manage({ action: "status" });
+    return status.runs.some((run: any) => run.status === "running");
+  });
+  await h.restart(f.context);
+  assert.equal(released, true, "the in-flight model request was cancelled by the restart");
+  const files = await waitFor(async () => {
+    const value = await f.manage({ action: "files" });
+    return value.docs.some((doc: any) => doc.path === "preferences/seat.md") ? value : undefined;
+  }, 8000);
+  assert.equal(resumedStarted, true);
+  assert.equal(stageCalls, 1);
+  assert.equal(files.docs.filter((doc: any) => doc.path === "preferences/seat.md").length, 1);
+  const history = await f.manage({ action: "history", path: "preferences/seat.md" });
+  assert.equal(history.length, 1);
+  assert.equal((await f.manage({ action: "file", path: "preferences/seat.md" })).doc.content, "Prefers aisle seats.");
+  const status = await f.manage({ action: "status" });
+  const batch = status.runs.filter((run: any) => run.toCursor > 0);
+  assert.equal(batch.filter((run: any) => run.status === "ok").length, 1, JSON.stringify(batch));
+  assert.equal(batch.filter((run: any) => run.status === "ok").reduce((sum: number, run: any) => sum + run.changes, 0), 1);
+  assert.ok(batch.some((run: any) => run.status !== "ok"), "the interrupted attempt remains recorded");
+  assert.equal(status.pendingCount, 0);
+});
+
 test("a new owner message cancels active reflection and the next batch includes both turns once", { skip }, async t => {
   const f = (await fixture(t))!;
   const { harness: h, fauxAssistantMessage: message, fauxText: text } = f;
@@ -599,4 +658,190 @@ test("read-only recall finds an unsaved private input and excludes shared source
   ]);
   await second.ask("Which ferry terminal was that?", f.context);
   assert.doesNotMatch(JSON.stringify(captured), /Cedar Pier/);
+});
+
+test("reflection reads existing memory, updates one principle across sessions, and keeps procedures inert", { skip }, async t => {
+  const f = (await fixture(t))!;
+  const { harness: h, fauxAssistantMessage: message, fauxText: text, fauxToolCall: call } = f;
+  const skillRoot = join(f.tmp, "skills-principle");
+  mkdirSync(join(skillRoot, "weekly-review"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(skillRoot, "weekly-review", "SKILL.md"), "---\nname: weekly-review\ndescription: Review the week.\n---\n\nPrivate skill instructions.\n");
+  const previous = process.env.PI_ROAM_DISCOVERY;
+  process.env.PI_ROAM_DISCOVERY = JSON.stringify({ skills: { roots: [{ path: skillRoot, source: "user" }] } });
+  t.after(() => { if (previous === undefined) delete process.env.PI_ROAM_DISCOVERY; else process.env.PI_ROAM_DISCOVERY = previous; });
+  const initialPersona = "Verify the resulting state before reporting success. A running process does not prove a deployment; check the HTTP response first.\n\nEarlier mistake: reporting a site live while its public page returned 502.";
+  const beforePersona = await f.manage({ action: "file", path: "persona.md" });
+  const startVersion = beforePersona.doc.version;
+  await f.manage({
+    action: "save", path: "persona.md", title: "persona", description: "Continuity and working style",
+    content: initialPersona, expectedVersion: String(startVersion),
+  });
+  const firstCorrection = "You again reported deployed from a running process. Check the HTTP response first, then tell me. Also write down the repeatable deployment check.";
+  const updatedPersona = "Verify the resulting state before reporting success. A running process does not prove a deployment; check the HTTP response first.\n\nEarlier mistake: reporting a site live while its public page returned 502. Example: check the public HTTP response before saying a deployment succeeded.";
+  const procedureContent = "1. Confirm the running process.\n2. Request the public page and check the HTTP response.\n3. Compare the response with the expected version before reporting success.";
+  let firstPrompt: any;
+  let sawReadResult = false;
+  let sawDraft = false;
+  h.respond([
+    message([text("Understood — I will check the response first.")], { stopReason: "stop" }),
+    (request: any) => {
+      firstPrompt = reflectionPrompt(request);
+      assert.ok(firstPrompt.existingMemory.some((doc: any) => doc.path === "persona.md" && doc.content.includes("running process")));
+      return message([call("read_memory", { path: "persona.md" })], { stopReason: "toolUse" });
+    },
+    (request: any) => {
+      const results = toolResults(request.messages);
+      sawReadResult = results.some(row => row.tool === "read_memory" && !row.isError && row.text.includes("running process"));
+      return message([
+        call("stage_memory", {
+          op: "put", path: "persona.md", content: updatedPersona,
+          summary: "Updated the deployment verification principle", evidence: "You again reported deployed from a running process",
+        }),
+        call("stage_memory", {
+          op: "put", path: "procedures/deployment-check.md", title: "Deployment check", description: "Verify a deployment before reporting success",
+          content: procedureContent, summary: "Added a deployment check procedure", evidence: "write down the repeatable deployment check",
+        }),
+      ], { stopReason: "toolUse" });
+    },
+    (request: any) => {
+      const results = toolResults(request.messages);
+      assert.ok(results.some(row => row.tool === "stage_memory" && !row.isError && row.text.includes("procedures/deployment-check.md")));
+      return message([call("read_memory", { path: "procedures/deployment-check.md" })], { stopReason: "toolUse" });
+    },
+    (request: any) => {
+      const last = request.messages.at(-1);
+      sawDraft = last.toolName === "read_memory" && !last.isError && JSON.stringify(last.content).includes("Request the public page");
+      return message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" });
+    },
+  ]);
+  assert.equal((await h.ask(firstCorrection, f.context)).status, "done");
+  const learned = await waitFor(async () => {
+    const value = await f.manage({ action: "files" });
+    const procedure = value.docs.find((doc: any) => doc.path === "procedures/deployment-check.md");
+    const persona = value.docs.find((doc: any) => doc.path === "persona.md");
+    return procedure && persona && persona.version > 1 ? value : undefined;
+  });
+  assert.ok(sawReadResult, "the agent read the existing memory before editing");
+  assert.ok(sawDraft, "the agent inspected its staged draft before committing");
+  assert.equal(learned.docs.filter((doc: any) => doc.path === "persona.md").length, 1);
+  assert.equal(learned.docs.filter((doc: any) => doc.path.startsWith("procedures/") && doc.path !== "procedures/MEMORY.md").length, 1);
+  assert.equal(learned.docs.some((doc: any) => /principle|lesson/i.test(doc.path)), false, "no duplicate principle note was created");
+  assert.deepEqual(learned.skills.map((skill: any) => skill.name), ["weekly-review"], "the learned procedure is not a registered Skill");
+  const persona = await f.manage({ action: "file", path: "persona.md" });
+  assert.match(persona.doc.content, /check the public HTTP response/);
+  assert.equal(persona.doc.version, startVersion + 2);
+  assert.ok(persona.changes.some((change: any) => change.author === "assistant" && change.evidence === "You again reported deployed from a running process"));
+  const procedure = await f.manage({ action: "file", path: "procedures/deployment-check.md" });
+  assert.equal(procedure.doc.content, procedureContent);
+  assert.doesNotMatch(procedure.doc.content, /```|#!/u);
+  const procedureChange = procedure.changes[0];
+  assert.equal(procedureChange.author, "assistant");
+  assert.equal(procedureChange.session, h.session);
+  assert.ok(procedureChange.entry);
+  assert.equal(procedureChange.evidence, "write down the repeatable deployment check");
+
+  const second = await f.testing.testHarness(f.server, { plugins: [f.plugin, f.tools] }, f.context);
+  t.after(() => second.close(f.context));
+  await f.setPrivate(second, true);
+  const secondUpdated = updatedPersona + "\n\nExample: on another site, a passed process check still required a successful public HTTP response before reporting success.";
+  let secondPrompt: any;
+  second.respond([
+    message([text("I will check the response first.")], { stopReason: "stop" }),
+    (request: any) => {
+      secondPrompt = reflectionPrompt(request);
+      return message([call("read_memory", { path: "persona.md" })], { stopReason: "toolUse" });
+    },
+    (request: any) => {
+      const results = toolResults(request.messages);
+      assert.ok(results.some(row => row.tool === "read_memory" && row.text.includes("Earlier mistake")));
+      return stage(f, [{
+        op: "put", path: "persona.md", content: secondUpdated,
+        summary: "Added another deployment example to the existing principle", evidence: "Once more you called it deployed",
+      }]);
+    },
+    commitDraft(f),
+  ]);
+  await second.ask("Once more you called it deployed just because the process was running. Check the response page first.", f.context);
+  await waitFor(async () => (await f.manage({ action: "file", path: "persona.md" })).doc.version === startVersion + 3);
+  assert.ok(secondPrompt.existingMemory.some((doc: any) => doc.path === "persona.md"));
+  const merged = await f.manage({ action: "file", path: "persona.md" });
+  assert.match(merged.doc.content, /on another site/);
+  assert.match(merged.doc.content, /Earlier mistake/);
+  assert.equal(merged.changes.filter((change: any) => change.author === "assistant").length, 2);
+  const after = await f.manage({ action: "files" });
+  assert.equal(after.docs.filter((doc: any) => doc.path === "persona.md").length, 1);
+  assert.equal(after.docs.filter((doc: any) => doc.path.startsWith("procedures/") && doc.path !== "procedures/MEMORY.md").length, 1);
+  assert.equal((await f.manage({ action: "file", path: "procedures/deployment-check.md" })).doc.version, 1);
+  assert.deepEqual(after.skills.map((skill: any) => skill.name), ["weekly-review"]);
+
+  const third = await f.testing.testHarness(f.server, { plugins: [f.plugin, f.tools] }, f.context);
+  t.after(() => third.close(f.context));
+  await f.setPrivate(third, true);
+  let taskRequest: any;
+  third.respond([
+    (request: any) => {
+      taskRequest = request;
+      const sections = String(request.messages[0]?.content ?? "");
+      assert.match(sections, /check the public HTTP response/);
+      return message([text("Before I report success, I will check the public HTTP response.")], { stopReason: "stop" });
+    },
+    message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" }),
+  ]);
+  await third.ask("A different site was deployed. Tell me whether it is live.", f.context);
+  assert.match(JSON.stringify(taskRequest), /check the public HTTP response/);
+  assert.match(third.sections().get("rill_memory_core") ?? "", /check the public HTTP response/);
+});
+
+test("a late reflection result yields to the owner's edit and retries from the new memory", { skip }, async t => {
+  const f = (await fixture(t))!;
+  const { harness: h, fauxAssistantMessage: message, fauxText: text } = f;
+  await f.withStore(async store => {
+    await store.saveDoc({ path: "human.md", title: "Profile", description: "Owner profile", content: "Lives in Shanghai.", author: "owner" });
+  });
+  let release: () => void = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let firstStarted = false;
+  let retryPrompt: any;
+  h.respond([
+    message([text("Okay.")], { stopReason: "stop" }),
+    async () => {
+      firstStarted = true;
+      await gate;
+      return stage(f, [{
+        op: "put", path: "human.md", content: "Lives in Chengdu.",
+        summary: "Recorded Chengdu", evidence: "I live in Chengdu",
+      }]);
+    },
+    commitDraft(f),
+    (request: any) => {
+      retryPrompt = reflectionPrompt(request);
+      const persona = retryPrompt.existingMemory.find((doc: any) => doc.path === "human.md");
+      assert.match(String(persona?.content ?? ""), /Lives in Dali/);
+      return stage(f, [{
+        op: "put", path: "human.md", content: "Lives in Dali and Chengdu.",
+        summary: "Merged Chengdu with the owner's latest location", evidence: "I live in Chengdu",
+      }]);
+    },
+    commitDraft(f),
+  ]);
+  assert.equal((await h.ask("I live in Chengdu.", f.context)).status, "done");
+  await waitFor(async () => firstStarted);
+  await f.withStore(async store => {
+    await store.saveDoc({ path: "human.md", title: "Profile", description: "Owner profile", content: "Lives in Dali.", author: "owner" });
+  });
+  release();
+  const merged = await waitFor(async () => {
+    const value = await f.manage({ action: "file", path: "human.md" });
+    return /Lives in Dali and Chengdu/.test(value.doc.content) ? value : undefined;
+  }, 8000);
+  assert.match(merged.doc.content, /Lives in Dali/);
+  const assistantChanges = merged.changes.filter((change: any) => change.author === "assistant");
+  assert.equal(assistantChanges.length, 1);
+  assert.equal(assistantChanges[0].after, "Lives in Dali and Chengdu.");
+  assert.equal(merged.changes.some((change: any) => change.after === "Lives in Chengdu."), false, "the stale edit never replaced the owner's edit");
+  const status = await f.manage({ action: "status" });
+  assert.ok(status.runs.some((run: any) => run.status === "error" && run.error === "conflict"));
+  assert.ok(status.runs.some((run: any) => run.status === "ok" && run.changes === 1));
+  assert.equal(status.pendingCount, 0);
+  assert.match(String(retryPrompt.existingMemory.find((doc: any) => doc.path === "human.md")?.content ?? ""), /Lives in Dali/);
 });

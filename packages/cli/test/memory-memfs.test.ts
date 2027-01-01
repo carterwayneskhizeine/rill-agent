@@ -313,3 +313,41 @@ test("memory filesystem and Git reject symlinks and path escapes without reading
   assert.equal(history.some(change => /Secret outside|Hidden content/.test(change.after ?? "")), false);
 });
 
+test("a non-fast-forward remote conflict keeps local memory and recovers after the remote is fixed", async t => {
+  const { root, store } = await setup(t);
+  const remote = bareRemote(root, "conflict-remote.git");
+  const remoteDir = join(root, "conflict-remote.git");
+  await store.configureRemote(remote);
+  await store.saveDoc({ path: "notes/boat.md", title: "Boat", description: "Boat note", content: "Owns a harbor boat.", author: "owner" });
+  await waitFor(async () => (await store.gitStatus()).push.state === "ok");
+  const common = git(["--git-dir", remoteDir, "rev-parse", "refs/heads/main"]);
+  const clone = join(root, "other-clone");
+  git(["clone", "--branch", "main", remote, clone]);
+  const name = git(["config", "--global", "--get", "user.name"]);
+  const email = git(["config", "--global", "--get", "user.email"]);
+  mkdirSync(join(clone, "notes"), { recursive: true });
+  writeFileSync(join(clone, "notes", "remote-note.md"), "---\nname: Remote\ndescription: Diverged remote note\n---\n\nRemote divergence.\n");
+  git(["-C", clone, "-c", `user.name=${name}`, "-c", `user.email=${email}`, "add", "notes/remote-note.md"]);
+  git(["-C", clone, "-c", `user.name=${name}`, "-c", `user.email=${email}`, "commit", "-m", "remote divergence"]);
+  git(["-C", clone, "push", "origin", "main"]);
+  const diverged = git(["--git-dir", remoteDir, "rev-parse", "refs/heads/main"]);
+  assert.notEqual(diverged, common);
+
+  await store.saveDoc({ path: "notes/coffee.md", title: "Coffee", description: "Coffee note", content: "Drinks coffee.", author: "owner" });
+  const failed = await waitFor(async () => {
+    const value = await store.gitStatus();
+    return value.push.state === "error" ? value : undefined;
+  });
+  assert.match(failed.push.lastError ?? "", /rejected|non-fast-forward|fetch first|failed to push/iu);
+  assert.equal(git(["--git-dir", remoteDir, "rev-parse", "refs/heads/main"]), diverged, "the remote was not overwritten");
+  assert.equal((await store.getDoc("notes/coffee.md"))?.content, "Drinks coffee.");
+  assert.equal((await store.getDoc("notes/boat.md"))?.content, "Owns a harbor boat.");
+
+  git(["--git-dir", remoteDir, "update-ref", "refs/heads/main", common]);
+  await store.saveDoc({ path: "notes/tea.md", title: "Tea", description: "Tea note", content: "Drinks tea.", author: "owner" });
+  await waitFor(async () => (await store.gitStatus()).push.state === "ok");
+  assert.equal(git(["--git-dir", remoteDir, "rev-parse", "refs/heads/main"]), git(["-C", join(root, "store"), "rev-parse", "HEAD"]));
+  const remoteLog = git(["--git-dir", remoteDir, "log", "--format=%s", "main"]);
+  assert.match(remoteLog, /coffee|Coffee/);
+  assert.match(remoteLog, /tea|Tea/);
+});

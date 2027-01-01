@@ -898,13 +898,23 @@ export default defineFacet((host, facet) => {
         if (!run?.id || !run.prompt) return { kind: "terminal", result: { status: "skipped", reason: "no_run" } };
         const runId = String(run.id);
         await runtime.memo("run", { runId, person }, context);
+        const resume = run.resume && typeof run.resume === "object" ? run.resume as any : undefined;
+        const carried = resume?.usage && typeof resume.usage === "object" ? resume.usage : {};
+        const usage = {
+          input: Math.max(0, Number(carried.input ?? 0) || 0),
+          output: Math.max(0, Number(carried.output ?? 0) || 0),
+          cacheRead: Math.max(0, Number(carried.cacheRead ?? 0) || 0),
+          cacheWrite: Math.max(0, Number(carried.cacheWrite ?? 0) || 0),
+        };
+        const durationBase = Math.max(0, Number(resume?.durationMs ?? 0) || 0);
+        const readyResume = resume?.ready === true && typeof resume.rawOutput === "string";
         if (runtime.signal.aborted) {
-          await learningResolve(context, person, "finish", { runId, status: "cancelled", errorCode: "aborted", turns: batch.turns, usage: {}, durationMs: 0 });
+          await learningResolve(context, person, "finish", { runId, status: "cancelled", errorCode: "aborted", turns: batch.turns, usage, durationMs: durationBase });
           return { kind: "terminal", result: { status: "cancelled" } };
         }
-        if (!ref || !model) {
+        if (!readyResume && (!ref || !model)) {
           const finished = await learningResolve(context, person, "finish", {
-            runId, status: "error", errorCode: "model_unavailable", turns: batch.turns, usage: {}, durationMs: 0,
+            runId, status: "error", errorCode: "model_unavailable", turns: batch.turns, usage, durationMs: durationBase,
             model: label, provider: ref?.provider ?? "",
           });
           return { kind: "retry", delay: retryMs(15_000), error: String(finished?.error ?? "model_unavailable") };
@@ -915,13 +925,27 @@ export default defineFacet((host, facet) => {
         const abort = () => controller.abort();
         if (runtime.signal.aborted) controller.abort();
         else runtime.signal.addEventListener("abort", abort, { once: true });
-        const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+        const timer = readyResume ? undefined : setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
         const started = runtime.now();
-        const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
         try {
-          const { message, rawOutput } = await reflect(runtime, model, run, controller.signal, usage,
-            async path => (await learningResolve(context, person, "read", { path, runId }))?.doc);
-          const durationMs = Math.max(0, runtime.now() - started);
+          let message: any;
+          let rawOutput = readyResume ? String(resume!.rawOutput) : "";
+          if (!readyResume) {
+            const reflected = await reflect(runtime, model, run, controller.signal, usage,
+              async path => (await learningResolve(context, person, "read", { path, runId }))?.doc,
+              async state => {
+                if (runtime.signal.aborted) return false;
+                const saved = await learningResolve(context, person, "draft", {
+                  runId, edits: state.edits, ready: state.ready, rawOutput: state.rawOutput ?? "",
+                  steps: state.steps, usage,
+                  durationMs: durationBase + Math.max(0, runtime.now() - started),
+                });
+                return saved?.status === "ok";
+              });
+            message = reflected.message;
+            rawOutput = reflected.rawOutput;
+          }
+          const durationMs = durationBase + Math.max(0, runtime.now() - started);
           if (message?.stopReason === "error") {
             await learningResolve(context, person, "finish", {
               runId, status: "error", errorCode: "model_error", turns: batch.turns, usage, durationMs, model: label, provider: ref.provider,
@@ -955,18 +979,18 @@ export default defineFacet((host, facet) => {
           }
           return { kind: "terminal", result: { status: String(finished.status ?? "cancelled"), error: finished.error ?? null } };
         } catch (error) {
-          const durationMs = Math.max(0, runtime.now() - started);
+          const durationMs = durationBase + Math.max(0, runtime.now() - started);
           await learningResolve(context, person, "finish", {
             runId, status: timedOut ? "timeout" : controller.signal.aborted ? "cancelled" : "error",
             errorCode: timedOut ? "timeout" : controller.signal.aborted ? "aborted" : "model_error",
-            turns: batch.turns, usage, durationMs, model: label, provider: ref.provider,
+            turns: batch.turns, usage, durationMs, model: label, provider: ref?.provider ?? "",
           });
           if (runtime.signal.aborted) throw error;
           if (timedOut) return { kind: "retry", delay: retryMs(20_000), error: "timeout" };
           if (controller.signal.aborted) return { kind: "terminal", result: { status: "cancelled" } };
           return { kind: "retry", delay: retryMs(15_000), error: "model_error" };
         } finally {
-          clearTimeout(timer);
+          if (timer) clearTimeout(timer);
           runtime.signal.removeEventListener("abort", abort);
         }
       }

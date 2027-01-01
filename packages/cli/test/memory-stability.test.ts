@@ -302,3 +302,232 @@ test("reflection reads only the requesting session's unchanged snapshot", async 
       summary: "Walk", evidence: "The walk should start Saturday morning." }] }) });
   assert.equal(result.status, "conflict");
 });
+
+test("an interrupted reflection preserves its staged draft and commits it once after resume", async t => {
+  const store = await setup(t);
+  const turns = [turn("70", "I prefer window seats and I fly on Fridays.")];
+  const claim1 = await store.claimRun({
+    session: "s1", owner: OWNER, trigger: "turn", turns, fromCursor: 0, toCursor: 71, entryCount: 1, now: t0, leaseMs: 120000,
+  });
+  assert.ok(claim1.run);
+  const edit = {
+    op: "put", path: "preferences/travel.md", title: "Travel", description: "Travel preferences",
+    content: "Prefers window seats and flies on Fridays.", summary: "Travel preference", evidence: "I prefer window seats",
+  };
+  const saved = await store.saveDraft({
+    session: "s1", runId: claim1.run.id, edits: [edit],
+    usage: { input: 400, output: 90, cacheRead: 120 }, durationMs: 600, steps: 2,
+  });
+  assert.deepEqual(saved, { status: "ok", edits: 1, ready: false });
+  assert.equal(await store.getDoc("preferences/travel.md"), undefined, "a staged draft does not touch current memory");
+  assert.equal(await store.recoverRuns("s1", t0 + 1000), 1);
+  assert.equal((await store.cursor("s1", OWNER)).status, "pending");
+  const claim2 = await store.claimRun({
+    session: "s1", owner: OWNER, trigger: "retry", turns, fromCursor: 0, toCursor: 71, entryCount: 1, now: t0 + 2000, leaseMs: 120000,
+  });
+  assert.ok(claim2.run);
+  assert.notEqual(claim2.run.id, claim1.run.id);
+  assert.equal(claim2.run.resume?.edits[0]?.path, "preferences/travel.md");
+  assert.match(claim2.run.resume?.edits[0]?.content ?? "", /window seats/);
+  assert.equal(claim2.run.resume?.steps, 2);
+  assert.equal(claim2.run.resume?.usage.input, 400);
+  assert.equal(claim2.run.resume?.usage.output, 90);
+  assert.equal(claim2.run.resume?.durationMs, 600);
+  assert.match(claim2.run.prompt.user, /existingDraft/);
+  assert.match(claim2.run.prompt.user, /preferences\/travel\.md/);
+  assert.equal((await store.saveDraft({ session: "s1", runId: claim1.run.id, edits: [edit] })).status, "rejected");
+  const finalEdits = claim2.run.resume!.edits;
+  const rawOutput = JSON.stringify({ edits: finalEdits });
+  const ready = await store.saveDraft({
+    session: "s1", runId: claim2.run.id, edits: finalEdits, ready: true, rawOutput,
+    usage: { input: 650, output: 140, cacheRead: 220 }, durationMs: 800, steps: 3,
+  });
+  assert.equal(ready.status, "ok");
+  assert.equal(ready.ready, true);
+  const done = await store.finishRun({
+    session: "s1", owner: OWNER, runId: claim2.run.id, status: "ok", rawOutput, turns,
+    usage: { input: 650, output: 140, cacheRead: 220 }, durationMs: 800, now: t0 + 3000,
+  });
+  assert.equal(done.status, "ok");
+  assert.equal(done.changes, 1);
+  assert.equal(done.cursor, 71);
+  assert.equal((await store.getDoc("preferences/travel.md"))?.content, "Prefers window seats and flies on Fridays.");
+  assert.equal((await store.listChanges({ path: "preferences/travel.md" })).length, 1);
+  const runs = await store.recentRuns();
+  assert.equal(runs.find(run => run.id === claim1.run!.id)?.status, "expired");
+  assert.equal(runs.find(run => run.id === claim2.run!.id)?.status, "ok");
+  const again = await store.finishRun({
+    session: "s1", owner: OWNER, runId: claim2.run.id, status: "ok", rawOutput, turns, now: t0 + 4000,
+  });
+  assert.equal(again.status, "rejected");
+  assert.equal((await store.listChanges({ path: "preferences/travel.md" })).length, 1);
+  assert.equal((await store.cursor("s1", OWNER)).lastEntry, 71);
+});
+
+test("a completed draft is integrated after an interruption without another model result", async t => {
+  const store = await setup(t);
+  const turns = [turn("80", "My favorite tea is jasmine.")];
+  const claim1 = await store.claimRun({
+    session: "s1", owner: OWNER, trigger: "turn", turns, fromCursor: 0, toCursor: 81, entryCount: 1, now: t0, leaseMs: 120000,
+  });
+  assert.ok(claim1.run);
+  const edits = [{
+    op: "put", path: "preferences/tea.md", title: "Tea", description: "Favorite tea",
+    content: "Favorite tea is jasmine.", summary: "Tea", evidence: "My favorite tea is jasmine",
+  }];
+  const rawOutput = JSON.stringify({ edits });
+  const saved = await store.saveDraft({
+    session: "s1", runId: claim1.run.id, edits, ready: true, rawOutput,
+    usage: { input: 500, output: 120, cacheRead: 200 }, durationMs: 700, steps: 2,
+  });
+  assert.equal(saved.status, "ok");
+  assert.equal(await store.getDoc("preferences/tea.md"), undefined);
+  await store.recoverRuns("s1", t0 + 1000);
+  const claim2 = await store.claimRun({
+    session: "s1", owner: OWNER, trigger: "retry", turns, fromCursor: 0, toCursor: 81, entryCount: 1, now: t0 + 2000, leaseMs: 120000,
+  });
+  assert.ok(claim2.run);
+  assert.equal(claim2.run.resume?.ready, true);
+  assert.equal(claim2.run.resume?.rawOutput, rawOutput);
+  assert.equal(claim2.run.resume?.edits[0]?.path, "preferences/tea.md");
+  assert.equal(claim2.run.resume?.usage.input, 500);
+  const done = await store.finishRun({
+    session: "s1", owner: OWNER, runId: claim2.run.id, status: "ok", rawOutput: claim2.run.resume!.rawOutput, turns,
+    usage: claim2.run.resume!.usage, durationMs: claim2.run.resume!.durationMs, now: t0 + 3000,
+  });
+  assert.equal(done.status, "ok");
+  assert.equal(done.changes, 1);
+  assert.equal((await store.getDoc("preferences/tea.md"))?.content, "Favorite tea is jasmine.");
+  assert.equal((await store.listChanges({ path: "preferences/tea.md" })).length, 1);
+  const duplicate = await store.finishRun({
+    session: "s1", owner: OWNER, runId: claim1.run.id, status: "ok", rawOutput, turns, now: t0 + 3500,
+  });
+  assert.equal(duplicate.status, "rejected");
+  assert.equal((await store.listChanges({ path: "preferences/tea.md" })).length, 1);
+  assert.equal((await store.recentRuns()).find(run => run.id === claim2.run!.id)?.input, 500);
+});
+
+test("a saved draft is dropped after an owner edit, a rewrite to another batch, or forgetting", async t => {
+  const store = await setup(t);
+  await store.saveDoc({ path: "notes/office.md", title: "Office", description: "Office location", content: "Office at 12 Harbor Road.", author: "owner" });
+  const turns = [turn("90", "My office moved to 9 Cedar Lane.")];
+  const claim1 = await store.claimRun({
+    session: "s1", owner: OWNER, trigger: "turn", turns, fromCursor: 0, toCursor: 91, entryCount: 1, now: t0, leaseMs: 120000,
+  });
+  assert.ok(claim1.run);
+  const draftEdit = {
+    op: "put", path: "notes/office.md", title: "Office", description: "Office location",
+    content: "Office moved to 9 Cedar Lane.", summary: "Office move", evidence: "My office moved to 9 Cedar Lane",
+  };
+  await store.saveDraft({ session: "s1", runId: claim1.run.id, edits: [draftEdit], steps: 1 });
+  await store.saveDoc({ path: "notes/office.md", title: "Office", description: "Office location", content: "Owner says office is at 4 Pine Street.", author: "owner" });
+  await store.recoverRuns("s1", t0 + 1000);
+  const claim2 = await store.claimRun({
+    session: "s1", owner: OWNER, trigger: "retry", turns, fromCursor: 0, toCursor: 91, entryCount: 1, now: t0 + 2000, leaseMs: 120000,
+  });
+  assert.ok(claim2.run);
+  assert.equal(claim2.run.resume, undefined, "an owner edit invalidates the saved draft");
+  assert.match(claim2.run.prompt.user, /4 Pine Street/);
+  const done = await store.finishRun({
+    session: "s1", owner: OWNER, runId: claim2.run.id, status: "ok", rawOutput: JSON.stringify({ edits: [] }), turns, now: t0 + 3000,
+  });
+  assert.equal(done.status, "ok");
+  assert.equal((await store.getDoc("notes/office.md"))?.content, "Owner says office is at 4 Pine Street.");
+
+  const turns2 = [turn("95", "I like morning light in my studio.")];
+  const claim3 = await store.claimRun({
+    session: "s2", owner: OWNER, trigger: "turn", turns: turns2, fromCursor: 0, toCursor: 96, entryCount: 1, now: t0 + 4000, leaseMs: 120000,
+  });
+  assert.ok(claim3.run);
+  await store.saveDraft({
+    session: "s2", runId: claim3.run.id, steps: 1, edits: [{
+      op: "put", path: "notes/studio.md", title: "Studio", description: "Studio notes",
+      content: "Studio at 7 Elm Road. Prefers morning light.", summary: "Studio", evidence: "I like morning light",
+    }],
+  });
+  await store.deleteDoc({ path: "notes/studio.md", author: "owner", summary: "Owner forgot studio note" }).catch(() => undefined);
+  await store.recoverRuns("s2", t0 + 5000);
+  const combined = [turns2[0]!, turn("97", "I like morning light in my studio and extra legroom.")];
+  const claim4 = await store.claimRun({
+    session: "s2", owner: OWNER, trigger: "retry", turns: combined, fromCursor: 0, toCursor: 98, entryCount: 2, now: t0 + 6000, leaseMs: 120000,
+  });
+  assert.ok(claim4.run);
+  assert.equal(claim4.run.resume, undefined, "a changed batch does not reuse the old draft");
+
+  await store.saveDoc({ path: "notes/studio.md", title: "Studio", description: "Studio notes", content: "Studio at 7 Elm Road.", author: "owner" });
+  const turns3 = [turn("110", "My studio is at 8 Oak Street.")];
+  const claim5 = await store.claimRun({
+    session: "s3", owner: OWNER, trigger: "turn", turns: turns3, fromCursor: 0, toCursor: 111, entryCount: 1, now: t0 + 7000, leaseMs: 120000,
+  });
+  assert.ok(claim5.run);
+  await store.saveDraft({
+    session: "s3", runId: claim5.run.id, steps: 1, edits: [{
+      op: "put", path: "notes/studio.md", title: "Studio", description: "Studio notes",
+      content: "Studio at 8 Oak Street.", summary: "Studio", evidence: "My studio is at 8 Oak Street",
+    }],
+  });
+  await store.deleteDoc({ path: "notes/studio.md", author: "owner", summary: "Owner forgot studio location" });
+  await store.recoverRuns("s3", t0 + 8000);
+  const claim6 = await store.claimRun({
+    session: "s3", owner: OWNER, trigger: "retry", turns: turns3, fromCursor: 0, toCursor: 111, entryCount: 1, now: t0 + 9000, leaseMs: 120000,
+  });
+  assert.ok(claim6.run);
+  assert.equal(claim6.run.resume, undefined, "forgetting invalidates the saved draft");
+  await store.finishRun({
+    session: "s3", owner: OWNER, runId: claim6.run.id, status: "ok", rawOutput: JSON.stringify({ edits: [] }), turns: turns3, now: t0 + 10000,
+  });
+  assert.equal(await store.getDoc("notes/studio.md"), undefined);
+});
+
+test("draft saves stay bounded to their own running session and respect pause", async t => {
+  const store = await setup(t);
+  const turns = [turn("120", "I prefer aisle seats.")];
+  const claim = await store.claimRun({
+    session: "s1", owner: OWNER, trigger: "turn", turns, fromCursor: 0, toCursor: 121, entryCount: 1, now: t0, leaseMs: 120000,
+  });
+  assert.ok(claim.run);
+  const edit = {
+    op: "put", path: "preferences/seats.md", title: "Seats", description: "Seat preference",
+    content: "Prefers aisle seats.", summary: "Seats", evidence: "I prefer aisle seats",
+  };
+  assert.equal((await store.saveDraft({ session: "other", runId: claim.run.id, edits: [edit] })).status, "rejected");
+  assert.equal((await store.saveDraft({ session: "s1", runId: claim.run.id, edits: [{ op: "put" }] })).status, "rejected");
+  assert.equal((await store.saveDraft({ session: "s1", runId: claim.run.id, edits: [edit], ready: true, rawOutput: "not json" })).status, "rejected");
+  await store.setPaused(true);
+  assert.equal((await store.saveDraft({ session: "s1", runId: claim.run.id, edits: [edit] })).status, "paused");
+  await store.setPaused(false);
+  assert.equal((await store.saveDraft({ session: "s1", runId: claim.run.id, edits: [edit] })).status, "ok");
+});
+
+test("many short chats with empty reflections neither grow core memory nor add Git commits", async t => {
+  const store = await setup(t);
+  const before = await store.gitStatus();
+  const beforeHead = await store.gitHistory({ limit: 5 });
+  const beforeCore = await store.compileCore();
+  const beforeDocs = await store.listMeta();
+  for (let index = 0; index < 24; index++) {
+    const entry = String(200 + index * 2);
+    const turns = [turn(entry, `Thanks, that note about topic ${index} is enough for now.`, "You are welcome.")];
+    const claim = await store.claimRun({
+      session: "short", owner: OWNER, trigger: "turn", turns, fromCursor: index * 2, toCursor: index * 2 + 2,
+      entryCount: 1, now: t0 + index * 1000, leaseMs: 120000,
+    });
+    assert.ok(claim.run, `batch ${index} was claimed`);
+    const done = await store.finishRun({
+      session: "short", owner: OWNER, runId: claim.run.id, status: "ok", turns,
+      rawOutput: JSON.stringify({ edits: [] }), now: t0 + index * 1000 + 500,
+    });
+    assert.equal(done.status, "ok");
+    assert.equal(done.changes, 0);
+  }
+  assert.equal((await store.cursor("short", OWNER)).lastEntry, 48);
+  const after = await store.gitStatus();
+  assert.equal(after.head, before.head, "no Git commit was created by empty summaries");
+  assert.equal((await store.gitHistory({ limit: 5 })).length, beforeHead.length);
+  const afterCore = await store.compileCore();
+  assert.equal(afterCore.chars, beforeCore.chars);
+  assert.equal(afterCore.prompt, beforeCore.prompt);
+  const afterDocs = await store.listMeta();
+  assert.deepEqual(afterDocs.map(doc => [doc.path, doc.version]), beforeDocs.map(doc => [doc.path, doc.version]));
+  assert.equal((await store.listChanges()).length, 0);
+});

@@ -13,8 +13,8 @@ import {
   isGitRepo, isSafeRemoteUrl, markPushPending, readPushStatus, schedulePush, setRemoteUrl,
 } from "./memory-git.ts";
 import {
-  buildReflectionPrompt, CORE_BUDGET_BYTES, legacySuffix, MAX_CORE_FILES, MAX_DOC_BYTES, NAV_BUDGET_BYTES, newTopicPath,
-  normalizeDocPath, parseReflectionOutput, pathFromLegacyId, safeEditContent, type PromptDoc, type PromptFile,
+  buildReflectionPrompt, CORE_BUDGET_BYTES, legacySuffix, MAX_CORE_FILES, MAX_DOC_BYTES, MAX_EDITS, NAV_BUDGET_BYTES, newTopicPath,
+  normalizeDocPath, parseReflectionOutput, pathFromLegacyId, safeEditContent, type PromptDoc, type PromptFile, type ProposedEdit,
 } from "./reflection.ts";
 import { contentTerms, looksInjection, looksSecret, normalizeMatch, normalizeText, quoteInText, sanitizeTurns, type Turn } from "./safety.ts";
 
@@ -188,6 +188,24 @@ export type FinishInput = {
   durationMs?: number;
   errorCode?: string;
   now: number;
+};
+export type DraftSaveInput = {
+  session: string;
+  runId: string;
+  edits: unknown;
+  ready?: boolean;
+  rawOutput?: string;
+  usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+  durationMs?: number;
+  steps?: number;
+};
+export type ResumedDraft = {
+  edits: ProposedEdit[];
+  ready: boolean;
+  rawOutput?: string;
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  durationMs: number;
+  steps: number;
 };
 export type AppliedResult = {
   status: "ok" | "conflict" | "error" | "cancelled" | "rejected";
@@ -441,7 +459,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       id TEXT PRIMARY KEY, session TEXT, started INTEGER, finished INTEGER, status TEXT, trigger TEXT,
       model TEXT, provider TEXT, entries INTEGER, input INTEGER, output INTEGER, cache_read INTEGER,
       cache_write INTEGER, duration INTEGER, changes INTEGER, skipped INTEGER, error TEXT,
-      from_cursor INTEGER, to_cursor INTEGER, turns_hash TEXT, snapshot TEXT
+      from_cursor INTEGER, to_cursor INTEGER, turns_hash TEXT, snapshot TEXT,
+      draft TEXT, draft_ready INTEGER, draft_raw TEXT, steps INTEGER
     );
     CREATE TABLE IF NOT EXISTS legacy_ids(
       old_id TEXT PRIMARY KEY, path TEXT, status TEXT, version INTEGER, revision TEXT, data TEXT
@@ -458,6 +477,12 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
   const changeColumns = await db.all<{ name: string }>("PRAGMA table_info(changes)");
   if (!changeColumns.some(column => column.name === "git_commit")) {
     await db.exec("ALTER TABLE changes ADD COLUMN git_commit TEXT");
+  }
+  const runColumns = await db.all<{ name: string }>("PRAGMA table_info(runs)");
+  for (const [name, type] of [["draft", "TEXT"], ["draft_ready", "INTEGER"], ["draft_raw", "TEXT"], ["steps", "INTEGER"]]) {
+    if (!runColumns.some(column => column.name === name)) {
+      await db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${type}`);
+    }
   }
 
   async function meta(tx: SqliteExecutor, key: string) {
@@ -1501,7 +1526,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     return rows.map(rowMeta);
   }
 
-  async function buildPromptForClaim(tx: SqliteExecutor, turns: Turn[], now: number) {
+  async function buildPromptForClaim(tx: SqliteExecutor, turns: Turn[], now: number, draft?: readonly ProposedEdit[]) {
     const rows = await tx.all<Row>("SELECT * FROM files ORDER BY path");
     const docs: PromptDoc[] = [];
     const files: PromptFile[] = [];
@@ -1540,7 +1565,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       if (row.kind === "path" && typeof data.path === "string") forgotten.push({ path: data.path, title: data.path.split("/").pop()?.replace(/\.md$/u, "") ?? data.path });
       else if (row.kind === "legacy" && typeof data.id === "string") forgotten.push({ path: data.id, title: "old item" });
     }
-    return buildReflectionPrompt({ turns, docs, files, forgotten: forgotten.slice(0, 30), now });
+    return buildReflectionPrompt({ turns, docs, files, forgotten: forgotten.slice(0, 30), ...(draft?.length ? { draft } : {}), now });
   }
 
   async function hiddenHistory() {
@@ -2085,7 +2110,10 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         return { path, title: row.title, description: row.description, content, core: isCorePath(path) };
       });
     },
-    async claimRun(input: ClaimInput): Promise<{ run?: { id: string; fromCursor: number; toCursor: number; prompt: { system: string; user: string }; turns: number }; skip?: { reason: string; cursor?: number } }> {
+    async claimRun(input: ClaimInput): Promise<{
+      run?: { id: string; fromCursor: number; toCursor: number; prompt: { system: string; user: string }; turns: number; resume?: ResumedDraft };
+      skip?: { reason: string; cursor?: number };
+    }> {
       const turns = sanitizeTurns(input.turns);
       return await db.transaction(async tx => {
         if ((await setting(tx, "paused")) === "1") return { skip: { reason: "paused" } };
@@ -2111,21 +2139,109 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           );
           return { skip: { reason: "empty", cursor: input.toCursor } };
         }
-        const prompt = await buildPromptForClaim(tx, turns, input.now);
+        const turnsHash = hash(JSON.stringify(turns));
+        let resume: ResumedDraft | undefined;
+        const prior = await tx.all<Record<string, unknown>>(
+          `SELECT * FROM runs WHERE session=? AND status IN ('expired','error','timeout','cancelled')
+             AND from_cursor=? AND to_cursor=? AND turns_hash=? AND (draft IS NOT NULL OR draft_ready=1)
+             ORDER BY started DESC LIMIT 4`,
+          input.session, cursor, input.toCursor, turnsHash);
+        for (const old of prior) {
+          const ready = Number(old.draft_ready ?? 0) === 1 && typeof old.draft_raw === "string" && old.draft_raw.length > 0;
+          const rawEdits = parseJson<unknown>(String(old.draft ?? "[]"));
+          const parsedDraft = parseReflectionOutput(JSON.stringify({ edits: Array.isArray(rawEdits) ? rawEdits : [] }));
+          let edits: ProposedEdit[] = parsedDraft.ok ? parsedDraft.edits : [];
+          if (!edits.length && ready) {
+            const parsedRaw = parseReflectionOutput(String(old.draft_raw));
+            if (parsedRaw.ok) edits = parsedRaw.edits;
+          }
+          if (!edits.length && !ready) continue;
+          const snapshot = parseJson<Record<string, string>>(String(old.snapshot ?? "{}")) ?? {};
+          const keys = new Set([...Object.keys(snapshot), ...edits.map(edit => edit.path)]);
+          let valid = true;
+          for (const key of keys) {
+            const current = await tx.get<Row>("SELECT * FROM files WHERE path=?", key);
+            const expected = Object.hasOwn(snapshot, key) ? snapshot[key] : null;
+            const actual = current?.hash ?? null;
+            if (expected !== actual) { valid = false; break; }
+          }
+          if (!valid) continue;
+          resume = {
+            edits, ready,
+            ...(ready ? { rawOutput: String(old.draft_raw) } : {}),
+            usage: {
+              input: Math.max(0, Number(old.input ?? 0) || 0),
+              output: Math.max(0, Number(old.output ?? 0) || 0),
+              cacheRead: Math.max(0, Number(old.cache_read ?? 0) || 0),
+              cacheWrite: Math.max(0, Number(old.cache_write ?? 0) || 0),
+            },
+            durationMs: Math.max(0, Number(old.duration ?? 0) || 0),
+            steps: Math.max(0, Math.min(8, Math.floor(Number(old.steps ?? 0) || 0))),
+          };
+          break;
+        }
+        const prompt = await buildPromptForClaim(tx, turns, input.now, resume?.edits);
         const rows = await tx.all<Row>("SELECT * FROM files ORDER BY path");
         const snapshot: Record<string, string> = {};
         for (const item of rows) snapshot[item.path] = item.hash;
         const runId = randomUUID();
+        const resumedUsage = resume?.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+        const resumedReady = resume?.ready === true && typeof resume.rawOutput === "string";
         await tx.run(
-          "INSERT INTO runs(id,session,started,status,trigger,model,provider,entries,input,output,cache_read,cache_write,duration,changes,skipped,error,from_cursor,to_cursor,turns_hash,snapshot) VALUES(?,?,?,?,?,?,?,?,0,0,0,0,0,0,0,NULL,?,?,?,?)",
+          "INSERT INTO runs(id,session,started,status,trigger,model,provider,entries,input,output,cache_read,cache_write,duration,changes,skipped,error,from_cursor,to_cursor,turns_hash,snapshot,draft,draft_ready,draft_raw,steps) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,NULL,?,?,?,?,?,?,?,?)",
           runId, input.session, input.now, "running", input.trigger, input.model ?? null, input.provider ?? null,
-          input.entryCount, cursor, input.toCursor, hash(JSON.stringify(turns)), JSON.stringify(snapshot),
+          input.entryCount, resumedUsage.input, resumedUsage.output, resumedUsage.cacheRead, resumedUsage.cacheWrite,
+          resume?.durationMs ?? 0, cursor, input.toCursor, turnsHash, JSON.stringify(snapshot),
+          resume?.edits.length ? JSON.stringify(resume.edits) : null,
+          resumedReady ? 1 : 0,
+          resumedReady ? resume!.rawOutput! : null,
+          resume?.steps ?? 0,
         );
+        await tx.run("UPDATE runs SET draft=NULL,draft_ready=0,draft_raw=NULL WHERE session=? AND id<>?", input.session, runId);
         await tx.run(
           "INSERT INTO cursors(session,owner,last_entry,last_at,attempts,status,error,updated_at) VALUES(?,?,?,?,0,'running',NULL,?) ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,status='running',error=NULL,updated_at=excluded.updated_at",
           input.session, input.owner, cursor, input.now, input.now,
         );
-        return { run: { id: runId, fromCursor: cursor, toCursor: input.toCursor, prompt, turns: turns.length } };
+        return { run: { id: runId, fromCursor: cursor, toCursor: input.toCursor, prompt, turns: turns.length, ...(resume ? { resume } : {}) } };
+      });
+    },
+    async saveDraft(input: DraftSaveInput): Promise<{ status: "ok" | "paused" | "rejected"; edits?: number; ready?: boolean; error?: string }> {
+      if ((await setting(db, "paused")) === "1") return { status: "paused" };
+      if (typeof input.runId !== "string" || !input.runId || input.runId.length > 120) return { status: "rejected", error: "bad_request" };
+      const rawEdits = Array.isArray(input.edits) ? input.edits : [];
+      if (rawEdits.length > MAX_EDITS) return { status: "rejected", error: "too_many_edits" };
+      const parsed = parseReflectionOutput(JSON.stringify({ edits: rawEdits }));
+      if (!parsed.ok || parsed.edits.length !== rawEdits.length) {
+        return { status: "rejected", error: parsed.ok ? "invalid_edit" : parsed.problem };
+      }
+      const ready = input.ready === true;
+      const rawOutput = ready && typeof input.rawOutput === "string" && input.rawOutput.length > 0 && input.rawOutput.length <= 200000
+        ? input.rawOutput : undefined;
+      if (ready && !rawOutput) return { status: "rejected", error: "bad_request" };
+      if (ready && !parseReflectionOutput(rawOutput!).ok) return { status: "rejected", error: "invalid_output" };
+      const usage = input.usage ?? {};
+      const tokens = {
+        input: Math.max(0, Math.min(1_000_000, Math.floor(Number(usage.input ?? 0) || 0))),
+        output: Math.max(0, Math.min(1_000_000, Math.floor(Number(usage.output ?? 0) || 0))),
+        cacheRead: Math.max(0, Math.min(10_000_000, Math.floor(Number(usage.cacheRead ?? 0) || 0))),
+        cacheWrite: Math.max(0, Math.min(10_000_000, Math.floor(Number(usage.cacheWrite ?? 0) || 0))),
+      };
+      const duration = Math.max(0, Math.min(86_400_000, Math.floor(Number(input.durationMs ?? 0) || 0)));
+      const steps = Math.max(0, Math.min(8, Math.floor(Number(input.steps ?? 0) || 0)));
+      return await db.transaction(async tx => {
+        const run = await tx.get<{ status: string }>("SELECT status FROM runs WHERE id=? AND session=?", input.runId, input.session);
+        if (!run || run.status !== "running") return { status: "rejected" as const, error: "run_missing" };
+        await tx.run(
+          `UPDATE runs SET draft=?, draft_ready=?, draft_raw=?, steps=?,
+             input=MAX(COALESCE(input,0),?), output=MAX(COALESCE(output,0),?),
+             cache_read=MAX(COALESCE(cache_read,0),?), cache_write=MAX(COALESCE(cache_write,0),?),
+             duration=MAX(COALESCE(duration,0),?)
+           WHERE id=? AND session=? AND status='running'`,
+          JSON.stringify(parsed.edits), ready ? 1 : 0, ready ? rawOutput! : null, steps,
+          tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite, duration,
+          input.runId, input.session,
+        );
+        return { status: "ok" as const, edits: parsed.edits.length, ready };
       });
     },
     async finishRun(input: FinishInput): Promise<AppliedResult> {
@@ -2171,7 +2287,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         }
         const turns = sanitizeTurns(input.turns);
         if (hash(JSON.stringify(turns)) !== String(run.turns_hash ?? "")) {
-          await tx.run("UPDATE runs SET status='error',finished=?,error='turns_changed',input=?,output=?,cache_read=?,cache_write=?,duration=? WHERE id=?",
+          await tx.run("UPDATE runs SET status='error',finished=?,error='turns_changed',input=?,output=?,cache_read=?,cache_write=?,duration=?,draft=NULL,draft_ready=0,draft_raw=NULL WHERE id=?",
             now, inputTokens, outputTokens, cacheRead, cacheWrite, duration, input.runId);
           await tx.run(
             "INSERT INTO cursors(session,owner,last_entry,last_at,attempts,status,error,updated_at) VALUES(?,?,?,?,1,'pending','turns_changed',?) ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,attempts=cursors.attempts+1,status='pending',error=excluded.error,updated_at=excluded.updated_at",
@@ -2197,7 +2313,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           const expected = Object.hasOwn(snapshot, path) ? snapshot[path] : null;
           const actual = current?.hash ?? null;
           if (expected !== actual) {
-            await tx.run("UPDATE runs SET status='error',finished=?,error='conflict',input=?,output=?,cache_read=?,cache_write=?,duration=? WHERE id=?",
+            await tx.run("UPDATE runs SET status='error',finished=?,error='conflict',input=?,output=?,cache_read=?,cache_write=?,duration=?,draft=NULL,draft_ready=0,draft_raw=NULL WHERE id=?",
               now, inputTokens, outputTokens, cacheRead, cacheWrite, duration, input.runId);
             await tx.run(
               "INSERT INTO cursors(session,owner,last_entry,last_at,attempts,status,error,updated_at) VALUES(?,?,?,?,1,'pending','Memory changed while summarizing',?) ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,attempts=cursors.attempts+1,status='pending',error=excluded.error,updated_at=excluded.updated_at",
@@ -2310,7 +2426,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           throw error;
         }
         await tx.run(
-          "UPDATE runs SET status='ok',finished=?,input=?,output=?,cache_read=?,cache_write=?,duration=?,changes=?,skipped=?,error=? WHERE id=?",
+          "UPDATE runs SET status='ok',finished=?,input=?,output=?,cache_read=?,cache_write=?,duration=?,changes=?,skipped=?,error=?,draft=NULL,draft_ready=0,draft_raw=NULL WHERE id=?",
           now, inputTokens, outputTokens, cacheRead, cacheWrite, duration, applied.length, skipped,
           rejectReasons.length ? `skipped:${[...new Set(rejectReasons)].join(",").slice(0, 120)}` : null, input.runId);
         await tx.run(

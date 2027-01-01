@@ -782,6 +782,24 @@ export default defineFacet((host, self) => {
           return (await privateOwner(ctx, session))?.person === person && !(await store.settings()).paused
             ? JSON.stringify({ doc }) : "{}";
         }
+        if (operation === "draft") {
+          if (paused) return JSON.stringify({ status: "paused" });
+          const runId = typeof body.runId === "string" && body.runId.length <= 120 ? body.runId : "";
+          if (!runId) return JSON.stringify({ status: "rejected", error: "bad_request" });
+          const usageRaw = body.usage && typeof body.usage === "object" && !Array.isArray(body.usage) ? body.usage as Record<string, unknown> : {};
+          const saved = await store.saveDraft({
+            session, runId, edits: body.edits,
+            ready: body.ready === true,
+            rawOutput: typeof body.rawOutput === "string" ? body.rawOutput : undefined,
+            usage: {
+              input: Number(usageRaw.input ?? 0) || 0, output: Number(usageRaw.output ?? 0) || 0,
+              cacheRead: Number(usageRaw.cacheRead ?? 0) || 0, cacheWrite: Number(usageRaw.cacheWrite ?? 0) || 0,
+            },
+            durationMs: Number(body.durationMs ?? 0) || 0,
+            steps: Number(body.steps ?? 0) || 0,
+          });
+          return JSON.stringify(saved);
+        }
         if (operation === "claim") {
           if (paused) return JSON.stringify({ skip: true, reason: "paused" });
           const fromCursor = Number(body.fromCursor);
