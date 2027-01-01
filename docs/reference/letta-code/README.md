@@ -386,3 +386,7 @@ All links below point to the studied commit `848d10a22efb17e52b270106920a8920bb6
 - `@letta-ai/letta-agent-sdk` appears in the manifest and in a workflow test (`src/tools/impl/workflow.test.ts:13`). No production call path was found in this reading; any stronger claim would need another search.
 - No private knowledge base, credentials, or production conversations were read. No performance or cost measurements were taken.
 - The source tree was inspected at `848d10a22efb17e52b270106920a8920bb6bca11`; later commits may change line numbers, defaults, or mechanisms.
+
+## Follow-up reading on memory
+
+The [Phase 4 Letta comparison](../long-term-memory/letta-comparison.md) covers the later analysis of MemFS v1 and v2, the archived REST server, the SDK and desktop app, and reflection's scheduling and permissions. The [Step 2c design](../long-term-memory/reflection-design.md) records how Midi Rill uses that evidence.

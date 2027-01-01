@@ -48,6 +48,47 @@ async function reviewStore(t: test.TestContext) {
   return { store, claim, commit };
 }
 
+test("a reviewer model missing in one session does not delay review in another", async t => {
+  const { store, claim, commit } = await reviewStore(t);
+  const turn = { inputEntry: "1", at: base - 100, user: "I prefer tea.", assistant: [], tools: [], signal: true };
+  const unavailable = await claim(turn);
+  assert.ok(unavailable.result.run);
+  const failure = await commit(unavailable, "", { status: "error", errorCode: "model_unavailable" });
+  assert.equal(failure.status, "failed");
+
+  const offer = (session: string, now = base + 20) => store.reviewOffer({
+    session, since: base - 1000, turns: [turn], batch: 3, cooldownMs: 60000, leaseMs: 120000, now,
+  });
+  assert.equal((await offer("session-a")).cooldown, true);
+  assert.equal((await offer("session-b")).due, true);
+  const loaded = await claim(turn, { session: "session-b", now: base + 20 });
+  assert.ok(loaded.result.run);
+  const success = await commit(loaded, { candidates: [] }, { session: "session-b", now: base + 30 });
+  assert.equal(success.status, "completed");
+  assert.equal((await offer("session-a", base + 40)).cooldown, true);
+
+  await store.reviewManual({ at: base + 40, session: "session-a" });
+  const retry = await claim(turn, { now: base + 50 });
+  assert.ok(retry.result.run);
+  await commit(retry, { candidates: [] }, { now: base + 60 });
+  assert.equal((await offer("session-a", base + 70)).cooldown, false);
+});
+
+test("a verdict with a mismatched source cannot make a proposed preference active", async t => {
+  const { store, claim, commit } = await reviewStore(t);
+  const user = "I prefer tea over coffee.";
+  const run = await claim({ inputEntry: "1", at: base - 100, user, assistant: [], tools: [], signal: true });
+  assert.ok(run.result.run);
+  const result = await commit(run, { candidates: [{
+    kind: "preference", scope: "Personal", date: today, text: "Owner prefers tea over coffee.",
+    quote: user, sourceEntry: "1", basis: "owner_statement",
+  }] }, { rawVerification: JSON.stringify([{ index: 0, sourceEntry: "2", verdict: "supported" }]) });
+  assert.equal(result.saved, 0);
+  assert.equal(result.pending, 1);
+  assert.equal((await store.reviewStatus()).pendingCandidates[0]?.reason, "needs_verification");
+  assert.deepEqual(await store.list(), []);
+});
+
 test("candidate checks distinguish explicit preferences from one-off requests, negation, questions, third parties, unconfirmed wording and fake dates", () => {
   const at = base - 100;
   const turns = sanitizeTurns([
@@ -246,7 +287,10 @@ test("same-batch duplicates and conflicts are compared, and forgotten paraphrase
   const duplicateDone = await commit(duplicateRun, { candidates: [
     { kind: "preference", scope: "Personal", date: today, text: "Owner prefers concise replies.", quote: "I prefer concise replies.", sourceEntry: "1", basis: "owner_statement" },
     { kind: "preference", scope: "Personal", date: today, text: "Owner prefers brief replies.", quote: "I prefer concise replies.", sourceEntry: "1", basis: "owner_statement" },
-  ] });
+  ] }, { rawVerification: JSON.stringify([
+    { index: 0, sourceEntry: "1", verdict: "supported" },
+    { index: 1, sourceEntry: "1", verdict: "supported" },
+  ]) });
   assert.equal(duplicateDone.saved, 1);
   assert.equal(duplicateDone.duplicates, 1);
   assert.equal((await store.list()).filter(row => row.kind === "preference").length, 1);
@@ -397,7 +441,9 @@ test("commit rechecks the current policy, lease, session, owner and duplicate de
   assert.equal(wrongOwner.status, "rejected");
   assert.equal(wrongOwner.error, "session_mismatch");
   assert.equal((await store.list()).length, 0);
-  const accepted = await commit(guardedRun, { candidates: [candidate] });
+  const accepted = await commit(guardedRun, { candidates: [candidate] }, {
+    rawVerification: JSON.stringify([{ index: 0, sourceEntry: candidate.sourceEntry, verdict: "supported" }]),
+  });
   assert.equal(accepted.status, "completed");
   assert.equal(accepted.saved, 1);
   // Duplicate completion returns the existing outcome and writes nothing further.
@@ -450,7 +496,7 @@ test("explicit owner restatement works, unrelated facts do not conflict, and sta
   const fixture = await reviewStore(t);
   const { store, claim, commit } = fixture;
 
-  // Unrelated facts in the same batch both save instead of matching on one broad word.
+  // Unrelated facts in the same batch both reach review instead of matching on one broad word.
   const turn = {
     inputEntry: "1", at: base - 100, user: "I drink jasmine tea and I bought a kettle.",
     assistant: [{ entryId: "2", text: "OK" }], tools: [], signal: true,
@@ -459,7 +505,10 @@ test("explicit owner restatement works, unrelated facts do not conflict, and sta
   const unrelated = await commit(run, { candidates: [
     { kind: "fact", scope: "Personal", date: today, text: "Owner drinks jasmine tea.", quote: "I drink jasmine tea", sourceEntry: "1", basis: "owner_statement" },
     { kind: "fact", scope: "Personal", date: today, text: "Owner bought a kettle.", quote: "I bought a kettle", sourceEntry: "1", basis: "owner_statement" },
-  ] });
+  ] }, { rawVerification: JSON.stringify([
+    { index: 0, sourceEntry: "1", verdict: "supported" },
+    { index: 1, sourceEntry: "1", verdict: "supported" },
+  ]) });
   assert.equal(unrelated.rejected, 0, JSON.stringify(unrelated));
   assert.equal(unrelated.saved, 0);
   assert.equal(unrelated.pending, 2);

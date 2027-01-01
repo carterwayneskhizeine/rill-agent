@@ -291,6 +291,8 @@ A mock-up demonstrates an interaction, not an implemented capability. A successf
 
 ## Memory retrieval
 
+The [Step 2c reflection checks](reference/long-term-memory/evaluation.md#step-2c-reflection) compare the earlier validator with full-source verification and session-local retry behavior.
+
 Run the [offline store checks](reference/long-term-memory/evaluation.md#offline-store) before testing model requests. The [synthetic acceptance record](reference/long-term-memory/evaluation.md#synthetic-acceptance) covers the Midi Web UI, scripted and real-provider requests. The [real-data acceptance record](reference/long-term-memory/evaluation.md#real-data-acceptance) covers a separate small owner-approved scope with two linked records in a disposable environment; it does not replace the synthetic suite or establish a general recall rate. The [automatic learning acceptance](reference/long-term-memory/evaluation.md#automatic-learning-acceptance) and [stability acceptance](reference/long-term-memory/evaluation.md#automatic-learning-stability-acceptance) cover background review, provenance, save policy, forgetting exclusions, two live same-provider models and the safety checks below.
 
 These checks apply to [Phase 4](phase.md#phase-4--personal-memory-and-learning). Use a fixed sample knowledge base with dated facts, changed preferences, similar project names, relevant past experiences, and unrelated private records. Include Chinese and mixed-language names, paraphrases, exact dates and identifiers, and questions for which the archive has no answer. Label the expected sources and allowed scope before running the queries.

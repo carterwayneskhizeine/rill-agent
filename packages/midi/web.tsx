@@ -206,14 +206,14 @@ function MemoryPanel({ session }: { session?: string }) {
           </select></label>
           <input aria-label="Review model" placeholder="Review model ID" value={policy.learning.model} onChange={e =>
             setPolicy({ ...policy, learning: { ...policy.learning!, model: e.target.value } })} />
-          <p>Roam loads a model for a session after that model has been selected in the chat. If a run reports model_unavailable, select the same model in the chat once and run the review again.</p>
+          <p>If the review model is unavailable in this chat, select it here once and choose Review now. Reviews can still run in other chats that have loaded their configured model.</p>
           <label>Save policy <select aria-label="Learning save policy" value={policy.learning.save} onChange={e =>
             setPolicy({ ...policy, learning: { ...policy.learning!, save: e.target.value as "auto" | "review" } })}>
             <option value="review">Save new memories only after review</option>
             <option value="auto">Auto-save evidenced preferences and lessons</option>
           </select></label>
           <p>{policy.learning.save === "auto"
-            ? "Clear source-backed preferences and confirmed lessons may save directly. Conflicts, unconfirmed items and other kinds wait for review."
+            ? "Clear preferences and confirmed lessons may save after verification. Conflicts, uncertain items and other kinds wait for approval."
             : "New candidates wait for approval in Memory. No active record changes during review."} Review checks each candidate against its source, uses only new private turns after saving these settings, runs in the background, and never grants access to your memory.</p>
         </>}
         <button disabled={!!policy.learning && (!policy.learning.scopes.length || !policy.learning.provider.trim() ||

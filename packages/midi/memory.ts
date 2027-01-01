@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { normalizeText, parseReviewOutput, checkCandidate, sanitizeTurns, sanitizeExisting, sourceMap, contentTerms, redactSecrets, looksSecret, looksInjection, REVIEW_KINDS, REVIEW_MAX_TURNS, type ReviewTurn } from "./review.ts";
+import { normalizeText, parseReviewOutput, parseReviewVerification, reviewVerificationCandidates, checkCandidate, sanitizeTurns, sanitizeExisting, sourceMap, contentTerms, redactSecrets, looksSecret, looksInjection, REVIEW_KINDS, REVIEW_MAX_TURNS, type ReviewTurn } from "./review.ts";
 import { parsePolicy, learningForReviewRun } from "./policy.ts";
 type Value = string | number | null;
 interface SqliteExecutor {
@@ -643,11 +643,12 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     return manual && (manual.session === undefined || manual.session === session) ? manual : undefined;
   }
 
-  async function reviewFailureValue(tx: SqliteExecutor) {
-    const raw = await meta(tx, "review-failure");
-    if (!raw) return undefined;
-    const parsed = parseJson<{ at?: number; code?: string }>(raw);
-    return parsed && Number.isSafeInteger(parsed.at) && (parsed.at as number) > 0 ? parsed as { at: number; code?: string } : undefined;
+  async function reviewCoolingDown(tx: SqliteExecutor, session: string, policyDigest: string, now: number, cooldownMs: number) {
+    const latest = await tx.get<{ status: string; error: string | null }>(
+      "SELECT status,error FROM review_runs WHERE session=? AND policy=? AND finished>? AND status IN ('completed','failed','timeout') ORDER BY finished DESC,started DESC LIMIT 1",
+      session, policyDigest, now - cooldownMs,
+    );
+    return !!latest && latest.status !== "completed" && latest.error !== "lease_expired";
   }
 
   function activeExisting(rows: Row[]) {
@@ -1005,7 +1006,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         const totalRow = await tx.get<Record<string, unknown>>(
           "SELECT COUNT(*) AS runs, COALESCE(SUM(input),0) AS input, COALESCE(SUM(output),0) AS output, COALESCE(SUM(cacheRead),0) AS cacheRead, COALESCE(SUM(cacheWrite),0) AS cacheWrite, COALESCE(SUM(duration),0) AS duration, COALESCE(SUM(saved),0) AS saved, COALESCE(SUM(pending),0) AS pending, COALESCE(SUM(rejected),0) AS rejected, COALESCE(SUM(duplicates),0) AS duplicates FROM review_runs");
         const manual = await reviewManualValue(tx);
-        const failure = await reviewFailureValue(tx);
+        const latest = runRows.find(row => row.status === "completed" || row.status === "failed" || row.status === "timeout");
         return {
           pendingCandidates: candidateRows.map(candidateFromRow),
           recentRuns: runRows.map(runFromRow),
@@ -1016,7 +1017,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
             pending: Number(totalRow?.pending ?? 0), rejected: Number(totalRow?.rejected ?? 0), duplicates: Number(totalRow?.duplicates ?? 0),
           },
           manualPending: manual !== undefined,
-          ...(failure ? { failureAt: failure.at } : {}),
+          ...(latest && latest.status !== "completed" && typeof latest.finished === "number" ? { failureAt: latest.finished } : {}),
         };
       });
     },
@@ -1028,8 +1029,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           return { due: false, active: true, cooldown: false, unreviewed: 0, manual: manual !== undefined, reason: "active" };
         }
         const reviewed = new Set((await tx.all<{ entry: string }>("SELECT entry FROM reviewed_turns WHERE session=?", input.session)).map(row => row.entry));
-        const failure = await reviewFailureValue(tx);
-        const cooldown = manual === undefined && !!failure && input.now - failure.at < input.cooldownMs;
+        const raw = await meta(tx, "owner-policy");
+        const cooldown = manual === undefined && await reviewCoolingDown(tx, input.session, raw ? hash(raw) : "", input.now, input.cooldownMs);
         const turns = [...new Map(sanitizeTurns(input.turns)
           .filter(turn => turn.at > input.since && turn.at <= input.now && !reviewed.has(turn.inputEntry))
           .map(turn => [turn.inputEntry, turn] as const)).values()];
@@ -1056,8 +1057,9 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           await tx.run("UPDATE review_runs SET status='failed', finished=?, error='lease_expired' WHERE id=? AND status='running'", input.now, row.id);
         }
         const manual = manualForSession(await reviewManualValue(tx), input.session);
-        const failure = await reviewFailureValue(tx);
-        if (manual === undefined && failure && input.now - failure.at < input.cooldownMs) return { reason: "cooldown" } as const;
+        if (manual === undefined && await reviewCoolingDown(tx, input.session, input.policyDigest, input.now, input.cooldownMs)) {
+          return { reason: "cooldown" } as const;
+        }
         const reviewed = new Set((await tx.all<{ entry: string }>("SELECT entry FROM reviewed_turns WHERE session=?", input.session)).map(row => row.entry));
         const turns = [...new Map(sanitizeTurns(input.turns)
           .filter(turn => turn.at > input.since && turn.at <= input.now && !reviewed.has(turn.inputEntry))
@@ -1109,7 +1111,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     async reviewCommit(input: {
       runId: string; session?: string; owner?: string; policyDigest: string; allowed: boolean;
       status: "ok" | "error" | "cancelled" | "timeout";
-      errorCode?: string; rawOutput?: string; usage?: { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown };
+      errorCode?: string; rawOutput?: string; rawVerification?: string; usage?: { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown };
       durationMs?: unknown; leaseMs?: number; now: number;
       stillAuthorized?: () => Promise<boolean> | boolean;
     }) {
@@ -1151,14 +1153,12 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           const error = String(input.errorCode || input.status).slice(0, 80);
           await tx.run("UPDATE review_runs SET status=?, finished=?, error=?, input=?, output=?, cacheRead=?, cacheWrite=?, duration=? WHERE id=?",
             stored, input.now, error, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, input.runId);
-          if (stored !== "cancelled") await setMeta(tx, "review-failure", JSON.stringify({ at: input.now, code: error }));
           return { status: stored, error } as const;
         }
         const parsed = parseReviewOutput(input.rawOutput ?? "");
         if (!parsed.ok) {
           await tx.run("UPDATE review_runs SET status='failed', finished=?, error=?, input=?, output=?, cacheRead=?, cacheWrite=?, duration=? WHERE id=?",
             input.now, parsed.error, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, input.runId);
-          await setMeta(tx, "review-failure", JSON.stringify({ at: input.now, code: parsed.error }));
           return { status: "failed", error: parsed.error } as const;
         }
         const session = String(row.session);
@@ -1167,10 +1167,10 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         if (!Array.isArray(evidence) || evidence.length === 0) {
           await tx.run("UPDATE review_runs SET status='failed', finished=?, error='missing_evidence', input=?, output=?, cacheRead=?, cacheWrite=?, duration=? WHERE id=?",
             input.now, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, input.runId);
-          await setMeta(tx, "review-failure", JSON.stringify({ at: input.now, code: "missing_evidence" }));
           return { status: "failed", error: "missing_evidence" } as const;
         }
         const sources = sourceMap(evidence);
+        const verdicts = parseReviewVerification(input.rawVerification, reviewVerificationCandidates(parsed.candidates, evidence, scopes));
         const excluded = await exclusions(tx);
         const excludedIds = new Set(excluded.map(item => item.id));
         const existingRecords = await reviewRows(tx, scopes);
@@ -1193,7 +1193,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         const items: WorkItem[] = [];
         for (const candidate of parsed.candidates) {
           const check = checkCandidate(candidate, evidence, scopes, sources.get(candidate.sourceEntry));
-          if (!check.ok) { rejected++; continue; }
+          if (!check.ok || verdicts.get(candidate) === "unsupported") { rejected++; continue; }
           const normalized = normalizeText(candidate.text);
           const candidateId = candidateIdFor(candidate.kind, candidate.scope, candidate.date, normalized);
           const recordId = recordIdFor(session, candidate.sourceEntry, candidate.kind, candidate.scope, candidate.date, normalized);
@@ -1260,9 +1260,11 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
             ? { id: conflictRecord.id, version: conflictRecord.version, revision: conflictRecord.revision, kind: conflictRecord.kind,
                 scope: conflictRecord.scope, date: conflictRecord.date, text: safeExistingText(conflictRecord.text) }
             : undefined;
-          const reason = conflictRecord || item.batchConflict ? "conflict" : item.possibleForgotten ? "possibly_forgotten" : check.pendingReason ?? "manual_review";
+          const supported = verdicts.get(candidate) === "supported";
+          const reason = conflictRecord || item.batchConflict ? "conflict" : item.possibleForgotten ? "possibly_forgotten" :
+            check.pendingReason ?? (supported ? "manual_review" : "needs_verification");
           const autoSave = save === "auto" && !conflictRecord && !item.batchConflict && !item.possibleForgotten &&
-            !check.pendingReason && check.autoSave && (candidate.kind === "preference" || candidate.kind === "lesson");
+            !check.pendingReason && check.autoSave && supported && (candidate.kind === "preference" || candidate.kind === "lesson");
           if (autoSave) {
             try {
               await insert(tx, {
@@ -1295,7 +1297,6 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         for (const turn of evidence) {
           await tx.run("INSERT OR IGNORE INTO reviewed_turns(session,entry,at,run) VALUES(?,?,?,?)", session, turn.inputEntry, turn.at, input.runId);
         }
-        await tx.run("DELETE FROM meta WHERE key='review-failure'");
         return { status: "completed", saved, pending, rejected, duplicates } as const;
       });
       if (outcome.status === "completed") await syncState();

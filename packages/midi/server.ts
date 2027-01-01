@@ -382,7 +382,8 @@ export default defineFacet((host, self) => {
           const result = await store.reviewCommit({
             runId, session, owner: person, policyDigest: digest, allowed, status: overlong ? "error" : status,
             errorCode: overlong ? "output_too_large" : typeof body.errorCode === "string" ? body.errorCode.slice(0, 80) : undefined,
-            rawOutput, usage, durationMs: body.durationMs, leaseMs: reviewLeaseMs(), now: Date.now(),
+            rawOutput, rawVerification: typeof body.rawVerification === "string" ? body.rawVerification : undefined,
+            usage, durationMs: body.durationMs, leaseMs: reviewLeaseMs(), now: Date.now(),
             stillAuthorized: async () => {
               const latest = await privateOwner(ctx, session);
               return latest?.person === person;

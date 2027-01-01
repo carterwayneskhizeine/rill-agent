@@ -10,7 +10,7 @@ import { renderIdentity } from "./prompt.ts";
 import { lastingPreference, type RecallResult, type RecallStatus, recall, review, reviewWorker } from "./contract.ts";
 import {
   REVIEW_MAX_TOOL_TEXT, REVIEW_MAX_TOOLS, REVIEW_MAX_TURN_TEXT, hasPreferenceSignal,
-  usefulTurnText, normalizeMatch, type ReviewTurn,
+  usefulTurnText, normalizeMatch, parseReviewOutput, buildReviewVerificationPrompt, reviewVerificationCandidates, type ReviewTurn,
 } from "./review.ts";
 
 type AnyMessage = {
@@ -178,13 +178,13 @@ function reviewTurnsFromEntries(entriesNewestFirst: readonly AnyEntry[], ownerPe
     const draft = current;
     current = undefined;
     if (!draft || draft.failed || draft.memoryWriteConfirmed || draft.memoryWrites.size > 0) return;
-    if (!draft.person || !draft.user || !usefulTurnText(draft.user)) return;
+    if (!draft.person || !draft.user || draft.user.length > REVIEW_MAX_TURN_TEXT || !usefulTurnText(draft.user)) return;
     if (!Number.isSafeInteger(draft.at) || draft.at <= 0) return;
     if (draft.assistant.length === 0 && !draft.tools.some(tool => !tool.isError)) return;
     turns.push({
       inputEntry: draft.inputEntry,
       at: draft.at,
-      user: truncate(draft.user, REVIEW_MAX_TURN_TEXT),
+      user: draft.user,
       assistant: draft.assistant,
       tools: draft.tools,
       signal: draft.signal || hasPreferenceSignal(draft.user),
@@ -813,30 +813,52 @@ export default defineFacet((host, facet) => {
             let status: "ok" | "error" | "cancelled" | "timeout" = "ok";
             let errorCode: string | undefined;
             let rawOutput = "";
-            let usage: Record<string, number> = {};
-            try {
+            const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+            const request = async (prompt: { system: string; user: string }, maxTokens: number) => {
               const message = await runtime.models.completeSimple(model, {
-                systemPrompt: String(claim.prompt.system),
-                messages: [{ role: "user", content: String(claim.prompt.user), timestamp: started }],
-              }, { maxTokens: 1200, signal: controller.signal, sessionId: "rill-review:" + String(runtime.conversationId) });
-              const duration = Date.now() - started;
-              const rawUsage = message?.usage ?? {};
-              usage = {
-                input: Number(rawUsage.input ?? 0) || 0, output: Number(rawUsage.output ?? 0) || 0,
-                cacheRead: Number(rawUsage.cacheRead ?? 0) || 0, cacheWrite: Number(rawUsage.cacheWrite ?? 0) || 0,
-              };
-              if (runtime.signal.aborted || controller.signal.aborted) {
-                status = timedOut ? "timeout" : "cancelled";
-                errorCode = timedOut ? "timeout" : "aborted";
-              } else if (message?.stopReason === "error") {
+                systemPrompt: prompt.system,
+                messages: [{ role: "user", content: prompt.user, timestamp: Date.now() }],
+              }, { maxTokens, signal: controller.signal, sessionId: "rill-review:" + String(runtime.conversationId) });
+              for (const key of Object.keys(usage) as (keyof typeof usage)[]) {
+                usage[key] += Number(message?.usage?.[key] ?? 0) || 0;
+              }
+              return message;
+            };
+            try {
+              const message = await request(claim.prompt, 1200);
+              let rawVerification: string | undefined;
+              if (message?.stopReason === "error") {
                 status = "error"; errorCode = "model_error";
               } else if (message?.stopReason === "aborted") {
                 status = "cancelled"; errorCode = "aborted";
               } else {
                 rawOutput = messageText(message?.content).trim();
+                const parsed = parseReviewOutput(rawOutput);
+                if (parsed.ok && parsed.candidates.length > 0 && !controller.signal.aborted) {
+                  const { turns, allowedScopes } = JSON.parse(claim.prompt.user);
+                  const candidates = reviewVerificationCandidates(parsed.candidates, turns, allowedScopes);
+                  if (candidates.length > 0) {
+                    const prompt = buildReviewVerificationPrompt(claim.prompt.user, candidates);
+                    const verificationAllowed = await reviewResolve(context, person, "authorize", { runId });
+                    if (!verificationAllowed?.ok) {
+                      status = "cancelled";
+                      errorCode = String(verificationAllowed?.reason ?? "revoked").slice(0, 80);
+                    } else if (!controller.signal.aborted) {
+                      const verification = await request(prompt, 600);
+                      if (verification?.stopReason === "stop") rawVerification = messageText(verification.content).trim();
+                    }
+                  }
+                }
               }
-              const payload: Record<string, unknown> = { runId, status, errorCode, durationMs: duration, usage };
-              if (status === "ok") payload.rawOutput = rawOutput;
+              if (runtime.signal.aborted || controller.signal.aborted) {
+                status = timedOut ? "timeout" : "cancelled";
+                errorCode = timedOut ? "timeout" : "aborted";
+              }
+              const payload: Record<string, unknown> = { runId, status, errorCode, durationMs: Date.now() - started, usage };
+              if (status === "ok") {
+                payload.rawOutput = rawOutput;
+                payload.rawVerification = rawVerification;
+              }
               const finished = await reviewResolve(context, person, "finish", payload);
               await commitReviewResult(runtime, finished ?? { status }, context);
             } catch {

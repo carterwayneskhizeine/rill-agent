@@ -7,6 +7,8 @@ Research for [Phase 4, Step 1.2](../../phase.md#phase-4--personal-memory-and-lea
 - [Options and upstream evidence](options.md) compares native storage, existing memory systems and the selected combination.
 - [Integration design](integration-design.md) traces authorization, retrieval, corrections, deletion, recovery and future CLI access.
 - [Evaluation](evaluation.md) reports the isolated experiments, synthetic acceptance, a small owner-approved real-data acceptance and the checks still needed in a real conversation.
+- [Letta comparison](letta-comparison.md) traces Memory Blocks, MemFS, reflection and history across the archived server and Letta Code.
+- [Step 2c design](reflection-design.md) describes the layered record views and the stages of reflection and approval.
 
 ## Why this combination
 

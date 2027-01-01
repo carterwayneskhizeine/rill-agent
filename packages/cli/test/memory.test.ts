@@ -206,6 +206,7 @@ test("review commits ground preferences and lessons, deduplicates, and never rev
     quote: "I prefer a one-line summary first.", sourceEntry: "10", basis: "owner_statement",
   }] });
   const done1 = await commit(run1, output1, {
+    rawVerification: JSON.stringify([{ index: 0, sourceEntry: "10", verdict: "supported" }]),
     usage: { input: 12, output: 5, cacheRead: 2, cacheWrite: 1 }, durationMs: 34, now: base + 10,
   });
   assert.deepEqual(done1, { status: "completed", saved: 1, pending: 0, rejected: 0, duplicates: 0 });
@@ -395,7 +396,8 @@ test("review auto-saves an unrelated preference that shares only common words wi
   const done = await store.reviewCommit({ runId: claimed.run!.id, session: "s1", owner: "owner-3", policyDigest: digest, allowed: true, status: "ok", rawOutput: JSON.stringify({ candidates: [
     { kind: "preference", scope: "Personal", date: today, text: "Prefers synthetic logs to include a run label first.",
       quote: "I prefer synthetic logs to include a run label first.", sourceEntry: "1", basis: "owner_statement" },
-  ] }), durationMs: 1, leaseMs: 120000, now: base + 1 });
+  ] }), rawVerification: JSON.stringify([{ index: 0, sourceEntry: "1", verdict: "supported" }]),
+  durationMs: 1, leaseMs: 120000, now: base + 1 });
   assert.equal(done.saved, 1);
   assert.equal(done.pending, 0);
   assert.equal((await store.list()).filter(row => row.kind === "preference").length, 2);
