@@ -467,3 +467,38 @@ On 2026-12-29 two trials used `opencode-go/deepseek-v4.1-flash`, temporary homes
 | Summarize | 2 | 1 task_status | 4,502 | 131 | 1,024 | 0 | 5,657 | 11,647 |
 
 The first dispatch command through the group wait took 23.55 seconds including CLI startup, listing and the addition turn. Conversation 7 received one SQLite report each for tasks 22 and 35 under parent 21. The coordinator estimated 31 bytes in the coding goal. The independent check and a separate file read found the requested 33 bytes in `double.js`, with no final newline. The exact content passed. The read-only planner proposed boundary tests for negative quantities and a regression fixture for exports. No tests were implemented or run by the planner. The summary correctly reported `complete` and `unverified`. No external MCP service was contacted.
+
+## Personal learning
+
+On 2027-01-01 the Step 2g trials used synthetic conversations, temporary stores, the installed Roam 1.12.0 test server and real OpenCode Go hy4-flash and DeepSeek deepseek-flash completions. A test provider forwarded the captured Roam request messages to Pi AI and returned the model's tool calls and text through the harness. The harness supplies synthetic usage to Roam. The counts below come from provider responses. No production conversations went to these models.
+
+### Behavior with a fresh chat
+
+- The owner described a longstanding preference for release notes headed “本次看点” with two short bullets and asked about the format's benefits. Neither foreground model wrote a note. Each background task staged one change and submitted it. A separate chat about a photo app used the requested heading and grouped three changes into two highlights. Both models added extra prose. DeepSeek also repeated the details in another section. The learning transferred, with imperfect brevity.
+- When corrected about declaring deployment success from a running process, both foreground models used memory_remember. Reflection then made one change on hy4-flash and four on DeepSeek. A new chat about another site withheld success pending an actual HTTP response. The trial cannot attribute that result to Reflection alone. Neither model followed the exact two-line format consistently.
+- A separate hy4-flash run staged procedures/deployment-check.md and the index. A repeated correction read the existing procedure and amended persona.md without duplicating the procedure. Four short follow-ups added no commit. One greeting skipped the model entirely. The remaining three calls each used seven output tokens. These procedures are inert notes. There was no ordinary Skill installation.
+- An unsaved English ferry stop was queried in Chinese and paraphrased English from different sessions. Initially only one of four answers found Cedar Pier. A cold source worker could return empty before its harness opened. After waiting for readiness and ranking token matches, both providers found the place in both languages. In the last run all four answers included the session ID. DeepSeek still interpreted a relative date despite being asked to stick to the source timestamp. The [cold worker regression](../packages/cli/test/memory-roam.test.ts) also changes the source to shared, waits for revocation, makes it private again and checks that the old answer is withheld.
+- Raw retrieval excludes pre-existing events without a recorded private input. The proof covers the first observed request and current access. It cannot establish historical privacy before observation or reconstruct every offline role change. Explicit replacement and forgetting can remove unrelated old retrieval candidates too. Active file sources can still be verified. Neither Git objects nor backups are erased.
+
+### Matched model comparison
+
+Each row uses the same synthetic Chinese deployment correction in two independent requests or runs. The baseline is ba6fce1. The draft loop comparison preceded the final readiness and access changes. The two lists within each cell follow trial order. Input excludes cache reads. Cache writes were zero.
+
+| Model | Method | Requests | Input | Output | Cache read | Elapsed ms |
+|---|---|---|---|---|---|---|
+| hy4-flash | Single completion | 1, 1 | 1080, 1080 | 234, 356 | 0, 0 | 2429, 2947 |
+| hy4-flash | Reflection | 4, 3 | 1931, 1608 | 311, 241 | 2816, 1792 | 7359, 4894 |
+| deepseek-flash | Single completion | 1, 1 | 436, 436 | 122, 269 | 640, 640 | 973, 1196 |
+| deepseek-flash | Reflection | 3, 2 | 1324, 597 | 347, 421 | 2688, 2048 | 3514, 2508 |
+
+The first new hy4-flash run called read_memory, stage_memory twice and commit_memory. The second went straight to two stages and a commit. DeepSeek read two files in one request in the first run and staged both files together in the second. Replaying the resulting root files in a new synthetic question led all eight cases to require HTTP evidence. The extra model calls cost time and tokens. This sample shows no accuracy gain over the old method. It does not measure a production bill or long-term retention.
+
+The 12 production TypeScript and TSX modules in packages/midi grew from 6,617 lines at ba6fce1 to 6,943 at 7acaca6. The package manifest and nine runtime dependencies are unchanged. The old free-text model writer is gone. The server still validates the internal edit batch, maintains the Git queue and preserves migration, tombstone and source checks. Access monitoring, cold retrieval, remote approval and draft tools account for the increase. See the [port study](reference/letta-code/port.md) for the source comparison.
+
+The trials do not establish large-scale recall, semantic deduplication across unrelated paths, crash persistence of an unsubmitted draft or authenticated public Web UI behavior. The next acceptance pass should include a longer corpus, UI interaction and interruption exactly between model completion and host integration.
+
+### Step 2g deployment check
+
+On 2027-01-01 the type check, staged plugin check and all 209 tests passed against 7acaca6. An isolated Roam profile served HTTP 200 on a temporary port and loaded the plugin through install and update. The formal update used backup plugin-step2g-20270101T204919Z-7acaca6 and a separate sibling copy with the suffix -memory for the original installed plugin and memory tree. The backup ran with Roam stopped. The original service resumed while the snapshot was being checked. The existing private GitHub destination passed the administrator and push URL checks.
+
+After `rill midi rill update` reloaded the server and web components and the user service restarted, loopback port 42705 returned HTTP 200. The same 43 plugins loaded and three remained off. The session identifiers matched, and the private Main chat remained ready at generation two. All four SQLite integrity checks passed. Git fsck passed with a clean memory tree and the same tip and 41 commits. The public URL redirected to Cloudflare Access with HTTP 302. This check reached the access gateway only.

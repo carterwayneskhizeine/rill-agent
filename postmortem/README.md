@@ -54,3 +54,4 @@ Use these headings; omit a field only when it does not apply.
 | [026](026-memory-review-stability.md) | Memory review accepted unsupported candidates, exposed prompt data and raced stale authorization | Midi memory | Resolved for reproduced synthetic cases |
 | [027](027-memory-reflection-context.md) | A preference was reversed, a temporary qualification was missed and a missing model delayed another chat | Midi memory | Covered by scripted Roam and store checks |
 | [028](028-memory-merge-quote-context.md) | A valid multi-sentence memory merge quote was rejected by unrelated trailing text | Midi memory | Fixed and covered by store and live Web checks |
+| [029](029-memory-agent-tools-and-cold-recall.md) | Scripted tool calls hid missing declarations and cold Recall missed evidence | Midi memory | Provider and stopped-worker checks |

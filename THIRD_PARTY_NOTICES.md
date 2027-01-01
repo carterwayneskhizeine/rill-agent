@@ -10,3 +10,5 @@ licensed under the Apache License, Version 2.0. The adapted source files are `sr
 `src/memory-frontmatter.ts` and the MemFS v2 compilation rules in `src/backend/local/system-prompt-compilation.ts`.
 Rill changed path validation, file layout limits, frontmatter handling and index rendering for its own store.
 The Apache-2.0 license text is in `LICENSES/Apache-2.0.txt`.
+
+The [port study](docs/reference/letta-code/port.md) identifies the Letta Code 0.34.141 sources used for comparison. The Reflection and Recall instructions are original Rill text. The study adds no bundled Letta prompts, Skills, dependency or third-party benchmark assets.

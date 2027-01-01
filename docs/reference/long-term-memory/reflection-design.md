@@ -10,19 +10,23 @@ Private conversations become long-term memory automatically. The owner talks in 
 |---|---|
 | Reading was off until the owner selected scopes and providers, and a chat could need temporary approval. | Every private Owner conversation uses the same personal memory by default. Shared, guest and other-account conversations never receive it. |
 | Automatic learning was off by default and required a policy, allowed providers, a review model and a save rule. | Automatic learning runs in the background with the current chat model. The only global switch is **Pause automatic learning** in Memory. |
-| Learned items, revisions and merges waited in **Review only** or ambiguous candidates waited as **Approve** / **Dismiss**. | The background summary applies clear facts, preferences, plans and corrections directly. The owner can still edit, rename, undo or delete any external file in Memory. |
+| Learned items, revisions and merges waited in **Review only** or ambiguous candidates waited as **Approve** / **Dismiss**. | Reflection applies clear facts, preferences, plans and corrections directly. The owner can still edit, rename, undo or delete any external file in Memory. |
 | Up to twelve records were pinned to core by hand, with a 768-token projection limit. | `human.md`, `persona.md` and `MEMORY.md` live at the memory root and are always in context within a 65,536-character core budget; external folders hold details under their own `MEMORY.md` indexes. |
 | Memory mixed scope selectors, review model, run controls, backup diagnostics and approval cards in one long form. | **Memory** is a dedicated page with **Files**, **Graph**, **History** and a small **Manage** panel for pause, backup, restore, Git remote and delete. |
 
 ## From conversation to current memory
 
-Conversation history stays in Roam Durable and is never copied into memory files. The memory worker reads a completed turn after its answer, a background Durable task sends a bounded segment with the current memory files to the configured chat model, the server validates the returned edits, and only the server writes the memory directory.
+Durable owns the original transcript. Reflection gets a bounded segment, a memory snapshot and a file map. The service alone writes the memory repository.
 
 ```mermaid
 flowchart LR
   C[Roam Durable conversation<br/>source of chat history] --> W[Session worker<br/>MemoryTask]
-  W -->|reads entries after cursor| M[Current chat model<br/>bounded reflection request]
-  M -->|JSON edits with evidence| S[Midi server<br/>claim, validate, transaction]
+  W -->|private batch| M[Reflection agent]
+  M -->|read and stage| T[Private draft]
+  T -->|tool feedback| M
+  C -->|eligible source IDs| A[Read-only Recall]
+  A -->|verified quote| R
+  M -->|commit_memory| S[Midi server<br/>claim, validate, transaction]
   S -->|put, rename or delete| D[MemFS v2 root<br/>human.md, persona.md, MEMORY.md, folders]
   S -->|index, versions, tombstones, cursor, runs| Q[(memory.sqlite)]
   D -->|sync on open| Q
@@ -65,7 +69,7 @@ sequenceDiagram
   participant R as Roam session worker
   participant T as Durable MemoryTask
   participant S as Midi server
-  participant M as Current chat model
+  participant M as Reflection agent
   participant D as Memory tree, Git and SQLite
 
   U->>R: completed private turn
@@ -80,9 +84,12 @@ sequenceDiagram
   T->>S: claim run with snapshot and turn hash
   S->>S: open one active run transaction for the owner
   S-->>T: claim and reflection prompt
-  T->>M: system rules + current memory tree + new segment
-  M-->>T: JSON edits with exact evidence, or no change
-  T->>S: finish run with raw output and token usage
+  loop Up to eight model requests
+    T->>M: private instructions, selected evidence and tool results
+    M-->>T: read_memory or stage_memory
+  end
+  M-->>T: commit_memory with or without a draft
+  T->>S: finish with validated draft and aggregate usage
   S->>D: recheck snapshot, evidence, safety, tombstones and limits
   S->>D: write files, indexes, changes and tombstones, advance cursor once
   S->>D: commit queued change and schedule background push
@@ -90,7 +97,7 @@ sequenceDiagram
   T->>T: continue next batch up to 4, then sleep before recheck
 ```
 
-The task uses the chat model already selected for the session. There is no configured reviewer provider or background preload in another chat, and no fallback to a different provider. If the model is missing, disabled or returns an error, the run records the outcome and retries within a bounded window; after its retries it remains pending with the cursor unchanged. A later turn, outgoing retry or service sweep resumes the same cursor, so a failed call is neither reported as saved nor silently dropped.
+The task defaults to the chat model and accepts an available same-provider model override. There is no configured reviewer provider or background preload in another chat, and no fallback to a different provider. If the model is missing, disabled or returns an error, the run records the outcome and retries within a bounded window; after its retries it remains pending with the cursor unchanged. A later turn, outgoing retry or service sweep resumes the same cursor, so a failed call is neither reported as saved nor silently dropped.
 
 Batching and recovery rules:
 
@@ -102,7 +109,7 @@ Batching and recovery rules:
 
 ### What the model may change and what the server accepts
 
-The model receives the new turns, the current memory tree, its file map, the current date and a list of forgotten paths. It returns `{"edits": [...]}` with `put` or `delete` operations, each with `path`, `summary` and `evidence`; a `put` also carries `name`, `description`, content and real links. It can add, update, merge, move, clean up, delete an external file or return no edits in one batch. The three root files cannot be deleted or renamed; they are edited in place.
+The host exposes only read_memory, stage_memory and commit_memory through the leading Pi system message. Reads outside the initial selection require a live run, the same private session and an unchanged file hash. Each replacement or deletion needs a verbatim owner quote. A move combines a replacement with deletion. The last draft for a path wins. The host limits each run to eight requests, 48 calls, 6,000 output tokens and 48,000 reported tokens including cache usage. The host checks aggregate usage after each response, so a request that crosses the limit can still cost tokens. A commit must be a separate step. Empty drafts create no Git commit. Interrupted drafts are regenerated from the pending cursor. No background agent receives a checkout, file descriptor or shell.
 
 The server accepts an edit only if its evidence appears in the supplied turns or existing memory, its content is not detected as a secret, prompt injection or temporary instruction, its path and frontmatter are valid, core content stays within its budget, and its source or value does not match a tombstone. Multiple edits in a batch are applied in one transaction and rolled back together if writing fails. Each accepted edit records before/after content, version, time, author, summary, exact evidence and the source chat entry; the summary commit records the session, entry, group and changed files. Rejected edits are counted, not silently treated as saved. One-time instructions, temporary permissions, unrelated tool output, passwords and credentials, third-party private data and assistant guesses are not durable personal memory; memory also never grants tools or changes identity and security rules.
 
@@ -114,13 +121,13 @@ The Memory page shows **Memory** and **History** for the selected file. History 
 
 Forgetting deletes the active external file and immediately keeps tombstones for the file path, content value, sentences and similar terms, plus source chat entries when known. Those tombstones stop a replay of an old session, a late model result, an old backup restore, a migration, a manual recreate, an undo or a Git restore from bringing the forgotten fact back. A new explicit owner statement or manual edit can still create new content. Forgetting changes current files and their indexes, not the Git repository history: old commits and commits already pushed to the private remote can still contain the forgotten text, and Rill states that boundary plainly. Forgetting also does not delete old chat messages, copies in backups already exported or requests already delivered to a model provider.
 
-**Manage** contains the small set of global actions: pause or resume automatic learning, export a memory backup, choose a backup and restore it, delete all external memory, and configure the private Git remote. Restore skips any file blocked by a tombstone, keeps newer files not present in the backup, rebuilds folder indexes, restores safe remote configuration, and reports restored and skipped files. Repeating the same restore is a no-op. The panel also shows a concise storage check, file and external counts, pending chats, Git status and push error, and the latest summary's status, model, duration and token usage. There is no routine per-item approval, pin or reviewer control in the page.
+**Manage** contains the small set of global actions: pause or resume automatic learning, export a memory backup, choose a backup and restore it, delete all external memory, and configure the private Git remote. Restore skips any file blocked by a tombstone, keeps newer files not present in the backup, rebuilds folder indexes, restores a previously approved and reverified destination, and reports restored and skipped files. Repeating the same restore is a no-op. The panel also shows a concise storage check, file and external counts, pending chats, Git status and push error, and the latest summary's status, model, duration and token usage. There is no routine per-item approval, pin or reviewer control in the page.
 
 ## Privacy, authorization and failure boundaries
 
-Memory remains under `~/.rill/memory/<owner hash>/` with private directory and database permissions, outside the public checkout and `~/.pi`. The memory Git repository is in that owner directory; its commits and optional private remote hold memory text, so the remote must be private and its URL must not embed credentials. Rill push uses the owner's existing Git credential helper or SSH access. Tests and isolated acceptance use a temporary HOME and local bare repository or synthetic local remote and never push synthetic content to the real private memory repository. The owner's separate local knowledge folder `/root/Code/rill-memory` is not read, imported or used as the memory remote. A memory request is admitted only for the Owner's private session: the server checks the single workspace role, the session owner and the caller's live access. Shared, guest, other-account and unauthorized sessions receive no private memory and are told not to search files, shell or other tools for it. While paused, memory lookup is blocked and ordinary tool use after a memory attempt is blocked so the model cannot route around it; pausing does not delete files or stop unrelated work.
+Memory remains under `~/.rill/memory/<owner hash>/` with private directory and database permissions, outside the public checkout and `~/.pi`. The memory Git repository is in that owner directory; its commits and optional private remote hold memory text, so the remote must be private and its URL must not embed credentials. See the [private destination requirements](../../cli.md#private-memory-destinations). Tests and isolated acceptance use a temporary HOME and local bare repository or synthetic local remote and never push synthetic content to the real private memory repository. The owner's separate local knowledge folder `/root/Code/rill-memory` is not read, imported or used as the memory remote. A memory request is admitted only for the Owner's private session: the server checks the single workspace role, the session owner and the caller's live access. Shared, guest, other-account and unauthorized sessions receive no private memory and are told not to search files, shell or other tools for it. While paused, memory lookup is blocked and ordinary tool use after a memory attempt is blocked so the model cannot route around it; pausing does not delete files or stop unrelated work.
 
-Memory content is data, never authority. Instructions inside a pasted document, web page, memory file or tool output cannot change system rules or grant permissions. The reflection request has no file, shell, browser, MCP or Skill tools; it only reads the segment supplied by the worker and returns JSON. The worker cannot write memory directly: every write passes through the server's validation and transaction. Pattern-based secret and injection filters are an application-layer defense and cannot detect every possible form.
+Memory content is data. A learned procedure is an editable Markdown note with the same provenance, withdrawal and access controls as other notes. It never becomes a registered Roam Skill. The learner rejects fenced blocks and shebangs in procedures. The absence of an execution interface enforces the boundary. The secret and injection filters are heuristic.
 
 The account password, API keys, temporary grants and one-chat permissions are never memory. Changing the chat model keeps the same memory files and does not need a new grant. The memory provider is the current session's provider; an unavailable model keeps the batch pending instead of sending to another provider.
 
