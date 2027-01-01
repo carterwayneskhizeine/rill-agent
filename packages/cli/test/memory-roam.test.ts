@@ -642,6 +642,83 @@ test("Automatic learning reviews a private turn with the chosen model and applie
   ]);
   await second.ask("What is my reply preference?", f.context);
   assert.match(toolResults(captured).at(-1)!.text, /Owner prefers a one-line summary first/);
+
+  const verifiedSource = await h.host.root(async (ctx: any) =>
+    (await ctx.get(f.reviewWorker, { session: h.session })).verifySource({
+      person: f.by.person, entry: learned.provenance.entry, quote: learned.provenance.quote,
+    }, ctx), f.context, { principal: { kind: "server" } as any });
+  assert.equal(verifiedSource, "true");
+  second.respond([
+    message([call("memory_history", { query: learned.id })], { stopReason: "toolUse" }),
+    (request: any) => { captured = request.messages; return replyText("Checked whether the source is available."); },
+  ]);
+  await second.ask("Check the original conversation source for that record.", f.context);
+  // The test harness is connected directly and has no ServerRuntime worker registration.
+  assert.match(toolResults(captured).at(-1)!.text, /No current authorized conversation source/);
+  await f.manage({ action: "forget", id: learned.id, revision: learned.revision, version: String(learned.version) });
+  second.respond([
+    message([call("memory_history", { query: learned.id })], { stopReason: "toolUse" }),
+    (request: any) => { captured = request.messages; return replyText("No current source."); },
+  ]);
+  await second.ask("Recheck the original source.", f.context);
+  assert.match(toolResults(captured).at(-1)!.text, /No current authorized conversation source/);
+  assert.doesNotMatch(toolResults(captured).at(-1)!.text, /I prefer replies with a one-line summary first/);
+});
+
+test("Multiple core records respect scope, current versions, tier moves and the serialized token ceiling", { skip }, async t => {
+  const f = (await fixture(t))!;
+  const { harness: h, fauxAssistantMessage: message, fauxToolCall: call } = f;
+  const reply = () => f.fauxAssistantMessage([f.fauxText("OK")]);
+  h.respond([reply]);
+  await h.ask("Hello", f.context);
+  const provider = (await f.access({ action: "list" }))[0][1].provider;
+  await f.save({ kind: "fact", text: "I live near the synthetic harbor." });
+  await f.save({ kind: "plan", text: "Visit the observatory next winter." });
+  await f.save({ kind: "note", text: "OVER_BUDGET " + "界".repeat(280) });
+  await f.save({ kind: "fact", scope: "Other", text: "OUTSIDE_SCOPE" });
+  const rows = JSON.parse(await f.manage({ action: "list" }));
+  const coreRecords = rows.map(({ id, revision, version }: any) => ({ id, revision, version }));
+  const policy = await f.access({ action: "configure", scope: JSON.stringify({ mode: "all", scopes: ["Personal"], providers: [provider], coreRecords }) });
+  assert.equal(policy.corePreview.skipped.length, 2);
+  h.respond([reply]);
+  await h.ask("Check current context.", f.context);
+  const core = h.sections().get("rill_memory_core") ?? "";
+  assert.match(core, /synthetic harbor/);
+  assert.match(core, /observatory/);
+  assert.doesNotMatch(core, /OVER_BUDGET|OUTSIDE_SCOPE/);
+  assert.ok(Buffer.byteLength(core) <= 768);
+  const fact = rows.find((row: any) => row.text.includes("synthetic harbor"));
+  const plan = rows.find((row: any) => row.text.includes("observatory"));
+  const moved = await f.access({ action: "configure", scope: JSON.stringify({
+    mode: "all", scopes: ["Personal"], providers: [provider], coreRecords: coreRecords.filter((ref: any) => ref.id === fact.id),
+  }) });
+  assert.equal(moved.coreRecords?.length, 1);
+  h.respond([reply]);
+  await h.ask("Check the deferred move.", f.context);
+  assert.match(h.sections().get("rill_memory_core") ?? "", /synthetic harbor/);
+  assert.doesNotMatch(h.sections().get("rill_memory_core") ?? "", /observatory/);
+  let deferred: any[] = [];
+  h.respond([
+    message([call("memory_search", { query: "observatory" })], { stopReason: "toolUse" }),
+    (request: any) => { deferred = request.messages; return reply(); },
+  ]);
+  await h.ask("Look up the deferred plan.", f.context);
+  assert.match(toolResults(deferred).at(-1)!.text, /observatory next winter/);
+  const listed = JSON.parse(await f.manage({ action: "list" }));
+  const storedPlan = listed.find((row: any) => row.id === plan.id);
+  assert.equal(storedPlan.version, plan.version);
+  assert.equal(storedPlan.revision, plan.revision);
+  assert.equal(storedPlan.text, plan.text);
+  await f.access({ action: "configure", scope: JSON.stringify({ mode: "all", scopes: ["Personal"], providers: [provider], coreRecords }) });
+  await f.manage({ action: "correct", id: fact.id, version: String(fact.version), revision: fact.revision, text: "Moved to the synthetic forest." });
+  h.respond([reply]);
+  await h.ask("Check changed context.", f.context);
+  assert.doesNotMatch(h.sections().get("rill_memory_core") ?? "", /synthetic harbor|synthetic forest/);
+  assert.match(h.sections().get("rill_memory_core") ?? "", /observatory/);
+  await f.access({ action: "configure", scope: JSON.stringify({ mode: "all", scopes: [], providers: [], coreRecords }) });
+  h.respond([reply]);
+  await h.ask("Check revoked context.", f.context);
+  assert.equal(h.sections().has("rill_memory_core"), false);
 });
 
 test("A session with no configured review model does not delay an older session's review", { skip }, async t => {

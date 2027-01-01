@@ -11,7 +11,20 @@ export type Policy = {
   scopes: string[];
   providers: string[];
   core?: { id: string; revision: string };
+  coreRecords?: RecordReference[];
 };
+
+export type RecordReference = { id: string; revision: string; version: number };
+export const CORE_RECORD_LIMIT = 12;
+export const CORE_TOKEN_LIMIT = 768;
+
+export function recordReference(value: unknown): value is RecordReference {
+  if (!value || typeof value !== "object") return false;
+  const { id, revision, version } = value as Partial<RecordReference>;
+  return typeof id === "string" && id.length > 0 && id.length <= 128 &&
+    typeof revision === "string" && revision.length > 0 && revision.length <= 128 &&
+    Number.isSafeInteger(version) && version! > 0;
+}
 
 function validList(list: unknown): list is string[] {
   return Array.isArray(list) && list.length <= 32 &&
@@ -35,13 +48,16 @@ export function parsePolicy(raw: string | undefined, strict = false): Policy | u
   try {
     const p = JSON.parse(raw);
     if (["all", "ask", "disabled"].includes(p.mode) && validList(p.scopes) && validList(p.providers) &&
+        (p.coreRecords === undefined || (Array.isArray(p.coreRecords) && p.coreRecords.length <= CORE_RECORD_LIMIT &&
+          p.coreRecords.every(recordReference) && new Set(p.coreRecords.map((ref: RecordReference) => ref.id)).size === p.coreRecords.length)) &&
         (!p.core || (typeof p.core.id === "string" && typeof p.core.revision === "string"))) {
       let learning: LearningPolicy | undefined;
       if (p.learning !== undefined) {
         learning = parseLearningPolicy(p.learning);
         if (!learning && strict) return undefined;
       }
-      return { mode: p.mode, scopes: p.scopes, providers: p.providers, core: p.core, ...(learning ? { learning } : {}) };
+      return { mode: p.mode, scopes: p.scopes, providers: p.providers, core: p.core,
+        ...(p.coreRecords !== undefined ? { coreRecords: p.coreRecords } : {}), ...(learning ? { learning } : {}) };
     }
   } catch {}
   return undefined;

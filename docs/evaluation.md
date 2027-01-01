@@ -291,7 +291,7 @@ A mock-up demonstrates an interaction, not an implemented capability. A successf
 
 ## Memory retrieval
 
-The [Step 2c reflection checks](reference/long-term-memory/evaluation.md#step-2c-reflection) compare the earlier validator with full-source verification and session-local retry behavior.
+The [Step 2c reflection checks](reference/long-term-memory/evaluation.md#step-2c-reflection) compare the earlier validator with full-source verification and session-local retry behavior. The [layered memory acceptance](reference/long-term-memory/evaluation.md#layered-memory-acceptance) records the core and deferred projection, live cross-session history and versioned merge diff checks.
 
 Run the [offline store checks](reference/long-term-memory/evaluation.md#offline-store) before testing model requests. The [synthetic acceptance record](reference/long-term-memory/evaluation.md#synthetic-acceptance) covers the Midi Web UI, scripted and real-provider requests. The [real-data acceptance record](reference/long-term-memory/evaluation.md#real-data-acceptance) covers a separate small owner-approved scope with two linked records in a disposable environment; it does not replace the synthetic suite or establish a general recall rate. The [automatic learning acceptance](reference/long-term-memory/evaluation.md#automatic-learning-acceptance) and [stability acceptance](reference/long-term-memory/evaluation.md#automatic-learning-stability-acceptance) cover background review, provenance, save policy, forgetting exclusions, two live same-provider models and the safety checks below.
 

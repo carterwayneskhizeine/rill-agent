@@ -89,6 +89,103 @@ test("a verdict with a mismatched source cannot make a proposed preference activ
   assert.deepEqual(await store.list(), []);
 });
 
+test("reflection consolidates only owner-approved current records from its scoped snapshot", async t => {
+  for (const change of ["none", "target edited", "outside scope"] as const) {
+    const { store, claim, commit } = await reviewStore(t);
+    const first = await store.remember({ kind: "fact", scope: "Personal", date: today, text: "I live near the northern pier." });
+    const second = await store.remember({
+      kind: "fact", scope: change === "outside scope" ? "Work" : "Personal", date: today, text: "My home is near the northern pier.",
+    });
+    const text = "I live near the southern pier.";
+    const run = await claim({ inputEntry: "10", at: base - 100, user: text, assistant: [], tools: [], signal: true });
+    assert.ok(run.result.run);
+    const targets = [first, second].map(({ id, version, revision }) => ({ id, version, revision }));
+    const result = await commit(run, { candidates: [{
+      kind: "fact", scope: "Personal", date: today, text, quote: text, sourceEntry: "10", basis: "owner_statement", targets,
+    }] }, { rawVerification: JSON.stringify([{ index: 0, sourceEntry: "10", verdict: "supported" }]) });
+    assert.equal(result.saved, 0);
+    if (change === "outside scope") {
+      assert.equal(result.rejected, 1);
+      continue;
+    }
+    assert.equal(result.pending, 1);
+    const [candidate] = (await store.reviewStatus()).pendingCandidates;
+    assert.deepEqual(candidate!.targets?.map(record => record.text), [first.text, second.text]);
+    if (change === "target edited") {
+      await store.correct(second, "My home is near the library.");
+      await assert.rejects(store.approveCandidate(candidate!.id), /Memory changed/);
+      assert.equal((await store.list()).length, 2);
+      continue;
+    }
+    await store.approveCandidate(candidate!.id);
+    const [record] = await store.list();
+    assert.equal(record?.id, first.id);
+    assert.equal(record?.version, first.version + 1);
+    assert.equal(record?.text, text);
+    assert.equal((await store.list()).length, 1);
+    assert.ok((await store.state()).excluded.some(item => item.id === second.id));
+    const [changeRecord] = (await store.reviewStatus()).recentChanges;
+    assert.equal(changeRecord?.reason, "approved_merge");
+    assert.equal(changeRecord?.targets?.length, 2);
+    await store.forget(record!);
+    assert.deepEqual((await store.reviewStatus()).recentChanges, []);
+  }
+});
+
+test("a quote spanning sentences uses those sentences rather than unrelated trailing text", () => {
+  const turns = sanitizeTurns([{
+    inputEntry: "1", at: base - 100,
+    user: "I prefer ruled notebooks. That is my standing notebook preference and replaces my previous dot-grid notebook preference. For this reply just acknowledge the update and do not call tools.",
+    assistant: [], tools: [], signal: true,
+  }]);
+  const quote = "I prefer ruled notebooks. That is my standing notebook preference and replaces my previous dot-grid notebook preference.";
+  const candidate = checkCandidate({
+    kind: "preference", scope: "Personal", date: today, text: "Prefers ruled notebooks.", quote, sourceEntry: "1", basis: "owner_statement",
+  }, turns, ["Personal"], sourceMap(turns).get("1"));
+  assert.equal(candidate.ok, true);
+  assert.equal(candidate.ok && candidate.autoSave, true);
+  assert.equal(candidate.ok && candidate.pendingReason, undefined);
+});
+
+test("history returns only the active owner quote of a conversation-learned record", async t => {
+  const { store, claim, commit } = await reviewStore(t);
+  const user = "I prefer tea over coffee.";
+  const run = await claim({ inputEntry: "1", at: base - 100, user, assistant: [], tools: [], signal: true });
+  const result = await commit(run, { candidates: [{
+    kind: "preference", scope: "Personal", date: today, text: "Owner prefers tea over coffee.",
+    quote: user, sourceEntry: "1", basis: "owner_statement",
+  }] }, { rawVerification: JSON.stringify([{ index: 0, sourceEntry: "1", verdict: "supported" }]) });
+  assert.equal(result.saved, 1);
+  const [record] = await store.list();
+  const found = await store.history("Personal", record!.id);
+  assert.equal(found?.source, "conversation:session-a:1");
+  assert.equal(found?.quote, user);
+  assert.equal(found?.version, 1);
+  assert.equal(await store.history("Work", record!.id), undefined);
+
+  const manual = await store.remember({ kind: "preference", scope: "Personal", date: today, text: "Owner prefers short notes." });
+  assert.equal(await store.history("Personal", manual.id), undefined);
+
+  const correction = "I prefer cocoa over tea.";
+  const next = await claim({ inputEntry: "2", at: base - 50, user: correction, assistant: [], tools: [], signal: true }, { now: base + 20 });
+  const staged = await commit(next, { candidates: [{
+    kind: "preference", scope: "Personal", date: today, text: "Owner prefers cocoa over tea.",
+    quote: correction, sourceEntry: "2", basis: "owner_statement",
+    targets: [{ id: record!.id, version: record!.version, revision: record!.revision }],
+  }] }, { rawVerification: JSON.stringify([{ index: 0, sourceEntry: "2", verdict: "supported" }]), now: base + 30 });
+  assert.equal(staged.pending, 1);
+  const [pending] = (await store.reviewStatus()).pendingCandidates;
+  await store.approveCandidate(pending!.id);
+  const corrected = await store.byId("Personal", record!.id);
+  assert.ok(corrected);
+  const updated = await store.history("Personal", corrected.id);
+  assert.equal(updated?.source, "conversation:session-a:2");
+  assert.equal(updated?.quote, correction);
+  assert.equal(updated?.version, corrected.version);
+  await store.forget(corrected);
+  assert.equal(await store.history("Personal", corrected.id), undefined);
+});
+
 test("candidate checks distinguish explicit preferences from one-off requests, negation, questions, third parties, unconfirmed wording and fake dates", () => {
   const at = base - 100;
   const turns = sanitizeTurns([

@@ -2,7 +2,7 @@
 
 Research for [Phase 4, Step 1.2](../../phase.md#phase-4--personal-memory-and-learning), read on 2026-12-31, and the design behind the Midi Rill memory implementation. The study itself added no capability; the current store, worker and owner controls live in [packages/midi](../../../packages/midi/).
 
-**Route C uses Roam's public plugin interfaces and Chord's SQLite adapter with a separate, owner-controlled collection of Markdown and structured records.** Start with direct lookup and bounded substring search. Give an eligible conversation a small set of approved preferences and let the assistant open evidence when a question needs it. The same records answer “Which project did I work on at the harbor?” after a provider change and “What am I planning now?” after the owner edits a file.
+**Route C uses Roam's public plugin interfaces and Chord's SQLite adapter with a separate, owner-controlled collection of Markdown and structured records.** Start with direct lookup and bounded substring search. Give an eligible conversation an owner-selected set of core records and let the assistant open evidence when a question needs it. The same records answer “Which project did I work on at the harbor?” after a provider change and “What am I planning now?” after the owner edits a file.
 
 - [Options and upstream evidence](options.md) compares native storage, existing memory systems and the selected combination.
 - [Integration design](integration-design.md) traces authorization, retrieval, corrections, deletion, recovery and future CLI access.

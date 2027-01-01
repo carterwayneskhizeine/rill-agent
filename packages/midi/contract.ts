@@ -62,6 +62,7 @@ export const reviewWorker = midi.remote("review-worker", {
   methods: {
     trigger: method(obj({ person: str() }), str()),
     cancel: method(obj({ person: str() }), str()),
+    verifySource: method(obj({ person: str(), entry: str(), quote: str() }), str()),
   },
 });
 
@@ -75,7 +76,7 @@ export function lastingPreference(text: string) {
   return undefined;
 }
 
-export type { LearningPolicy, Policy } from "./policy.ts";
+export type { RecordReference, LearningPolicy, Policy } from "./policy.ts";
 export type Grant = {
   session: string;
   provider: string;

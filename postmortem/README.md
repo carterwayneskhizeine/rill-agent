@@ -53,3 +53,4 @@ Use these headings; omit a field only when it does not apply.
 | [025](025-memory-test-root-race.md) | Late memory test work wrote empty databases into the production memory root | Midi memory tests | Resolved in the test fixture |
 | [026](026-memory-review-stability.md) | Memory review accepted unsupported candidates, exposed prompt data and raced stale authorization | Midi memory | Resolved for reproduced synthetic cases |
 | [027](027-memory-reflection-context.md) | A preference was reversed, a temporary qualification was missed and a missing model delayed another chat | Midi memory | Covered by scripted Roam and store checks |
+| [028](028-memory-merge-quote-context.md) | A valid multi-sentence memory merge quote was rejected by unrelated trailing text | Midi memory | Fixed and covered by store and live Web checks |

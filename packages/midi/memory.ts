@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { normalizeText, parseReviewOutput, parseReviewVerification, reviewVerificationCandidates, checkCandidate, sanitizeTurns, sanitizeExisting, sourceMap, contentTerms, redactSecrets, looksSecret, looksInjection, REVIEW_KINDS, REVIEW_MAX_TURNS, type ReviewTurn } from "./review.ts";
-import { parsePolicy, learningForReviewRun } from "./policy.ts";
+import { parsePolicy, learningForReviewRun, type RecordReference } from "./policy.ts";
 type Value = string | number | null;
 interface SqliteExecutor {
   run(sql: string, ...params: Value[]): Promise<void>;
@@ -66,6 +66,7 @@ export type ReviewCandidateRow = {
   reason?: string;
   recordId?: string;
   existing?: { id: string; version: number; revision: string; kind: string; scope: string; date: string; text: string };
+  targets?: NonNullable<ReviewCandidateRow["existing"]>[];
   provenance?: Provenance;
 };
 export type ReviewRunRow = {
@@ -89,6 +90,7 @@ export type ReviewRunRow = {
 };
 export type ReviewStatus = {
   pendingCandidates: ReviewCandidateRow[];
+  recentChanges: ReviewCandidateRow[];
   recentRuns: ReviewRunRow[];
   totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; duration: number; saved: number; pending: number; rejected: number; duplicates: number };
   manualPending: boolean;
@@ -569,6 +571,22 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     }
   }
 
+  async function readReviewTargets(tx: SqliteExecutor, targets: readonly RecordReference[], scope: string, kind: string) {
+    const records: Entry[] = [];
+    for (const target of targets) {
+      const row = await tx.get<Row>("SELECT * FROM records WHERE id=? AND scope=? AND kind=?", target.id, scope, kind);
+      if (!row) throw Error("Memory changed; refresh candidates and review again.");
+      let entry: Entry;
+      try { entry = await current(tx, row); }
+      catch { throw Error("Source unavailable; refresh candidates and review again."); }
+      if (entry.version !== target.version || entry.revision !== target.revision) {
+        throw Error("Memory changed; refresh candidates and review again.");
+      }
+      records.push(entry);
+    }
+    return records;
+  }
+
 
   async function migrate() {
     await db.transaction(async tx => {
@@ -598,7 +616,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
   }
 
   function candidateFromRow(row: Record<string, unknown>): ReviewCandidateRow {
-    const existing = row.existing ? parseJson<ReviewCandidateRow["existing"]>(String(row.existing)) : undefined;
+    const existing = row.existing ? parseJson<ReviewCandidateRow["existing"] | ReviewCandidateRow["targets"]>(String(row.existing)) : undefined;
     const provenance = parseProvenance(row.provenance);
     return {
       id: String(row.id), createdAt: Number(row.created), kind: String(row.kind) as ReviewCandidateRow["kind"],
@@ -607,7 +625,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       status: String(row.status) as ReviewCandidateRow["status"],
       ...(row.reason ? { reason: String(row.reason) } : {}),
       ...(row.recordId ? { recordId: String(row.recordId) } : {}),
-      ...(existing ? { existing } : {}),
+      ...(Array.isArray(existing) ? { targets: existing } : existing ? { existing } : {}),
       ...(provenance ? { provenance } : {}),
     };
   }
@@ -658,7 +676,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       if (row.file) {
         try { textValue = read(row.file); } catch { return []; }
       }
-      return [{ id: row.id, version: row.version, revision: row.revision, kind: row.kind, scope: row.scope, date: row.date, text: textValue }];
+      return [{ id: row.id, version: row.version, revision: row.revision, kind: row.kind, scope: row.scope, date: row.date,
+        text: textValue, targetCurrent: hash(textValue) === row.revision }];
     });
   }
 
@@ -799,6 +818,23 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       return db.all<Pick<Entry, "id" | "kind" | "date" | "scope" | "source" | "version" | "revision">>(
         "SELECT id,kind,date,scope,source,version,revision FROM records WHERE scope IN (SELECT value FROM json_each(?)) AND kind<>'inference' ORDER BY date DESC,id", JSON.stringify([scope].flat()));
     },
+    async coreEntries(scope: string | string[], ids: readonly string[]) {
+      const result = await db.transaction(async tx => {
+        const rows = await tx.all<Row>(
+          "SELECT * FROM records WHERE scope IN (SELECT value FROM json_each(?)) AND id IN (SELECT value FROM json_each(?)) AND kind<>'inference'",
+          JSON.stringify([scope].flat()), JSON.stringify(ids),
+        );
+        const entries = new Map<string, Entry>();
+        let dirty = false;
+        for (const row of rows) {
+          try { entries.set(row.id, await current(tx, row, () => { dirty = true; })); }
+          catch (error) { if (!row.linked) throw error; }
+        }
+        return { entries, dirty };
+      });
+      if (result.dirty) await syncState();
+      return result.entries;
+    },
     async entry(scope: string | string[], id: string): Promise<EntryLookup> {
       let dirty = false;
       const result = await db.transaction(async tx => {
@@ -816,6 +852,22 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     async byId(scope: string, id: string) {
       const found = await store.entry(scope, id);
       return found.status === "ok" ? found.entry : undefined;
+    },
+    async history(scope: string | string[], id: string) {
+      return db.transaction(async tx => {
+        const row = await tx.get<Row>(
+          "SELECT * FROM records WHERE id=? AND scope IN (SELECT value FROM json_each(?)) AND kind<>'inference'",
+          id, JSON.stringify([scope].flat()),
+        );
+        if (!row || row.linked) return undefined;
+        const source = parseProvenance(row.provenance);
+        if (!source?.session || !source.entry || !source.quote ||
+            !["owner_statement", "user_confirmation", "preference"].includes(source.basis ?? "") ||
+            looksSecret(source.quote) || looksInjection(source.quote) ||
+            row.source !== `conversation:${source.session}:${source.entry}`) return undefined;
+        if (matchesExactTombstone(await exclusions(tx), { session: source.session, entry: source.entry })) return undefined;
+        return { id: row.id, date: source.recorded ?? row.date, kind: row.kind, source: row.source, quote: source.quote, version: row.version };
+      });
     },
     async read(scope: string, reference: Pick<Entry, "id" | "version" | "revision">) {
       const found = await store.entry(scope, reference.id);
@@ -1002,6 +1054,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       return db.transaction(async tx => {
         const candidateRows = await tx.all<Record<string, unknown>>(
           "SELECT id,created,kind,scope,date,text,quote,basis,sourceSession,sourceEntry,status,reason,recordId,existing,provenance FROM candidates WHERE status='pending' ORDER BY created DESC,id LIMIT 20");
+        const changes = await tx.all<Record<string, unknown>>(
+          "SELECT candidates.*,records.revision AS liveRevision FROM candidates JOIN records ON records.id=candidates.recordId WHERE candidates.status='saved' AND candidates.run IS NOT NULL AND candidates.reason<>'duplicate' ORDER BY candidates.created DESC,candidates.id LIMIT 10");
         const runRows = await tx.all<Record<string, unknown>>("SELECT * FROM review_runs ORDER BY started DESC,id LIMIT 10");
         const totalRow = await tx.get<Record<string, unknown>>(
           "SELECT COUNT(*) AS runs, COALESCE(SUM(input),0) AS input, COALESCE(SUM(output),0) AS output, COALESCE(SUM(cacheRead),0) AS cacheRead, COALESCE(SUM(cacheWrite),0) AS cacheWrite, COALESCE(SUM(duration),0) AS duration, COALESCE(SUM(saved),0) AS saved, COALESCE(SUM(pending),0) AS pending, COALESCE(SUM(rejected),0) AS rejected, COALESCE(SUM(duplicates),0) AS duplicates FROM review_runs");
@@ -1009,6 +1063,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         const latest = runRows.find(row => row.status === "completed" || row.status === "failed" || row.status === "timeout");
         return {
           pendingCandidates: candidateRows.map(candidateFromRow),
+          recentChanges: changes.filter(row => hash(String(row.text)) === row.liveRevision).map(candidateFromRow),
           recentRuns: runRows.map(runFromRow),
           totals: {
             runs: Number(totalRow?.runs ?? 0), input: Number(totalRow?.input ?? 0), output: Number(totalRow?.output ?? 0),
@@ -1073,6 +1128,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         }
         const existing = sanitizeExisting(await reviewRows(tx, input.scopes), input.scopes);
         const runId = randomUUID();
+        await setMeta(tx, "review-targets", JSON.stringify({ runId, refs: existing.flatMap(record => record.target ? [record.target] : []) }));
         await tx.run("INSERT INTO review_runs(id,started,finished,status,provider,model,turns,input,output,cacheRead,cacheWrite,duration,saved,pending,rejected,duplicates,error,policy,evidence,session,scopes,save,owner) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           runId, input.now, null, "running", input.provider, input.model, turns.length,
           0, 0, 0, 0, 0, 0, 0, 0, 0, null, input.policyDigest, JSON.stringify(turns),
@@ -1170,7 +1226,10 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           return { status: "failed", error: "missing_evidence" } as const;
         }
         const sources = sourceMap(evidence);
-        const verdicts = parseReviewVerification(input.rawVerification, reviewVerificationCandidates(parsed.candidates, evidence, scopes));
+        const claimTargets = parseJson<{ runId: string; refs: RecordReference[] }>(await meta(tx, "review-targets") ?? "");
+        const refs = claimTargets?.runId === input.runId ? claimTargets.refs : [];
+        const offered = new Map(refs.map(ref => [ref.id, ref]));
+        const verdicts = parseReviewVerification(input.rawVerification, reviewVerificationCandidates(parsed.candidates, evidence, scopes, refs));
         const excluded = await exclusions(tx);
         const excludedIds = new Set(excluded.map(item => item.id));
         const existingRecords = await reviewRows(tx, scopes);
@@ -1186,6 +1245,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           normalized: string;
           candidateId: string;
           recordId: string;
+          targets?: ReviewCandidateRow["targets"];
           possibleForgotten: boolean;
           batchDuplicate: boolean;
           batchConflict: boolean;
@@ -1194,8 +1254,17 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         for (const candidate of parsed.candidates) {
           const check = checkCandidate(candidate, evidence, scopes, sources.get(candidate.sourceEntry));
           if (!check.ok || verdicts.get(candidate) === "unsupported") { rejected++; continue; }
+          const targets = candidate.targets?.flatMap(ref => {
+            const original = offered.get(ref.id);
+            if (!original || original.version !== ref.version || original.revision !== ref.revision) return [];
+            const record = existingRecords.find(row => row.id === ref.id && row.scope === candidate.scope &&
+              row.kind === candidate.kind && row.version === ref.version && row.revision === ref.revision && row.targetCurrent);
+            return record ? [record] : [];
+          });
+          if (candidate.targets && targets?.length !== candidate.targets.length) { rejected++; continue; }
           const normalized = normalizeText(candidate.text);
-          const candidateId = candidateIdFor(candidate.kind, candidate.scope, candidate.date, normalized);
+          const candidateId = candidateIdFor(candidate.kind, candidate.scope, candidate.date,
+            targets ? JSON.stringify([normalized, candidate.targets]) : normalized);
           const recordId = recordIdFor(session, candidate.sourceEntry, candidate.kind, candidate.scope, candidate.date, normalized);
           if (excludedIds.has(recordId) || matchesExactTombstone(excluded, { value: candidate.text }) ||
               matchesExactTombstone(excluded, { session, entry: candidate.sourceEntry })) {
@@ -1211,7 +1280,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
             scope: candidate.scope, text: candidate.text,
             topics: candidate.kind === "preference" ? preferenceTopicNames(candidate.text) : [],
           });
-          items.push({ candidate, check, normalized, candidateId, recordId, possibleForgotten, batchDuplicate: false, batchConflict: false });
+          items.push({ candidate, check, normalized, candidateId, recordId, targets, possibleForgotten, batchDuplicate: false, batchConflict: false });
         }
         for (let i = 0; i < items.length; i++) {
           const left = items[i]!;
@@ -1244,6 +1313,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           let duplicateActive = false;
           let conflictRecord: (typeof existingRecords)[number] | undefined;
           for (const record of existingRecords) {
+            if (item.targets?.some(target => target.id === record.id)) continue;
             const relation = relationToRecord(candidate, record);
             if (relation === "duplicate") { duplicateActive = true; break; }
             if (relation === "conflict") { conflictRecord = record; break; }
@@ -1256,14 +1326,14 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
             ...(check.source.type === "tool" && check.source.toolName ? { tool: check.source.toolName } : {}),
             ...(topicName ? { topic: topicName } : {}),
           };
-          const existingSnapshot = conflictRecord
+          const existingSnapshot = item.targets ?? (conflictRecord
             ? { id: conflictRecord.id, version: conflictRecord.version, revision: conflictRecord.revision, kind: conflictRecord.kind,
                 scope: conflictRecord.scope, date: conflictRecord.date, text: safeExistingText(conflictRecord.text) }
-            : undefined;
+            : undefined);
           const supported = verdicts.get(candidate) === "supported";
           const reason = conflictRecord || item.batchConflict ? "conflict" : item.possibleForgotten ? "possibly_forgotten" :
             check.pendingReason ?? (supported ? "manual_review" : "needs_verification");
-          const autoSave = save === "auto" && !conflictRecord && !item.batchConflict && !item.possibleForgotten &&
+          const autoSave = save === "auto" && !item.targets && !conflictRecord && !item.batchConflict && !item.possibleForgotten &&
             !check.pendingReason && check.autoSave && supported && (candidate.kind === "preference" || candidate.kind === "lesson");
           if (autoSave) {
             try {
@@ -1278,7 +1348,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
               await bumpGeneration(tx);
               existingRecords.push({
                 id: item.recordId, version: 1, revision: hash(candidate.text), kind: candidate.kind, scope: candidate.scope,
-                date: candidate.date, text: candidate.text,
+                date: candidate.date, text: candidate.text, targetCurrent: true,
               });
               saved++;
               continue;
@@ -1314,6 +1384,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         if (looksSecret(candidate.text) || looksSecret(candidate.quote) || looksInjection(candidate.text) || looksInjection(candidate.quote)) {
           throw Error("Invalid candidate");
         }
+        const targets = candidate.targets ?? (candidate.existing ? [candidate.existing] : []);
+        const [primary, ...merged] = await readReviewTargets(tx, targets, candidate.scope, candidate.kind);
         const excluded = await exclusions(tx);
         const normalized = normalizeText(candidate.text);
         const recordId = recordIdFor(candidate.sourceSession, candidate.sourceEntry, candidate.kind, candidate.scope, candidate.date, normalized);
@@ -1331,8 +1403,9 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         for (const record of existingView) {
           if (record.kind !== candidate.kind) continue;
           const relation = relationToRecord(candidate, record);
-          if ((relation === "duplicate" || relation === "conflict") && candidate.existing && candidate.existing.id === record.id) continue;
+          if (targets.some(target => target.id === record.id)) continue;
           if (relation === "duplicate") {
+            if (targets.length) throw Error("Memory changed; this edit would duplicate another record.");
             await tx.run("UPDATE candidates SET status='saved', recordId=?, reason='duplicate' WHERE id=?", record.id, id);
             return { status: "saved", recordId: record.id, duplicate: true } as const;
           }
@@ -1349,23 +1422,22 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           entry: candidate.sourceEntry, recorded, quote: candidate.quote,
           ...(topicName ? { topic: topicName } : {}),
         };
-        if (candidate.existing) {
-          const liveRow = await tx.get<Row>("SELECT * FROM records WHERE id=?", candidate.existing.id);
-          if (!liveRow) throw Error("Memory changed; refresh candidates and review again.");
-          let live: Entry;
-          try { live = await current(tx, liveRow); }
-          catch { throw Error("Source unavailable; refresh candidates and review again."); }
-          if (live.version !== candidate.existing.version || live.revision !== candidate.existing.revision) {
-            throw Error("Memory changed; refresh candidates and review again.");
+        if (primary) {
+          for (const record of [primary, ...merged]) {
+            await tx.run("DELETE FROM records WHERE id=?", record.id);
+            await tombstoneRecord(tx, record);
           }
-          await tx.run("DELETE FROM records WHERE id=?", live.id);
-          await tombstoneRecord(tx, live);
+          for (const record of merged) {
+            await tx.run("INSERT INTO excluded(id,version) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET version=max(version,excluded.version)",
+              record.id, record.version + 1);
+          }
           const corrected = await insert(tx, {
-            ...live, kind: candidate.kind, scope: candidate.scope, date: candidate.date, text: candidate.text,
-            revision: hash(candidate.text), version: live.version + 1, provenance,
+            ...primary, kind: candidate.kind, scope: candidate.scope, date: candidate.date, text: candidate.text,
+            source: `conversation:${candidate.sourceSession}:${candidate.sourceEntry}`,
+            revision: hash(candidate.text), version: primary.version + 1, provenance,
           }, false, true);
           await bumpGeneration(tx);
-          await tx.run("UPDATE candidates SET status='saved', recordId=?, reason='approved_correction' WHERE id=?", corrected.id, id);
+          await tx.run("UPDATE candidates SET status='saved', recordId=?, reason=? WHERE id=?", corrected.id, merged.length ? "approved_merge" : "approved_correction", id);
           return { status: "saved", recordId: corrected.id, corrected: true } as const;
         }
         const created = await insert(tx, {

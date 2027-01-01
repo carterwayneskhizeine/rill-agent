@@ -8,6 +8,7 @@ import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/
 import { useState } from "react";
 import type { Entry } from "./memory.ts";
 import { type Policy, type Grant, memory, permissions, primary } from "./contract.ts";
+import { CORE_RECORD_LIMIT, CORE_TOKEN_LIMIT } from "./policy.ts";
 import { midi } from "./plugin.ts";
 import { logo } from "./logo.ts";
 
@@ -17,6 +18,7 @@ type ReviewCandidate = {
   id: string; createdAt: number; kind: string; scope: string; date: string; text: string; quote: string;
   basis: string; sourceSession: string; sourceEntry: string; status: string; reason?: string;
   existing?: { id: string; version: number; revision: string; text: string };
+  targets?: { id: string; version: number; revision: string; text: string }[];
 };
 type ReviewRun = {
   id: string; started: number; finished?: number; status: string; provider: string; model: string; turns: number;
@@ -24,16 +26,30 @@ type ReviewRun = {
   saved: number; pending: number; rejected: number; duplicates: number; error?: string;
 };
 type ReviewReport = {
-  pendingCandidates: ReviewCandidate[]; recentRuns: ReviewRun[]; manualPending: boolean; failureAt?: number;
+  pendingCandidates: ReviewCandidate[]; recentChanges?: ReviewCandidate[]; recentRuns: ReviewRun[]; manualPending: boolean; failureAt?: number;
   totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; duration: number; saved: number; pending: number; rejected: number; duplicates: number };
 };
 type StatusReport = { verification: { ok: boolean; problem?: string }; state?: { generation: number; records: unknown[]; excluded: { id: string }[] }; review?: ReviewReport };
 type RestoreReport = { restored: string[]; skipped: { id: string; reason: string }[]; generation: number };
 
+function MemoryDiff({ candidate }: { candidate: ReviewCandidate }) {
+  const targets = candidate.targets ?? (candidate.existing ? [candidate.existing] : []);
+  return <dl>
+    <dt>Before</dt>
+    {targets.map((target, index) => <dd key={target.id}>
+      <del>{target.text}</del> · {target.id} v{target.version}{index > 0 ? " · merged into first record" : ""}
+    </dd>)}
+    {!targets.length && <dd>No existing record</dd>}
+    <dt>{candidate.status === "saved" ? "Saved" : "After approval"}</dt>
+    <dd><ins>{candidate.text}</ins></dd>
+  </dl>;
+}
+
 function MemoryPanel({ session }: { session?: string }) {
   const hold = useHeld(memory, {}, []);
   const access = useHeld(permissions, {}, []);
-  const [policy, setPolicy] = useState<(Policy & { observed: string[] }) | null>(null);
+  const [policy, setPolicy] = useState<(Policy & { observed: string[];
+    corePreview?: { prompt: string; skipped: string[]; budget: number; used: number } }) | null>(null);
   function saveSettings() {
     if (!policy || access.kind !== "ready") return;
     action.run(async ctx => {
@@ -50,6 +66,8 @@ function MemoryPanel({ session }: { session?: string }) {
   }
   const action = useAction();
   const [rows, setRows] = useState<Entry[]>([]);
+  const [topic, setTopic] = useState("");
+  const topics = [...new Set(rows.map(row => row.scope))].sort();
   const [status, setStatus] = useState<StatusReport | null>(null);
   const [report, setReport] = useState<string>("");
   const [backup, setBackup] = useState("");
@@ -162,19 +180,35 @@ function MemoryPanel({ session }: { session?: string }) {
           <p>Scopes</p>
           {[...new Set([...policy.scopes, scope.trim(), ...rows.map(row => row.scope)])].filter(Boolean).map(name =>
             <label key={name}><input type="checkbox" checked={policy.scopes.includes(name)} onChange={e =>
-              setPolicy({ ...policy, core: undefined, scopes: e.target.checked ? [...policy.scopes, name] : policy.scopes.filter(x => x !== name) })} />{name}</label>)}
+              setPolicy({ ...policy, scopes: e.target.checked ? [...policy.scopes, name] : policy.scopes.filter(x => x !== name) })} />{name}</label>)}
           <p>Providers seen in private chats. Send a greeting and refresh to register a provider ID.</p>
           {[...new Set([...policy.providers, ...policy.observed])].map(name =>
             <label key={name}><input type="checkbox" checked={policy.providers.includes(name)} onChange={e =>
               setPolicy({ ...policy, providers: e.target.checked ? [...policy.providers, name] : policy.providers.filter(x => x !== name) })} />{name}</label>)}
-          <select aria-label="Standing preference" value={policy.core?.id ?? ""} onChange={e => {
-            const row = rows.find(item => item.id === e.target.value);
-            setPolicy({ ...policy, core: row ? { id: row.id, revision: row.revision } : undefined });
-          }}>
-            <option value="">No preference included every turn</option>
-            {rows.filter(row => row.kind === "preference" && !row.unavailable && policy.scopes.includes(row.scope) && new TextEncoder().encode(row.text).length <= 256)
-              .map(row => <option key={row.id} value={row.id}>{row.text}</option>)}
-          </select>
+          <details open>
+            <summary>Core memory</summary>
+            <p>Select records to include in private chats. Save settings to apply changes. Updated records need selection again. The limit is {CORE_TOKEN_LIMIT} tokens using a conservative UTF-8 byte bound for byte-fallback tokenizers.</p>
+            {rows.filter(row => !row.unavailable && policy.scopes.includes(row.scope)).map(row => {
+              const legacy = rows.find(item => item.id === policy.core?.id && item.revision === policy.core.revision);
+              const selected = policy.coreRecords ?? (legacy ? [legacy] : []);
+              const included = selected.some(item => item.id === row.id && item.version === row.version && item.revision === row.revision);
+              return <label key={row.id} style={{ display: "block" }}>
+                <input type="checkbox" checked={included}
+                  disabled={!included && selected.length >= CORE_RECORD_LIMIT && !selected.some(item => item.id === row.id)}
+                  onChange={event => {
+                    const next = selected.filter(item => item.id !== row.id);
+                    if (event.target.checked) next.push(row);
+                    setPolicy({ ...policy, core: undefined, coreRecords: next.map(({ id, revision, version }) => ({ id, revision, version })) });
+                  }} />
+                {row.scope} · {row.kind} · v{row.version} · {row.text}
+              </label>;
+            })}
+            {policy.corePreview && <>
+              <p>Saved projection · {policy.corePreview.used} / {policy.corePreview.budget} token upper bound</p>
+              {policy.corePreview.prompt && <pre style={{ whiteSpace: "pre-wrap" }}>{policy.corePreview.prompt}</pre>}
+              {policy.corePreview.skipped.length > 0 && <p>{policy.corePreview.skipped.length} selected records are stale, outside the selected scopes, unsafe or over budget.</p>}
+            </>}
+          </details>
         </>}
         <strong>Automatic learning</strong>
         <label><input type="checkbox" checked={!!policy.learning} onChange={e => setPolicy({
@@ -229,11 +263,19 @@ function MemoryPanel({ session }: { session?: string }) {
           </div>)}
           {status.review.pendingCandidates.map(candidate => <div key={candidate.id}>
             <strong>Review candidate · {candidate.scope} · {candidate.kind} · {candidate.date}</strong>
-            <p>{candidate.text}</p>
-            <p>Evidence: {candidate.quote} · session {candidate.sourceSession} · entry {candidate.sourceEntry} · {candidate.reason ?? ""}{candidate.existing ? " · current: " + candidate.existing.text : ""}</p>
+            <MemoryDiff candidate={candidate} />
+            <p>Evidence: {candidate.quote} · session {candidate.sourceSession} · entry {candidate.sourceEntry} · {candidate.reason ?? ""}</p>
             <button disabled={action.pending} onClick={() => reviewAction("approve", candidate.id)}>Approve</button>
             <button disabled={action.pending} onClick={() => { if (window.confirm("Dismiss this candidate and stop the same suggestion from reappearing?")) reviewAction("dismiss", candidate.id); }}>Dismiss</button>
           </div>)}
+          {status.review.recentChanges?.length ? <details>
+            <summary>Recent saved changes</summary>
+            {status.review.recentChanges.map(candidate => <div key={candidate.id}>
+              <strong>{candidate.scope} · {candidate.kind} · {candidate.date}</strong>
+              <MemoryDiff candidate={candidate} />
+              <p>Evidence: {candidate.quote} · session {candidate.sourceSession} · entry {candidate.sourceEntry}</p>
+            </div>)}
+          </details> : null}
         </div>}
       </>}
       {!editing && <>
@@ -286,7 +328,11 @@ function MemoryPanel({ session }: { session?: string }) {
           <button onClick={() => change(key, "dismiss")}>Dismiss</button>
         </div>}
       </div>)}
-      {rows.map(row => <div key={row.id}>
+      {topics.length > 1 && <label>Record scope <select aria-label="Record scope" value={topics.includes(topic) ? topic : ""} onChange={event => setTopic(event.target.value)}>
+        <option value="">All scopes</option>
+        {topics.map(name => <option key={name}>{name}</option>)}
+      </select></label>}
+      {rows.filter(row => !topics.includes(topic) || row.scope === topic).map(row => <div key={row.id}>
         <strong>{row.scope} · {row.kind}{row.unavailable ? " · source unavailable" : ""}</strong>
         <p>{row.date} · {row.source} · v{row.version}</p>
         {row.provenance && <p>Source: session {row.provenance.session ?? "owner"} · entry {row.provenance.entry ?? "-"} · recorded {row.provenance.recorded ?? "-"} · basis {row.provenance.basis ?? "-"}{row.provenance.quote ? " · evidence: " + row.provenance.quote : ""}</p>}
