@@ -286,20 +286,22 @@ function writeOfficialPackage(root: string, version: string, options: {
   }
   writeFile(root, "dist/src/api/v1/index.d.ts", `export type SessionId = string;
 export const SessionId: any;
+export type PersonId = string;
+export const PersonId: any;
 export const Session: any;
 export const Translations: any;
 export const nul: any;
-export const allow:any, constant:any, deny:any, PI_WORKSPACE:any, method: any, obj: any, oneOf: any, Server: any, sessionOf:any, str: any, until:any;
+export const allow:any, constant:any, deny:any, int:any, opt:any, PI_WORKSPACE:any, method: any, obj: any, oneOf: any, Server: any, sessionOf:any, str: any, until:any, Workspace:any, withTicks:any;
 export function contribute(host:any, name:string, register:(self:any)=>void):void;
-export type PiRoamPrincipal = {kind:"person"; person:string};
+export type PiRoamPrincipal = {kind:"person"; person:string} | {kind:"server"};
 export type JsonValue = any;
 export function union(values: any[]): any;
-export function plugin(name: string): { remote(name:string, options:{ hostAddress?: (address:{ session:any })=>any; [key:string]:any }):any; preference<T = any>(name: string, options: any): any; id(short: string): string; messages(...args:any[]): any; app(...args:any[]): any };
-export function defineFacet(fn: (host: { serve(contract:any, make:(params:any, principal:any, admitted:any, self:any)=>Record<string,(input:any,ctx:any)=>any>, options?:{ admit?:(params:any,principal:any)=>any }):void }, self: any) => any): any;
+export function plugin(name: string): { remote(name:string, options:{ hostAddress?: (address:{ session:any })=>any; [key:string]:any }):any; preference<T = any>(name: string, options: any): any; table(name:string, options:any):any; local(name:string, options:any):any; id(short: string): string; messages(...args:any[]): any; app(...args:any[]): any };
+export function defineFacet(fn: (host: { serve(contract:any, make:(params:any, principal:any, admitted:any, self:any)=>Record<string,(input:any,ctx:any)=>any>, options?:{ admit?:(params:any,principal:any,admitSelf:any)=>any }):void }, self: any) => any): any;
 `);
-  writeFile(root, "dist/src/api/v1/server.d.ts", "export const callerKey:any, People:any, RolePersons:any, SessionAccess:any, ServerRuntime:any, admitOwner: any, openNodeSqliteDatabase: any; export function defineFacet(fn: (host: any, self: any) => any): any;\n");
+  writeFile(root, "dist/src/api/v1/server.d.ts", "export const callerKey:any, People:any, RolePersons:any, SessionAccess:any, ServerRuntime:any, Things:any, OwnerAccess:any, admitOwner: any, makeWorkspace: any, openNodeSqliteDatabase: any; export function defineFacet(fn: (host: any, self: any) => any): any;\n");
   writeFile(root, "dist/src/api/v1/worker.d.ts", "export const ToolTask:any, GenerationTask:any, CompactionTask:any;\nexport const defineTask:any; export function chord(fn:(ctx:any)=>Promise<string>,context:any):Promise<string>; export function hook(task:any,hooks:{onRunEnd?:(end:any,api:{conversationId:string;entries(...args:any[]):Promise<{items:any[];next?:any}>},ctx:any)=>any;beforeTool?:(call:any,api:{conversationId:string;agent(ctx:any):Promise<any>;entries(...args:any[]):Promise<{items:{model?:{role:string;content:any[]}[]}[]}>},context:any)=>any;beforeRequest?:(req:{messages:any[]},api:{conversationId:string;agent(ctx:any):Promise<any>;entries(...args:any[]):Promise<{items:{id:number;model?:any[]}[]}>},ctx:any)=>any;beforeCompact?:(compaction:any,api:any,ctx:any)=>any}):any; export function defineExtension(value: any): any;\nexport function section(name: string, fn: (context: any) => any): any;\nexport function wrapSection(name: string, fn: (base: any) => { render: (input: any, context: any) => any }): any;\n");
-  writeFile(root, "dist/src/api/v1/web.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\nexport const ErrorLine: any; export const appView: any; export const homePath: any;\nexport function useHeld(...args:any[]): any;\nexport function useLinkHref(...args:any[]): any;\nexport function useNarrowViewport(...args:any[]): any;\nexport function useAction(of?: any): { run(fn: (ctx: any) => any): Promise<any>; pending: boolean; error: any };\nexport function useLinks(): { href(options: any, to?: any): string };\n");
+  writeFile(root, "dist/src/api/v1/web.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\nexport const ErrorLine: any; export const appView: any; export const homePath: any;\nexport function useHeld(...args:any[]): any;\nexport function useLinkHref(...args:any[]): any;\nexport function useNarrowViewport(...args:any[]): any;\nexport function useAction(of?: any): { run(fn: (ctx: any) => any): Promise<any>; pending: boolean; error: any };\nexport function useLinks(): { href(options: any, to?: any): string; open(options: any, to?: any): void };\n");
   for (const path of ["web-kit", "testing", "testing-component", "testing-register"]) {
     const declaration = path === "web-kit" ? "export function useRoute(...args:any[]): any;\n" : "export {};\n";
     writeFile(root, `dist/src/api/v1/${path}.d.ts`, declaration);
@@ -326,6 +328,7 @@ export function defineFacet(fn: (host: { serve(contract:any, make:(params:any, p
   }
   const contracts: Record<string, string[]> = {
     preferences: ["contract.ts", "contract.server.ts", "contract.web.ts"],
+    sessions: ["contract.ts"],
     harness: ["contract.ts", "contract.worker.ts"],
     coding: ["contract.ts", "contract.web.ts"],
     transcript: ["contract.ts", "contract.web.ts"],
@@ -337,6 +340,8 @@ export function defineFacet(fn: (host: { serve(contract:any, make:(params:any, p
       const base = `dist/plugins/${plugin}/${name.replace(/\.ts$/, "")}`;
       writeFile(root, `${base}.js`, "export {};\n");
       let declaration = "export {};\n";
+      if (plugin === "preferences" && !facet) declaration = "export const MyPreferences: any; export function readPreferenceValue<T = any>(preference: any, value: any): T;\n";
+      if (plugin === "sessions" && !facet) declaration = "export const SessionWorkspace: any;\n";
       if (plugin === "preferences" && facet === "server" && !options.brokenContract) declaration = "export const Preferences: any;\n";
       if (plugin === "preferences" && facet === "web") declaration = "export function usePreference<T = any>(value: any): [T | null, (value: T | null, context?: any) => void];\n";
       if (plugin === "harness" && !facet) declaration = "export function saidParts(parts:any[],entry:any):any[]; export function inputAuthor(value:any):any; export function conversationId(value:any):string;";
@@ -366,6 +371,11 @@ export function defineFacet(fn: (host: { serve(contract:any, make:(params:any, p
   }));
   writeFile(root, "node_modules/react/index.d.ts", `export type CSSProperties = Record<string, any>;
 export type ReactNode = any;
+export type PointerEvent<T = any> = { preventDefault(): void; stopPropagation(): void; clientX: number; clientY: number; pointerId: number; currentTarget: T; target: any; button?: number };
+export type WheelEvent<T = any> = { preventDefault(): void; deltaY: number; currentTarget: T; target: any; stopPropagation(): void };
+export type MouseEvent<T = any> = { preventDefault(): void; stopPropagation(): void; currentTarget: T; target: any };
+export type ChangeEvent<T = any> = { target: T; currentTarget: T };
+export function useRef<T>(initial: T): { current: T };
 export function useState<T>(initial?: T | (() => T)): [T, (value: T | ((previous: T) => T)) => void];
 export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
 export function useMemo<T>(factory: () => T, deps?: readonly unknown[]): T;
@@ -392,7 +402,7 @@ export const Fragment: any;
   writeFile(root, "node_modules/react-dom/index.js", "export {};\n");
   for (const name of ["node", "react", "react-dom"]) {
     writeFile(root, `node_modules/@types/${name}/package.json`, JSON.stringify({ name: `@types/${name}`, version: "1.0.0", types: "index.d.ts" }));
-    writeFile(root, `node_modules/@types/${name}/index.d.ts`, name === "node" ? "declare var process: any;\ndeclare var Buffer: any; declare module 'node:crypto'; declare module 'node:fs'; declare module 'node:path';\n" : "export {};\n");
+    writeFile(root, `node_modules/@types/${name}/index.d.ts`, name === "node" ? "declare var process: any;\ndeclare var Buffer: any; declare module 'node:crypto'; declare module 'node:fs'; declare module 'node:path'; declare module 'node:os'; declare module 'node:child_process';\n" : "export {};\n");
   }
   for (const path of UPSTREAM_FILES) {
     writeFile(root, path, upstreamContent(path, version));

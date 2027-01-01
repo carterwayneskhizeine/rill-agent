@@ -31,6 +31,17 @@ export type RecallResult = {
   core?: string;
 };
 
+export const mainChat = midi.remote("main-chat", {
+  version: 1,
+  params: {},
+  hostAddress: () => Server(),
+  admission: obj({}),
+  methods: {
+    open: method(obj({}), str()),
+    resolve: method(obj({ person: str() }), str()),
+  },
+});
+
 export const memory = midi.remote("memory", {
   version: 2,
   params: {},

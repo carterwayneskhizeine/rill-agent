@@ -1,9 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
-import { allow, constant, contribute, deny, PI_WORKSPACE, defineFacet, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { callerKey, People, RolePersons, SessionAccess, ServerRuntime, admitOwner, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
+import { allow, constant, contribute, deny, int, nul, obj, opt, PI_WORKSPACE, PersonId, SessionId, str, Workspace, withTicks, defineFacet, method, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { callerKey, OwnerAccess, People, RolePersons, SessionAccess, ServerRuntime, Things, admitOwner, makeWorkspace, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
-import { learning, memory, memoryWorker, recall, primary, type RecallRecord, type RecallResult, type RecallStatus } from "./contract.ts";
+import { MyPreferences, readPreferenceValue } from "@earendil-works/pi-roam/v1/preferences";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { learning, mainChat, memory, memoryWorker, recall, primary, type RecallRecord, type RecallResult, type RecallStatus } from "./contract.ts";
 import { type Change, type Doc, type MemoryStore, openMemory } from "./memory.ts";
 import { newTopicPath, normalizeDocPath } from "./reflection.ts";
 import { sanitizeTurns } from "./safety.ts";
@@ -111,9 +113,310 @@ function wait(ms: number, signal?: AbortSignal) {
   });
 }
 
+const creatingName = (nonce: string) => `Rill (starting ${nonce})`;
+const MAIN_NAME = "Rill";
+
+const MainChats = midi.table("main-chat", {
+  version: 1,
+  columns: {
+    person: PersonId,
+    session: opt(SessionId),
+    generation: int(),
+    name: str(),
+    state: str(),
+    nonce: str(),
+    updatedAt: int(),
+  },
+  key: ["person"],
+});
+
+const MainChatStore = midi.local("main-chat-store", {
+  version: 1,
+  params: {},
+  members: {
+    row: method(obj({ person: PersonId }), str()),
+    begin: method(obj({ person: PersonId, generation: int(), nonce: str(), updatedAt: int() }), nul()),
+    attach: method(obj({ person: PersonId, session: SessionId, updatedAt: int() }), nul()),
+    ready: method(obj({ person: PersonId, name: str(), updatedAt: int() }), nul()),
+    adopt: method(obj({ person: PersonId, session: SessionId, generation: int(), name: str(), updatedAt: int() }), nul()),
+  },
+});
+
 export default defineFacet((host, self) => {
   self.contribute(Preferences, [primary]);
   let wakeSweep: (() => void) | undefined;
+  const mainChatOpenings = new Map<string, Promise<unknown>>();
+
+  host.serve(MainChatStore, (_params, storeSelf) => {
+    const rows = storeSelf.table(MainChats);
+    return {
+      row: ({ person }, ctx) => storeSelf.tx(async (tx: any) => {
+        const row = await tx.get(rows, { person });
+        return row ? JSON.stringify({ ...row, session: row.session ?? null }) : "";
+      }, ctx),
+      begin: ({ person, generation, nonce, updatedAt }, ctx) => storeSelf.tx(async (tx: any) => {
+        const row = await tx.get(rows, { person });
+        if (row === undefined) {
+          tx.put(rows, { person, generation, name: MAIN_NAME, state: "creating", nonce, updatedAt });
+        } else {
+          tx.update(rows, { person }, { session: undefined, generation, name: MAIN_NAME, state: "creating", nonce, updatedAt });
+        }
+        return null;
+      }, ctx),
+      attach: ({ person, session, updatedAt }, ctx) => storeSelf.tx(async (tx: any) => {
+        const row = await tx.get(rows, { person });
+        if (row === undefined) throw Error("Main chat state is missing");
+        tx.update(rows, { person }, { session, updatedAt });
+        return null;
+      }, ctx),
+      ready: ({ person, name, updatedAt }, ctx) => storeSelf.tx(async (tx: any) => {
+        const row = await tx.get(rows, { person });
+        if (row === undefined) throw Error("Main chat state is missing");
+        tx.update(rows, { person }, { state: "ready", name, nonce: "", updatedAt });
+        return null;
+      }, ctx),
+      adopt: ({ person, session, generation, name, updatedAt }, ctx) => storeSelf.tx(async (tx: any) => {
+        const row = await tx.get(rows, { person });
+        if (row === undefined) {
+          tx.put(rows, { person, session, generation, name, state: "ready", nonce: "", updatedAt });
+        } else {
+          tx.update(rows, { person }, { session, generation, name, state: "ready", nonce: "", updatedAt });
+        }
+        return null;
+      }, ctx),
+    };
+  });
+
+  type MainChatRow = {
+    person: string;
+    session: string | null;
+    generation: number;
+    name: string;
+    state: string;
+    nonce: string;
+    updatedAt: number;
+  };
+
+  async function mainChatRow(store: any, person: string, ctx: any): Promise<MainChatRow | undefined> {
+    const raw = await store.row({ person }, ctx);
+    if (!raw) return undefined;
+    return JSON.parse(raw) as MainChatRow;
+  }
+
+  async function liveSessionInfo(ctx: any, session: string): Promise<{ name: string; kind: string; private?: boolean } | undefined> {
+    const things = await ctx.get(Things, {});
+    const [state] = await things.archivedOf({ workspaces: [session] }, ctx);
+    if (!state || state.archived !== false) return undefined;
+    let ref: any;
+    try {
+      ref = await ctx.get(Workspace, { workspace: session });
+      return ref.info.value as { name: string; kind: string; private?: boolean };
+    } catch {
+      return undefined;
+    } finally {
+      try { ref?.release?.(); } catch {}
+    }
+  }
+
+  async function renameMainSession(session: string, from: string, to: string, ctx: any, runtime: any) {
+    const service = runtime?.value;
+    if (!service) throw Error("Server runtime is unavailable");
+    await service.host.root(async (server: any) => {
+      const ref = await server.get(Workspace, { workspace: session });
+      try {
+        if (ref.info.value.name === from) {
+          const rename = withTicks(ref as any, "rename") as any;
+          if (!rename) throw Error("The main chat session cannot be renamed");
+          await rename.setName({ name: to }, server);
+        }
+      } finally {
+        ref.release();
+      }
+    }, ctx);
+  }
+
+  async function findMainOrphan(ctx: any, nonce: string): Promise<string | undefined> {
+    if (!nonce) return undefined;
+    const things = await ctx.get(Things, {});
+    const pi = await things.pi({}, ctx);
+    const page = await things.workspaces.children.page({ parent: pi }, 1000, ctx);
+    const row = (page.items as any[]).find(item =>
+      item.kind === SessionWorkspace.name && item.name === creatingName(nonce) && item.archivedAt === 0);
+    return typeof row?.workspace === "string" ? row.workspace : undefined;
+  }
+
+  async function readLegacyPrimary(ctx: any) {
+    let pref: any;
+    try {
+      pref = await ctx.get(MyPreferences, { key: primary.name });
+      const value = readPreferenceValue(primary, pref.current.value);
+      return { value: typeof value === "string" && value ? value : null, pref };
+    } catch {
+      return { value: null as string | null, pref: undefined as any };
+    }
+  }
+
+  async function releaseLegacy(ctx: any, pref: any, clear: boolean) {
+    if (!pref) return;
+    try {
+      if (clear) await pref.set({ version: primary.version, value: null }, ctx);
+    } catch {}
+    try { pref.release?.(); } catch {}
+  }
+
+  async function createMainChat(person: string, generation: number, ctx: any, store: any, runtime: any) {
+    const nonce = randomBytes(6).toString("hex");
+    await store.begin({ person, generation, nonce, updatedAt: Date.now() }, ctx);
+    const things = await ctx.get(Things, {});
+    const pi = await things.pi({}, ctx);
+    const made = await makeWorkspace(things, SessionWorkspace, {
+      workspace: pi,
+      name: creatingName(nonce),
+      input: { shared: false, nameFromFirstMessage: false },
+      by: { kind: "person", person: person as PersonId },
+    }, ctx);
+    const session = made.workspace;
+    await store.attach({ person, session, updatedAt: Date.now() }, ctx);
+    await renameMainSession(session, creatingName(nonce), MAIN_NAME, ctx, runtime);
+    await store.ready({ person, name: MAIN_NAME, updatedAt: Date.now() }, ctx);
+    return { session, generation };
+  }
+
+  async function finishCreating(person: string, row: MainChatRow, ctx: any, store: any, runtime: any) {
+    if (row.session) {
+      const info = await liveSessionInfo(ctx, row.session);
+      if (info && info.kind === SessionWorkspace.name) {
+        const startName = creatingName(row.nonce);
+        if (info.name === startName) {
+          await renameMainSession(row.session, startName, MAIN_NAME, ctx, runtime);
+          await store.ready({ person, name: MAIN_NAME, updatedAt: Date.now() }, ctx);
+          return { session: row.session, generation: row.generation };
+        }
+        if (info.name === MAIN_NAME) {
+          await store.ready({ person, name: MAIN_NAME, updatedAt: Date.now() }, ctx);
+          return { session: row.session, generation: row.generation };
+        }
+        // Someone renamed the session while its creation was unfinished; keep that name as the expected one.
+        await store.ready({ person, name: info.name, updatedAt: Date.now() }, ctx);
+        return { session: row.session, generation: row.generation };
+      }
+    }
+    const orphan = await findMainOrphan(ctx, row.nonce);
+    if (orphan) {
+      await store.attach({ person, session: orphan, updatedAt: Date.now() }, ctx);
+      const info = await liveSessionInfo(ctx, orphan);
+      const startName = creatingName(row.nonce);
+      if (info && info.name === startName) {
+        await renameMainSession(orphan, startName, MAIN_NAME, ctx, runtime);
+        await store.ready({ person, name: MAIN_NAME, updatedAt: Date.now() }, ctx);
+        return { session: orphan, generation: row.generation, recovered: true };
+      }
+      const expected = info?.name && info.name !== startName ? info.name : MAIN_NAME;
+      await store.ready({ person, name: expected, updatedAt: Date.now() }, ctx);
+      return { session: orphan, generation: row.generation, recovered: true };
+    }
+    const created = await createMainChat(person, row.generation + 1, ctx, store, runtime);
+    return { ...created, recovered: true };
+  }
+
+  async function openMainChat(person: string, ctx: any, store: any, runtime: any) {
+    let row = await mainChatRow(store, person, ctx);
+    if (row?.state === "ready" && row.session) {
+      const info = await liveSessionInfo(ctx, row.session);
+      if (info && info.kind === SessionWorkspace.name && info.name === row.name) {
+        return { status: "ok" as const, session: row.session, generation: row.generation, created: false, migrated: false };
+      }
+      const replaced = await createMainChat(person, row.generation + 1, ctx, store, runtime);
+      return { status: "ok" as const, ...replaced, created: true, migrated: false, replacement: true };
+    }
+    if (row?.state === "creating") {
+      const finished = await finishCreating(person, row, ctx, store, runtime);
+      return { status: "ok" as const, ...finished, created: true, migrated: false };
+    }
+    if (!row) {
+      const legacy = await readLegacyPrimary(ctx);
+      if (legacy.value) {
+        const info = await liveSessionInfo(ctx, legacy.value);
+        let adoptable = false;
+        if (info && info.kind === SessionWorkspace.name && info.private === true) {
+          try {
+            const found = await privateOwner(ctx, legacy.value);
+            adoptable = found?.person === person;
+          } catch {}
+        }
+        if (adoptable && info) {
+          await store.adopt({
+            person, session: legacy.value, generation: 1, name: info.name, updatedAt: Date.now(),
+          }, ctx);
+          await releaseLegacy(ctx, legacy.pref, true);
+          return { status: "ok" as const, session: legacy.value, generation: 1, created: false, migrated: true };
+        }
+        await releaseLegacy(ctx, legacy.pref, true);
+      } else {
+        await releaseLegacy(ctx, legacy.pref, false);
+      }
+      const created = await createMainChat(person, 1, ctx, store, runtime);
+      return { status: "ok" as const, ...created, created: true, migrated: false };
+    }
+    // A stored row that is neither ready nor creating is not usable.
+    const created = await createMainChat(person, (row?.generation ?? 0) + 1, ctx, store, runtime);
+    return { status: "ok" as const, ...created, created: true, migrated: false, replacement: true };
+  }
+
+  async function resolveMainChat(requestedPerson: string, principal: PiRoamPrincipal, ctx: any, store: any) {
+    const owner = await (await ctx.get(People, {})).owner({}, ctx);
+    if (principal.kind === "person") {
+      if (principal.person !== owner.person) return { status: "denied" as const, message: "Owner only" };
+      if (requestedPerson && requestedPerson !== principal.person) return { status: "denied" as const, message: "Owner only" };
+    } else if (principal.kind === "server") {
+      if (!requestedPerson || requestedPerson !== owner.person) return { status: "denied" as const, message: "Owner only" };
+    } else {
+      return { status: "denied" as const, message: "Owner only" };
+    }
+    const person = principal.kind === "person" ? principal.person : requestedPerson;
+    const row = await mainChatRow(store, person, ctx);
+    if (!row) return { status: "none" as const, message: "No Rill main chat has been opened yet." };
+    if (row.state !== "ready" || !row.session) {
+      return { status: "pending" as const, message: "The Rill main chat is not ready." };
+    }
+    const info = await liveSessionInfo(ctx, row.session);
+    if (!info) return { status: "retired" as const, message: "The stored Rill main chat was deleted or archived." };
+    if (info.kind !== SessionWorkspace.name) return { status: "invalid" as const, message: "The stored main chat is not a session." };
+    if (info.name !== row.name) return { status: "retired" as const, message: "The stored Rill main chat was renamed." };
+    return { status: "ok" as const, session: row.session, generation: row.generation };
+  }
+
+  function admitMainChat(_params: unknown, principal: PiRoamPrincipal, admitSelf: any) {
+    if (principal.kind === "server") return constant(allow({}));
+    if (principal.kind !== "person") return constant(deny("main chat: owner only"));
+    const access = admitSelf.get(OwnerAccess, { callerKey: callerKey(principal) });
+    return admitSelf.derive([access.owner], ([owner]: [boolean]) => owner ? allow({}) : deny("main chat: owner only"));
+  }
+
+  host.serve(mainChat, (_params, principal, _admitted, chatSelf) => {
+    const store = chatSelf.get(MainChatStore, {});
+    const runtime = chatSelf.registry(ServerRuntime);
+    const oneAtATime = <T>(person: string, fn: () => Promise<T>): Promise<T> => {
+      const previous = mainChatOpenings.get(person) ?? Promise.resolve();
+      const run = previous.then(fn);
+      mainChatOpenings.set(person, run.then(() => undefined, () => undefined));
+      return run;
+    };
+    return {
+      open: (_args, ctx) => {
+        if (principal.kind !== "person") {
+          return Promise.resolve(JSON.stringify({ status: "denied", message: "Owner only" }));
+        }
+        const person = principal.person;
+        return oneAtATime(person, () => openMainChat(person, ctx, store, runtime))
+          .then(result => JSON.stringify(result))
+          .catch(error => JSON.stringify({ status: "error", state: "open-failed", message: String((error as Error)?.message ?? error).slice(0, 300) }));
+      },
+      resolve: (args, ctx) => resolveMainChat(args.person, principal, ctx, store)
+        .then(result => JSON.stringify(result))
+        .catch(error => JSON.stringify({ status: "error", state: "resolve-failed", message: String((error as Error)?.message ?? error).slice(0, 300) })),
+    };
+  }, { admit: admitMainChat });
 
   async function openStore(root: string, person: string): Promise<MemoryStore> {
     return await openMemory(ownerDirectory(root, person), openNodeSqliteDatabase);

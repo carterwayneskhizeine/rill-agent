@@ -51,6 +51,16 @@ Search accepts up to four literal alternatives separated by `|`, matches paths, 
 
 A future CLI should reuse the same store operations and server checks rather than opening memory files or SQLite as a second writer. Roam's plugin HTTP and `ServerCommands` surfaces must still verify caller identity and capability; the POSIX control socket trusts processes of the same OS user and is not by itself personal authorization.
 
+## Fixed main chat
+
+The server stores one `main-chat` row per owner person in a Roam plugin table. The row holds the session ID, a creation generation, the expected name, a creation state and a one-time creation nonce. `open` serializes calls per person, so simultaneous opens from two clients create at most one session.
+
+- With no row, `open` checks the old `primary` preference once. A live private owner session named as the primary chat is adopted with its existing session ID, messages and name, and the old preference is cleared. An archived, deleted, shared or unreadable primary is cleared and not adopted; a new session named `Rill` is created. The main chat session is always named `Rill`.
+- An open with an existing usable row returns that session without creating another one. A creation interrupted after the workspace exists but before the name or state update resumes the pending row: it finds the session by its unique starting name or nonce, renames it to `Rill` when still starting and finalizes the row, or creates a new generation when no orphan exists.
+- When the stored session was renamed, archived or deleted, the next open creates a replacement with the next generation under the same entry, without reverting the owner's rename or resurrecting a deleted session. The replacement starts private under the same owner and continues using the same owner memory.
+- `resolve` returns `ok` with the session and generation only when the row is ready, the live session is a session with the expected name, and the caller is the owner or a server caller naming the owner. Otherwise it returns an explicit `none`, `pending`, `retired`, `invalid`, `denied` or `error` state instead of a wrong or stale session. Non-owner callers are denied.
+- The Web plugin shows a fixed **Main chat** entry above the ordinary session list, outside the list and archive controls. Opening it resolves and opens the session through Roam's public workspace navigation. Rename, archive and delete remain ordinary session actions; the old star control that wrote the `primary` preference is gone.
+
 ## Automatic learning and review
 
 There is one automatic-learning path in the current design. `GenerationTask.onRunEnd` schedules the background summary; explicit `memory_remember`, `memory_correct` and `memory_forget` tool calls write immediately through `recall.resolve`. There is no separate saved-policy gate, candidate approval queue, deterministic preference scorer or second reviewer model.
@@ -63,7 +73,7 @@ There is one automatic-learning path in the current design. `GenerationTask.onRu
 
 ### Sources and selection
 
-- Hermes uses an autonomous background agent fork with tools; Rill keeps a bounded model call that returns JSON and lets the server validate and commit every edit.
+- Hermes uses an autonomous background agent fork with tools; Rill keeps a bounded model call that returns JSON and lets the server validate and commit every edit. The fixed main chat reuses the same single private session idea while letting the server create, adopt and replace the session.
 - Letta Code keeps a portable memory filesystem and background reflection; Rill adopts the file-first core plus external topic layout and versioned edits while using existing Roam Durable conversations and no Git-managed memory store.
 - Pi Durable exposes `GenerationTask.onRunEnd` and custom `defineTask` tasks with `completeSimple` on the session's selected model; Rill uses these public interfaces and does not depend on an unexported search-index remote.
 - OpenClaw, Batty, Mira and Ultimate inform the tombstone, bounded batching, idle-window and batch-validation choices; Rill adds no vector database, graph database, embedding model, dreaming daemon or project memory curator.

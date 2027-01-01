@@ -1,13 +1,10 @@
-import { IconButton, Tooltip } from "@earendil-works/elanor-react";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { defineFacet, sessionOf, Translations } from "@earendil-works/pi-roam/v1";
 import { appView, ErrorLine, homePath, useAction, useHeld, useLinkHref, useLinks, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
-import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
-import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useMemo, useState } from "react";
-import { memory, primary } from "./contract.ts";
+import { mainChat, memory } from "./contract.ts";
 import { midi } from "./plugin.ts";
 import { logo } from "./logo.ts";
 
@@ -634,7 +631,7 @@ function FileGroup({ label, docs, selectedPath, onOpen }: {
   </div>;
 }
 
-const messages = midi.messages({ en: { memory: "Memory" } });
+const messages = midi.messages({ en: { memory: "Memory", mainChat: "Main chat" } });
 const MemoryApp = midi.app("memory");
 
 function MemoryIcon() {
@@ -646,20 +643,17 @@ function MemoryIcon() {
 }
 
 function Shortcut() {
-  const [session] = usePreference(primary);
   const links = useLinks();
   const linkHref = useLinkHref();
   const route = useRoute();
   const current = route.kind === "target" && route.target.kind === "workspace" ? sessionOf(route.target.workspace) : undefined;
-  const memoryTarget = current ?? session;
-  const memoryHref = memoryTarget
-    ? links.href({ kind: "workspace", workspace: memoryTarget }, { kind: "app", app: MemoryApp })
+  const memoryHref = current
+    ? links.href({ kind: "workspace", workspace: current }, { kind: "app", app: MemoryApp })
     : linkHref(homePath([], MemoryApp));
   return <>
     <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 8 }}>
       <img alt="" src={logo} width={24} height={24} />
       <strong>Midi Rill</strong>
-      {session && <a style={{ color: "inherit", marginLeft: "auto" }} href={links.href({ kind: "workspace", workspace: session })}>Main chat</a>}
     </div>
     <a href={memoryHref} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", margin: "0 2px 6px", borderRadius: 7, color: "inherit", textDecoration: "none" }}>
       <MemoryIcon />
@@ -668,40 +662,54 @@ function Shortcut() {
   </>;
 }
 
-function Choose({ where }: ComposerButtonProps) {
-  const [current, set] = usePreference(primary);
+function MainChatEntry() {
+  const hold = useHeld(mainChat, {}, []);
   const action = useAction();
-  const session = where.session;
-  if (!session) return null;
-  const selected = current === session;
-  const label = selected ? "Main chat" : "Set as main chat";
-  return <>
-    <Tooltip.Root>
-      <Tooltip.Trigger render={
-        <IconButton
-          aria-label={label}
-          aria-pressed={selected}
-          aria-disabled={selected || action.pending}
-          hierarchy="tertiary"
-          semantic={selected ? "information" : "neutral"}
-          onClick={() => {
-            if (!selected && !action.pending) action.run(ctx => set(session, ctx));
-          }}
-        />
-      }>
-        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
-          fill={selected ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
-          <path d="m12 2 3 6.4 7 1-5 5 .9 7-5.9-3.3-6 3.3 1-7-5-5 7-1Z" />
-        </svg>
-      </Tooltip.Trigger>
-      <Tooltip.Portal>
-        <Tooltip.Positioner side="top">
-          <Tooltip.Popup>{label}</Tooltip.Popup>
-        </Tooltip.Positioner>
-      </Tooltip.Portal>
-    </Tooltip.Root>
+  const links = useLinks();
+  const [hover, setHover] = useState(false);
+  const ready = hold.kind === "ready";
+  const label = action.pending ? "Opening main chat…" : "Open Rill main chat";
+  const openMain = () => {
+    if (!ready || action.pending) return;
+    action.run(async ctx => {
+      const data = JSON.parse(await hold.held.plain.open({}, ctx));
+      if (data.status !== "ok" || typeof data.session !== "string") {
+        throw Error(data.message || "Could not open the Rill main chat.");
+      }
+      links.open({ kind: "workspace", workspace: data.session });
+    });
+  };
+  return <div style={{ display: "grid", gap: 4 }}>
+    <button
+      type="button"
+      data-rill-main-chat=""
+      aria-label={label}
+      disabled={!ready || action.pending}
+      onClick={openMain}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "6px 10px", boxSizing: "border-box",
+        border: "1px solid var(--semantic-color-border-secondary, rgba(127,127,127,0.28))",
+        borderRadius: 8,
+        background: hover && ready && !action.pending
+          ? "var(--semantic-color-background-fill-ghost-neutral-hover, rgba(127,127,127,0.12))"
+          : "var(--semantic-color-background-fill-ghost-neutral, transparent)",
+        color: "var(--semantic-color-text-primary, inherit)",
+        cursor: ready && !action.pending ? "pointer" : "default",
+        textAlign: "left", font: "inherit",
+      }}
+    >
+      <img alt="" src={logo} width={20} height={20} />
+      <span style={{ display: "grid", minWidth: 0, textAlign: "left" }}>
+        <span style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Rill</span>
+        <span style={{ fontSize: 11, color: "var(--semantic-color-text-secondary, inherit)", opacity: 0.8 }}>
+          {action.pending ? "Opening…" : "Main chat"}
+        </span>
+      </span>
+    </button>
     <ErrorLine text={action.error} />
-  </>;
+  </div>;
 }
 
 export default defineFacet((_host, self) => {
@@ -715,6 +723,6 @@ export default defineFacet((_host, self) => {
   self.contribute(Translations, messages.translations);
   self.contribute(CodingRailSections, [
     { slot: "header", order: 1, part: midi.id("shortcut"), component: Shortcut },
+    { slot: "body", order: 5, title: messages.message("mainChat"), part: midi.id("main-chat"), component: MainChatEntry },
   ]);
-  composerPart(self, { slot: "controls", part: midi.id("choose"), component: Choose });
 });
