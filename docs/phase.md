@@ -163,6 +163,8 @@ The [coordination checks](evaluation.md#workline-checks) cover bounded parallel 
 
 ## Phase 4 · Personal memory and learning
 
+Step 2g is in progress. The [port design](reference/letta-code/port.md) separates prompt compilation, background learning, recall and procedure maintenance.
+
 Rill's distinctive work is understanding its owner through ordinary use and taking responsibility for useful work. The owner talks to one personal assistant in Midi Rill; long work may use independent sessions without requiring the owner to operate a coordination screen. [OpenAI Dot](reference/openai/README.md#dot-a-personal-assistant-that-follows-up) is the product reference. Roam remains the runtime. Other systems provide evidence for particular assistant behaviors, not a reason to add another runtime or copy an entire memory system.
 
 | Reference | What to study for Phase 4 |

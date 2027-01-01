@@ -1,5 +1,6 @@
 # Letta Code
 
+See the [personal learning port](port.md) for the newer source and npm comparison.
 [Public repository](https://github.com/letta-ai/letta-code). Letta Code is a TypeScript agent harness for persistent agents. It runs as a terminal interface, a headless command, a WebSocket app server, and through messaging channels. An agent keeps memory and skills across conversations, can edit that memory and its own harness configuration, and can launch subagents, schedules, and other agent processes.
 
 This note was read from the local checkout at `/root/Code/letta-code` on 2026-12-28 at commit [`848d10a22efb17e52b270106920a8920bb6bca11`](https://github.com/letta-ai/letta-code/commit/848d10a22efb17e52b270106920a8920bb6bca11). The package is `@letta-ai/letta-code` version `0.34.126` under Apache-2.0. The checkout was on `main` with no local changes. The investigation was static: no install, test, build, model request, service, private memory, or credential was used, and neither this checkout nor Rill's product files were changed. File paths and line numbers below refer to that fixed commit; links in the [source map](#9-official-material-source-map-and-research-limits) point to the same commit.
