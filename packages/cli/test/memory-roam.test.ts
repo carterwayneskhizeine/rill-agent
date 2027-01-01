@@ -136,6 +136,18 @@ export default defineFacet((_host, self) => {
 
 const skip = roamRoot() ? false : "Pi Roam is not installed; run the Roam memory checks where Midi Rill's installer is available";
 
+function stage(f: any, edits: any[]) {
+  return f.fauxAssistantMessage(edits.map(edit => f.fauxToolCall("stage_memory", edit)), { stopReason: "toolUse" });
+}
+
+function commitDraft(f: any) {
+  return (request: any) => {
+    const results = toolResults(request.messages);
+    assert.ok(results.some(row => row.tool === "stage_memory" && !row.isError));
+    return f.fauxAssistantMessage([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" });
+  };
+}
+
 function reflectionPrompt(request: any) {
   const messages = request?.messages ?? [];
   const user = [...messages].reverse().find((message: any) => message.role === "user");
@@ -151,17 +163,16 @@ test("two new private chats need no setup: background learning saves memory and 
     message([text("Hello. I will remember that.")], { stopReason: "stop" }),
     (request: any) => {
       requests.push(request);
+      assert.deepEqual(request.messages[0].toolsAdded.map((t: any) => t.name), ["read_memory", "stage_memory", "commit_memory"]);
       const prompt = reflectionPrompt(request);
       assert.match(JSON.stringify(prompt.newConversation), /Chengdu/);
       assert.match(JSON.stringify(prompt.newConversation), /concise replies/);
       assert.match(String(request.messages[0]?.content ?? ""), /edits/);
-      return message([text(JSON.stringify({
-        edits: [
+      return stage(f, [
           { op: "put", path: "human.md", title: "Profile", description: "Owner profile", content: "Lives in Chengdu.", links: ["preferences/replies.md"], summary: "Recorded location", evidence: "I live in Chengdu" },
           { op: "put", path: "preferences/replies.md", title: "Reply style", description: "How the owner likes answers", content: "Prefers concise replies.", summary: "Recorded reply preference", evidence: "I prefer concise replies" },
-        ],
-      }))], { stopReason: "stop" });
-    },
+        ]);
+    }, commitDraft(f)
   ]);
   const first = await h.ask("I live in Chengdu and I prefer concise replies.", f.context);
   assert.equal(first.status, "done");
@@ -294,13 +305,12 @@ test("pausing blocks memory and other tools, and resuming summarizes the old bac
   let promptSeen: any;
   h.respond([(request: any) => {
     promptSeen = reflectionPrompt(request);
-    return message([text(JSON.stringify({
-      edits: [
+    return stage(f, [
         { op: "put", path: "possessions/bicycle.md", title: "Bicycle", description: "Bicycle storage", content: "Keeps the bicycle in the garden shed.", summary: "Bicycle", evidence: "I keep my bicycle in the garden shed" },
         { op: "put", path: "people/sister.md", title: "Sister", description: "Sister location", content: "Sister lives in Kunming near the lake.", summary: "Sister", evidence: "My sister lives in Kunming near the lake" },
-      ],
-    }))], { stopReason: "stop" });
-  }]);
+      ]);
+  }, commitDraft(f)
+  ]);
   const wake = await h.host.root(async (ctx: any) =>
     (await ctx.get(f.memoryWorker, { session: h.session })).catchUp({ person: f.by.person }, ctx),
     f.context, { principal: { kind: "server" } as any });
@@ -357,10 +367,8 @@ test("a failed model call leaves the batch pending and a retry succeeds without 
     () => { calls++; return message([text("")], { stopReason: "error", errorMessage: "provider unavailable" }); },
     () => {
       calls++;
-      return message([text(JSON.stringify({
-        edits: [{ op: "put", path: "preferences/tea.md", title: "Tea", description: "Tea preference", content: "Prefers jasmine tea in the afternoon.", summary: "Tea", evidence: "I prefer jasmine tea in the afternoon" }],
-      }))], { stopReason: "stop" });
-    },
+      return stage(f, [{ op: "put", path: "preferences/tea.md", title: "Tea", description: "Tea preference", content: "Prefers jasmine tea in the afternoon.", summary: "Tea", evidence: "I prefer jasmine tea in the afternoon" }]);
+    }, commitDraft(f)
   ]);
   assert.equal((await h.ask("I prefer jasmine tea in the afternoon.", f.context)).status, "done");
   const files = await waitFor(async () => {
@@ -421,9 +429,7 @@ test("live source verification confirms a quote belongs to the owner's private c
   const { harness: h, fauxAssistantMessage: message, fauxText: text } = f;
   h.respond([
     message([text("Noted.")], { stopReason: "stop" }),
-    message([text(JSON.stringify({
-      edits: [{ op: "put", path: "human.md", content: "Lives in Chengdu.", summary: "City", evidence: "I live in Chengdu" }],
-    }))], { stopReason: "stop" }),
+    stage(f, [{ op: "put", path: "human.md", content: "Lives in Chengdu.", summary: "City", evidence: "I live in Chengdu" }]), commitDraft(f)
   ]);
   await h.ask("I live in Chengdu and work on Rill.", f.context);
   await waitFor(async () => (await f.manage({ action: "files" })).docs.some((doc: any) => doc.path === "human.md" && doc.version > 1));
@@ -454,9 +460,7 @@ test("a worker restart during reflection keeps the batch and finishes it after r
       });
       return message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" });
     },
-    () => message([text(JSON.stringify({
-      edits: [{ op: "put", path: "travel/chengdu.md", title: "Chengdu trip", description: "Chengdu travel plan", content: "Plans a Chengdu trip in April.", summary: "Trip plan", evidence: "I plan a Chengdu trip in April" }],
-    }))], { stopReason: "stop" }),
+    () => stage(f, [{ op: "put", path: "travel/chengdu.md", title: "Chengdu trip", description: "Chengdu travel plan", content: "Plans a Chengdu trip in April.", summary: "Trip plan", evidence: "I plan a Chengdu trip in April" }]), commitDraft(f)
   ]);
   await h.ask("I plan a Chengdu trip in April.", f.context);
   await waitFor(async () => {
@@ -499,13 +503,11 @@ test("a new owner message cancels active reflection and the next batch includes 
     message([text("Good to know.")], { stopReason: "stop" }),
     (request: any) => {
       promptSeen = reflectionPrompt(request);
-      return message([text(JSON.stringify({
-        edits: [
+      return stage(f, [
           { op: "put", path: "human.md", title: "Profile", description: "Home city", content: "Lives in Dali.", summary: "Home", evidence: "I live in Dali" },
           { op: "put", path: "preferences/food.md", title: "Food", description: "Favorite food", content: "Favorite food is noodles.", summary: "Food", evidence: "My favorite food is noodles" },
-        ],
-      }))], { stopReason: "stop" });
-    },
+        ]);
+    }, commitDraft(f)
   ]);
   assert.equal((await h.ask("I live in Dali.", f.context)).status, "done");
   await waitFor(async () => firstStarted);
