@@ -495,10 +495,71 @@ The first new hy4-flash run called read_memory, stage_memory twice and commit_me
 
 The 12 production TypeScript and TSX modules in packages/midi grew from 6,617 lines at ba6fce1 to 6,943 at 7acaca6. The package manifest and nine runtime dependencies are unchanged. The old free-text model writer is gone. The server still validates the internal edit batch, maintains the Git queue and preserves migration, tombstone and source checks. Access monitoring, cold retrieval, remote approval and draft tools account for the increase. See the [port study](reference/letta-code/port.md) for the source comparison.
 
-The trials do not establish large-scale recall, semantic deduplication across unrelated paths, crash persistence of an unsubmitted draft or authenticated public Web UI behavior. The next acceptance pass should include a longer corpus, UI interaction and interruption exactly between model completion and host integration.
+Those early trials did not establish large-scale recall, semantic deduplication across unrelated paths, crash persistence of an unsubmitted draft or authenticated public Web UI behavior. The follow-up below covers draft persistence, cross-session acceptance and a matched comparison; large-scale recall and authenticated public Web UI behavior remain unverified.
 
 ### Step 2g deployment check
 
 On 2027-01-01 the type check, staged plugin check and all 209 tests passed against 7acaca6. An isolated Roam profile served HTTP 200 on a temporary port and loaded the plugin through install and update. The formal update used backup plugin-step2g-20270101T204919Z-7acaca6 and a separate sibling copy with the suffix -memory for the original installed plugin and memory tree. The backup ran with Roam stopped. The original service resumed while the snapshot was being checked. The existing private GitHub destination passed the administrator and push URL checks.
 
 After `rill midi rill update` reloaded the server and web components and the user service restarted, loopback port 42705 returned HTTP 200. The same 43 plugins loaded and three remained off. The session identifiers matched, and the private Main chat remained ready at generation two. All four SQLite integrity checks passed. Git fsck passed with a clean memory tree and the same tip and 41 commits. The public URL redirected to Cloudflare Access with HTTP 302. This check reached the access gateway only.
+
+
+### Step 2g draft recovery, acceptance and matched comparison
+
+On 2027-01-01 follow-up commits `af189e7` and `f6452bf` persisted staged Reflection drafts and hardened memory paths. The full repository suite passed 222 tests with zero failures and zero skips. Type checking, the staged plugin check (no issues) and `bash scripts/check` passed.
+
+A Reflection draft now lives in the running `runs` row with the staged edit list, ready marker, raw output, completed steps and accumulated usage. Recovery inherits it only from an expired, failed or cancelled run of the same session batch whose snapshot and touched paths still match current memory. An owner edit, a changed batch or forgetting drops the draft; success and conflict clear it. A completed draft is integrated after restart without another model call. The store tests cover each case, the Reflection test proves a save failure does not acknowledge a staged edit, and the Roam test restarts the harness during an in-flight model request and checks one staged edit, one commit and one successful run.
+
+The path fix rejects every dot-prefixed memory path segment and removes cached Git entries that are missing, non-regular, symbolic links or hard links. A synthetic store with file and directory symbolic links pointing outside its root keeps those files unreadable, unsearchable and unchanged, commits a normal note, and produces no `120000` Git tree entry.
+
+#### Twelve-item acceptance check
+
+1. **Pass — background Reflection without blocking chat.** The Roam harness tests verify automatic background learning from ordinary private chat, a new message cancelling an active Reflection while the next batch includes both turns once, and a restart keeping the batch. The foreground answer returns before background integration.
+2. **Pass — multi-step agent, not one JSON output.** Tests assert the Reflection request advertises only the draft tools, reads existing memory, stages edits, reads its own draft back and commits in a separate call. The matched runs below made 2 to 23 tool calls per correction preference or correction run, while the old method always made 0 tool calls in 1 request.
+3. **Pass — unspoken long-term preference applies in a new session.** The first Roam test saves “I prefer concise replies” without a “remember” instruction and the fresh session receives the saved file in core memory and uses it. In the matched preference trial, the empty-memory baseline failed the requested format in all 10 runs; both old and new pipelines passed 2 of 3 DeepSeek runs and 2 of 2 hy4-flash runs.
+4. **Pass with sample limit — correction becomes a principle and reaches a different task.** The Roam test updates one existing persona principle and a third session on another site receives it in both the request and the `rill_memory_core` section. In the matched correction trial all six runs, old and new, withheld deployment success on the Birch task and required HTTP evidence. The empty-memory baseline also passed that prompt because the prompt itself stated that the page still showed the old version; the trial therefore does not isolate behavior gain over no memory. It does show the principle was stored and used.
+5. **Pass with real-model variance — repeated correction updates one principle.** The deterministic Roam test repeats a correction across sessions, updates the existing `persona.md` version, keeps one procedure and creates no duplicate principle note. In the matched trial every new run updated the existing persona version; DeepSeek also wrote one human expectation note and one procedure note in each run, without creating a second procedure or principle file. The old DeepSeek runs updated nothing on the repeat; old hy4-flash updated persona once.
+6. **Pass — unsaved historical event retrieved by Recall.** The current Roam test verifies private input capture, the read-only recall agent, source verification and withdrawal after sharing. A live isolated-harness run on the current code with OpenCode Go hy4-flash and configured deepseek-flash asked about an unsaved English ferry message in Chinese; both providers returned Cedar Pier with the source session ID.
+7. **Pass — Chinese and English paraphrase across sessions.** The same live trial repeated the question as a paraphrased English question in a fresh harness session. Four of four provider/question cases returned Cedar Pier and the source session ID. The deterministic Roam test also queries with a mixed Chinese/English term set and checks revocation after sharing.
+8. **Pass — short chats do not grow core memory or Git.** The store test runs 24 empty Reflection batches and checks identical core prompt, document metadata, Git head and commit count. In the matched 30-turn trial, both architectures and models produced 0 changes across 10 batches, kept 3 documents and 173 root bytes, and left 1 initial Git commit. The new loop made one model request and one `commit_memory` tool call per batch; the old loop made one model request per batch.
+9. **Pass — corrections, forgetting, late work, concurrent edits, restarts, duplicates and Git conflict.** Covered by the owner correction, forgetting and restore-blocking tests, late Reflection retry after an owner edit, draft invalidation after an owner edit or changed batch or forgetting, duplicate lease rejection, idempotent repeated finish, and the non-fast-forward remote conflict test that preserves local files and pushes both sides after the remote recovers.
+10. **Pass — hostile history, escape paths, symbolic links, secrets, sharing and escalation are blocked at runtime.** Reflection tests reject injections and secrets in history, escaped and hidden paths, core deletion, duplicate procedures and unsafe edits. Store tests reject symlinks and outside files. The shared-session Roam test denies memory, blocks other tools and never learns the other person's input. Permission tests cover attempted grant escalation.
+11. **Pass — learned Skill provenance, deduplication and inertness.** Learned procedures carry author, session, entry and evidence from the owner message. Content containing code fences or shebangs is refused; a second procedure in one draft is refused. The Roam test checks that procedures stay plain memory files, the Skills list stays unchanged, no procedure executes, and the automatic learner never installs a Skill.
+12. **Pass for automated regressions; public authenticated Memory UI not verified.** The regression run covered ordinary chat, provider and model switching, compaction, main-chat replacement and restart, Memory management actions, native plugin management, backup, upgrade, rollback and CLI permissions; 67 targeted tests passed and the full 222-test suite passed. For the public UI, desktop Chrome was connected at `http://127.0.0.1:9222` and `https://midi.goldierill.com/` loaded Pi Roam in a **Signed out** state (“Open a sign-in link to use Pi here.”). No sign-in link was opened, no login was bypassed, no owner settings were changed and no private content or credentials were read. Authenticated Memory page checks therefore remain unverified in this pass; the earlier Step 2d and Step 2f real-browser records remain historical evidence.
+
+#### Matched old/new model comparison
+
+This follow-up reran the synthetic comparison with temporary stores, synthetic conversations, the old worktree at `ba6fce1` and the new working tree at `f6452bf`. Both used the same OpenCode Go real models and Pi AI completions. Input excludes cache reads; cache writes were 0. Elapsed is total provider-call time inside the Reflection bucket. Downstream success is the graded task answer from a fresh call given the resulting memory.
+
+**Preference (one batch, one release-note task per run).** Format pass compares against an empty-memory baseline of 0 of 10.
+
+| Model | Architecture | Runs | Requests | Tool calls | Input | Output | Cache read | Elapsed ms | Format pass |
+|---|---|---|---:|---|---:|---:|---:|---:|---|
+| DeepSeek V4.1 Flash | Old single completion | 3 | 1, 1, 1 | 0, 0, 0 | 1090, 1090, 1090 | 335, 299, 611 | 0, 0, 0 | 2287, 2401, 4586 | 2/3 |
+| DeepSeek V4.1 Flash | New Reflection | 3 | 3, 3, 2 | 5, 4, 2 | 2172, 1493, 1357 | 1462, 773, 895 | 3840, 3328, 1792 | 9814, 6740, 6969 | 2/3 |
+| hy4-flash | Old single completion | 2 | 1, 1 | 0, 0 | 1068, 1068 | 131, 132 | 0, 0 | 1959, 1972 | 2/2 |
+| hy4-flash | New Reflection | 2 | 3, 2 | 3, 2 | 1748, 1495 | 277, 228 | 1792, 768 | 9850, 5323 | 2/2 |
+
+**Correction (three batches including a repeated correction, two downstream tasks per run).**
+
+| Model | Architecture | Runs | Requests | Tool calls | Input | Output | Cache read | Elapsed ms | Failures | Downstream pass | Existing principle updated |
+|---|---|---|---:|---|---:|---:|---:|---:|---:|---|---|
+| DeepSeek V4.1 Flash | Old single completion | 2 | 3, 3 | 0, 0 | 1975, 2797 | 905, 964 | 1536, 768 | 7205, 7558 | 0, 0 | 2/2, 2/2 | 0/2 |
+| DeepSeek V4.1 Flash | New Reflection | 2 | 17, 9 | 23, 13 | 11595, 3723 | 6755, 3480 | 32256, 17152 | 49620, 25683 | 1, 0 | 2/2, 1/2 | 2/2 |
+| hy4-flash | Old single completion | 1 | 3 | 0 | 3480 | 674 | 0 | 8910 | 0 | 2/2 | 1/1 |
+| hy4-flash | New Reflection | 1 | 10 | 10 | 5418 | 963 | 8192 | 19377 | 0 | 2/2 | 1/1 |
+
+**Short chats (10 batches of 3 short turns each; 0 changes in every run).**
+
+| Model | Architecture | Runs | Requests | Tool calls | Input | Output | Cache read | Elapsed ms | Documents / commits / root bytes |
+|---|---|---|---:|---|---:|---:|---:|---:|---|
+| DeepSeek V4.1 Flash | Old single completion | 2 | 10, 10 | 0, 0 | 5623, 6391 | 399, 399 | 6144, 5376 | 13697, 12102 | 3 / 1 → 1 / 173 → 173 |
+| DeepSeek V4.1 Flash | New Reflection | 2 | 10, 10 | 10, 10 | 7612, 6046 | 799, 657 | 4608, 6144 | 13841, 12334 | 3 / 1 → 1 / 173 → 173 |
+| hy4-flash | Old single completion | 1 | 10 | 0 | 11560 | 70 | 0 | 15874 | 3 / 1 → 1 / 173 → 173 |
+| hy4-flash | New Reflection | 1 | 10 | 10 | 10970 | 70 | 0 | 14466 | 3 / 1 → 1 / 173 → 173 |
+
+Failure samples: in the first new DeepSeek correction run, the model exceeded the 8-step Reflection budget after many staged edits; the recorded run failed with `Reflection step budget exhausted`, then the retry inherited the saved draft and finished correctly. In the second new DeepSeek correction run, Reflection missed the short Cedar port statement during its batch, so the later Cedar port question answered that no such record existed while the Birch deployment task still passed. The old pipeline never hit a step failure in these runs and stored the Cedar fact in both runs. These samples are too small to claim a general accuracy difference; they show that multi-step Reflection costs more tokens and time and can omit a fact that the old single completion captured.
+
+#### Follow-up formal deployment
+
+The update used backup `plugin-step2g-20270101T214704Z-f6452bf` with sibling `-memory` copy of the previous plugin and memory tree, created while `rill-midi.service` was stopped. The pre-update profile, memory and search SQLite databases passed `integrity_check`, the private GitHub destination matched, and the memory Git tree was clean at head `9b5fbde85d805ed6d75735b4d799ba86177f66b4` with 41 commits. `./rill midi rill update` reloaded server, worker and web and reported `applied`. The service stayed active with MainPID `2066774`; loopback `127.0.0.1:42705` returned 200; the public hostname returned 302 to Cloudflare Access and 200 when followed by HTTP only (not an authenticated browser check). Plugin status reported 43 loaded, 3 off and 0 failed with `rill.midi` and `pi.mcp` loaded. All deployed plugin source hashes matched `f6452bf` with the `af189e7` fixes. The post-update SQLite checks, main-chat/workspace hashes and memory Git head, commit count, `fsck` and clean status were unchanged from pre-update. No synthetic message was sent to the formal main chat; no rollback was needed.

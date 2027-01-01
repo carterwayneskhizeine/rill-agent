@@ -55,3 +55,5 @@ Use these headings; omit a field only when it does not apply.
 | [027](027-memory-reflection-context.md) | A preference was reversed, a temporary qualification was missed and a missing model delayed another chat | Midi memory | Covered by scripted Roam and store checks |
 | [028](028-memory-merge-quote-context.md) | A valid multi-sentence memory merge quote was rejected by unrelated trailing text | Midi memory | Fixed and covered by store and live Web checks |
 | [029](029-memory-agent-tools-and-cold-recall.md) | Scripted tool calls hid missing declarations and cold Recall missed evidence | Midi memory | Provider and stopped-worker checks |
+| [030](030-memory-draft-interruption.md) | An interrupted Reflection run lost its staged draft | Midi memory | Resolved for the reproduced cases |
+| [031](031-memory-hidden-path-and-symlink.md) | Memory Git could stage a symbolic link and hidden paths escaped normalization | Midi memory | Resolved for the reproduced cases |
