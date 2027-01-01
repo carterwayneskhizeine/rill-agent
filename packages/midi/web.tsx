@@ -3,7 +3,12 @@ import { defineFacet, sessionOf, Translations } from "@earendil-works/pi-roam/v1
 import { appView, ErrorLine, homePath, useAction, useHeld, useLinkHref, useLinks, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import {
+  clampNodeToGroup, clientToViewBox, clientToWorld, computeGraph, createGraphMotion, displayGroupBoxes, DOUBLE_CLICK_ZOOM,
+  entranceStyle, fitView, LABEL_MIN_SCALE, layoutGraph, panByClientDelta, pinchView, stepGraphMotion, VIEW_BOX, VIEW_CENTER,
+  viewTransformString, wheelZoomFactor, zoomAt, type GraphMotion, type Point, type PositionedNode, type ViewTransform,
+} from "./graph.ts";
 import { mainChat, memory } from "./contract.ts";
 import { midi } from "./plugin.ts";
 import { logo } from "./logo.ts";
@@ -176,215 +181,328 @@ function Heatmap({ changes, weeks = 26 }: { changes: Change[]; weeks?: number })
   </div>;
 }
 
-type GraphNode = {
-  id: string; kind: "core" | "external" | "skill"; label: string; path?: string;
-  description: string; chars: number; group: string; x: number; y: number; r: number;
-};
-function computeGraph(docs: DocMeta[], skills: Skill[]) {
-  const raw: Omit<GraphNode, "x" | "y">[] = [];
-  for (const doc of docs) {
-    const chars = doc.size ?? 0;
-    raw.push({
-      id: doc.path, kind: doc.core ? "core" : "external", label: isRoot(doc.path) ? fileName(doc.path) : fileName(doc.path),
-      path: doc.path, description: doc.description || doc.path, chars,
-      group: doc.core ? "Core" : (dirName(doc.path) || "External"),
-      r: Math.max(8, Math.min(17, 8 + Math.sqrt(Math.max(0, chars)) / 8)),
-    });
-  }
-  for (const skill of skills) {
-    raw.push({ id: skill.id, kind: "skill", label: skill.name, description: skill.description || `Skill (${skill.source})`, chars: 0, group: "Skills", r: 8 });
-  }
-  const groups = [...new Set(raw.map(node => node.group))].sort((a, b) => a.localeCompare(b));
-  const nodes: GraphNode[] = raw.map((node, index) => {
-    const groupIndex = groups.indexOf(node.group);
-    const centreAngle = (groupIndex / Math.max(1, groups.length)) * Math.PI * 2 - Math.PI / 2;
-    const centre = groups.length <= 1 ? { x: 460, y: 280 } : { x: 460 + Math.cos(centreAngle) * 210, y: 280 + Math.sin(centreAngle) * 165 };
-    const members = raw.filter(item => item.group === node.group);
-    const memberIndex = members.indexOf(node);
-    const angle = (memberIndex / Math.max(1, members.length)) * Math.PI * 2;
-    const radius = members.length === 1 ? 0 : Math.min(85, 26 + members.length * 4);
-    return { ...node, x: centre.x + Math.cos(angle) * radius + ((index % 3) - 1) * 4, y: centre.y + Math.sin(angle) * radius };
-  });
-  const indexById = new Map(nodes.map((node, index) => [node.id, index]));
-  const edges: { source: number; target: number }[] = [];
-  const seen = new Set<string>();
-  for (const doc of docs) {
-    const from = indexById.get(doc.path);
-    if (from === undefined) continue;
-    for (const target of doc.links ?? []) {
-      const to = indexById.get(target);
-      if (to === undefined || to === from) continue;
-      const key = from < to ? `${from}:${to}` : `${to}:${from}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      edges.push({ source: from, target: to });
-    }
-  }
-  return { nodes, edges, groups };
-}
-function layoutPositions(nodes: GraphNode[], edges: { source: number; target: number }[]) {
-  const count = Math.min(nodes.length, 120);
-  const list = nodes.slice(0, count);
-  const groupCentre = new Map<string, { x: number; y: number; n: number }>();
-  for (const node of list) {
-    const value = groupCentre.get(node.group) ?? { x: 0, y: 0, n: 0 };
-    value.x += node.x; value.y += node.y; value.n++;
-    groupCentre.set(node.group, value);
-  }
-  for (const value of groupCentre.values()) { value.x /= value.n; value.y /= value.n; }
-  for (let iteration = 0; iteration < 110; iteration++) {
-    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-      const a = list[i]!, b = list[j]!;
-      let dx = b.x - a.x, dy = b.y - a.y;
-      let dist = Math.hypot(dx, dy) || 0.01;
-      const min = a.r + b.r + 26;
-      if (dist < 130) {
-        const push = (130 - dist) * 0.012;
-        dx /= dist; dy /= dist;
-        a.x -= dx * push; a.y -= dy * push; b.x += dx * push; b.y += dy * push;
-        if (dist < min) { const extra = (min - dist) * 0.22; a.x -= dx * extra; a.y -= dy * extra; b.x += dx * extra; b.y += dy * extra; }
-      }
-    }
-    for (const edge of edges) {
-      if (edge.source >= list.length || edge.target >= list.length) continue;
-      const a = list[edge.source]!, b = list[edge.target]!;
-      let dx = b.x - a.x, dy = b.y - a.y;
-      const dist = Math.hypot(dx, dy) || 0.01;
-      if (dist > 115) { const pull = (dist - 115) * 0.018; dx /= dist; dy /= dist; a.x += dx * pull; a.y += dy * pull; b.x -= dx * pull; b.y -= dy * pull; }
-    }
-    for (const node of list) {
-      const centre = groupCentre.get(node.group)!;
-      node.x += (centre.x - node.x) * 0.025;
-      node.y += (centre.y - node.y) * 0.025;
-      node.x += (460 - node.x) * 0.004;
-      node.y += (280 - node.y) * 0.004;
-      node.x = Math.max(70, Math.min(850, node.x));
-      node.y = Math.max(60, Math.min(500, node.y));
-    }
-  }
-  return list;
+type PointerInteraction =
+  | { kind: "pan"; pointerId: number; startClientX: number; startClientY: number; origin: ViewTransform; moved: boolean }
+  | { kind: "node"; pointerId: number; nodeId: string; startClientX: number; startClientY: number; moved: boolean }
+  | { kind: "pinch"; pointerIds: [number, number]; startDistance: number; startMid: Point; startView: ViewTransform };
+
+function prefersReducedMotionNow() {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function GraphView({ docs, skills, selectedPath, onSelect }: {
   docs: DocMeta[]; skills: Skill[]; selectedPath: string | null; onSelect: (path: string) => void;
 }) {
-  const graph = useMemo(() => computeGraph(docs, skills), [docs, skills]);
-  const [positions, setPositions] = useState<GraphNode[]>([]);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const graphSignature = JSON.stringify([
+    docs.map(doc => [doc.path, doc.core ? 1 : 0, doc.size ?? 0, doc.description ?? "", doc.links ?? []]),
+    skills.map(skill => [skill.id, skill.name, skill.description ?? "", skill.source ?? ""]),
+  ]);
+  const graph = useMemo(() => computeGraph(docs, skills), [graphSignature]);
+  const layout = useMemo(() => layoutGraph(graph), [graph]);
+  const [reduceMotion, setReduceMotion] = useState(prefersReducedMotionNow);
+  const [nodes, setNodes] = useState<PositionedNode[]>(() => createGraphMotion(layout, { reducedMotion: prefersReducedMotionNow() }).nodes);
+  const [view, setView] = useState<ViewTransform>(() => fitView(layout.bounds));
   const [hovered, setHovered] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<{ kind: "node" | "pan"; id?: string; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
+  const [entered, setEntered] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const dragRef = useRef(dragging);
-  dragRef.current = dragging;
-  useEffect(() => { setPositions(layoutPositions(graph.nodes, graph.edges)); }, [graph]);
-  const nodes = positions.length ? positions : layoutPositions(graph.nodes, graph.edges);
-  const indexById = new Map(nodes.map((node, index) => [node.id, index]));
+  const motionRef = useRef<GraphMotion | null>(null);
+  const initializedRef = useRef(false);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const pointersRef = useRef(new Map<number, Point>());
+  const interactionRef = useRef<PointerInteraction | null>(null);
+  const groupByKey = useMemo(() => new Map(layout.groups.map(group => [group.key, group])), [layout.groups]);
+  const groupByKeyRef = useRef(groupByKey);
+  groupByKeyRef.current = groupByKey;
+  const boundsSignature = `${Math.round(layout.bounds.minX)}:${Math.round(layout.bounds.minY)}:${Math.round(layout.bounds.maxX)}:${Math.round(layout.bounds.maxY)}`;
+  const viewSignatureRef = useRef(boundsSignature);
+
+  useEffect(() => {
+    const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!media) return;
+    const update = () => setReduceMotion(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (viewSignatureRef.current === boundsSignature) return;
+    viewSignatureRef.current = boundsSignature;
+    setView(fitView(layout.bounds));
+  }, [boundsSignature, layout.bounds]);
+
+  useLayoutEffect(() => {
+    const previous = new Map(nodesRef.current.map(node => [node.id, { x: node.x, y: node.y }]));
+    const motion = createGraphMotion(layout, {
+      reducedMotion: reduceMotion,
+      previous: initializedRef.current ? previous : undefined,
+    });
+    motionRef.current = motion;
+    setNodes(motion.nodes);
+    const first = !initializedRef.current;
+    initializedRef.current = true;
+    let cancelled = false;
+    let frame = 0;
+    let enterFrame1 = 0;
+    let enterFrame2 = 0;
+    if (reduceMotion) {
+      setEntered(true);
+    } else if (first) {
+      setEntered(false);
+      enterFrame1 = window.requestAnimationFrame(() => {
+        enterFrame2 = window.requestAnimationFrame(() => {
+          if (!cancelled) setEntered(true);
+        });
+      });
+    }
+    const tick = () => {
+      if (cancelled) return;
+      const current = motionRef.current;
+      if (!current || !current.active) return;
+      const next = stepGraphMotion(current);
+      motionRef.current = next;
+      setNodes(next.nodes);
+      if (next.active) frame = window.requestAnimationFrame(tick);
+    };
+    if (motion.active && !reduceMotion) frame = window.requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(enterFrame1);
+      window.cancelAnimationFrame(enterFrame2);
+    };
+  }, [layout, reduceMotion]);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (event: globalThis.WheelEvent) => {
+      event.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      const anchor = clientToViewBox(event.clientX, event.clientY, rect);
+      const factor = wheelZoomFactor(event.deltaY, event.deltaMode, event.ctrlKey);
+      setView(current => zoomAt(current, anchor, factor));
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, [layout]);
+
+  const stopMotion = () => {
+    if (motionRef.current?.active) motionRef.current = { ...motionRef.current, active: false };
+  };
+  const resetView = () => {
+    const settled = createGraphMotion(layout, { reducedMotion: true });
+    motionRef.current = settled;
+    setNodes(settled.nodes);
+    setView(fitView(layout.bounds));
+    setEntered(true);
+  };
+  const zoomAround = (factor: number, anchor: Point = VIEW_CENTER) => setView(current => zoomAt(current, anchor, factor));
+  const pointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointersRef.current.size === 2) {
+      const pairs = [...pointersRef.current.entries()];
+      const rect = event.currentTarget.getBoundingClientRect();
+      const first = clientToViewBox(pairs[0]![1].x, pairs[0]![1].y, rect);
+      const second = clientToViewBox(pairs[1]![1].x, pairs[1]![1].y, rect);
+      interactionRef.current = {
+        kind: "pinch",
+        pointerIds: [pairs[0]![0], pairs[1]![0]],
+        startDistance: Math.max(1, Math.hypot(second.x - first.x, second.y - first.y)),
+        startMid: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
+        startView: viewRef.current,
+      };
+      setDragging(true);
+      setHovered(null);
+      return;
+    }
+    if (pointersRef.current.size > 2) return;
+    const element = event.target as Element | null;
+    const nodeId = element?.closest?.("[data-graph-node]")?.getAttribute("data-node-id") ?? null;
+    if (nodeId && nodesRef.current.some(node => node.id === nodeId)) {
+      interactionRef.current = {
+        kind: "node",
+        pointerId: event.pointerId,
+        nodeId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        moved: false,
+      };
+      stopMotion();
+      setDragging(true);
+      return;
+    }
+    interactionRef.current = {
+      kind: "pan",
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      origin: viewRef.current,
+      moved: false,
+    };
+    setDragging(true);
+  };
+  const pointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (!pointersRef.current.has(event.pointerId)) return;
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const current = interactionRef.current;
+    const svg = svgRef.current;
+    if (!current || !svg) return;
+    const rect = svg.getBoundingClientRect();
+    if (current.kind === "pinch") {
+      const first = pointersRef.current.get(current.pointerIds[0]);
+      const second = pointersRef.current.get(current.pointerIds[1]);
+      if (!first || !second) return;
+      const a = clientToViewBox(first.x, first.y, rect);
+      const b = clientToViewBox(second.x, second.y, rect);
+      const distance = Math.max(0.01, Math.hypot(b.x - a.x, b.y - a.y));
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      setView(pinchView(current.startView, current.startMid, mid, distance / current.startDistance));
+      event.preventDefault();
+      return;
+    }
+    if (current.kind === "pan") {
+      if (current.pointerId !== event.pointerId) return;
+      const dx = event.clientX - current.startClientX;
+      const dy = event.clientY - current.startClientY;
+      if (Math.hypot(dx, dy) > 3) current.moved = true;
+      if (!current.moved) return;
+      setView(panByClientDelta(current.origin, dx, dy, rect));
+      return;
+    }
+    if (current.pointerId !== event.pointerId) return;
+    const dx = event.clientX - current.startClientX;
+    const dy = event.clientY - current.startClientY;
+    if (Math.hypot(dx, dy) > 3) current.moved = true;
+    if (!current.moved) return;
+    const point = clientToWorld(event.clientX, event.clientY, rect, viewRef.current);
+    const node = nodesRef.current.find(item => item.id === current.nodeId);
+    if (!node) return;
+    const position = clampNodeToGroup(point.x, point.y, node.r, groupByKeyRef.current.get(node.group));
+    setNodes(previous => previous.map(item => item.id === current.nodeId ? { ...item, x: position.x, y: position.y } : item));
+    event.preventDefault();
+  };
+  const finishPointer = (event: ReactPointerEvent<SVGSVGElement>, cancelled: boolean) => {
+    pointersRef.current.delete(event.pointerId);
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {}
+    const current = interactionRef.current;
+    if (!current) return;
+    if (current.kind === "pinch") {
+      if (pointersRef.current.size < 2) {
+        interactionRef.current = null;
+        setDragging(false);
+      }
+      return;
+    }
+    if (current.pointerId !== event.pointerId) return;
+    interactionRef.current = null;
+    setDragging(false);
+    if (!cancelled && current.kind === "node" && !current.moved) {
+      const node = nodesRef.current.find(item => item.id === current.nodeId);
+      if (node?.path) onSelect(node.path);
+    }
+  };
+  const pointerUp = (event: ReactPointerEvent<SVGSVGElement>) => finishPointer(event, false);
+  const pointerCancel = (event: ReactPointerEvent<SVGSVGElement>) => finishPointer(event, true);
+  const doubleClick = (event: MouseEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const anchor = clientToViewBox(event.clientX, event.clientY, svg.getBoundingClientRect());
+    setView(current => current.k >= 1.6 ? fitView(layout.bounds) : zoomAt(current, anchor, DOUBLE_CLICK_ZOOM));
+  };
+  const keyDown = (event: ReactKeyboardEvent<SVGSVGElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      zoomAround(1.2);
+    } else if (event.key === "-" || event.key === "_") {
+      event.preventDefault();
+      zoomAround(1 / 1.2);
+    } else if (event.key === "0") {
+      event.preventDefault();
+      resetView();
+    } else if (event.key.startsWith("Arrow")) {
+      event.preventDefault();
+      const step = event.shiftKey ? 90 : 30;
+      const dx = event.key === "ArrowLeft" ? step : event.key === "ArrowRight" ? -step : 0;
+      const dy = event.key === "ArrowUp" ? step : event.key === "ArrowDown" ? -step : 0;
+      setView(current => ({ ...current, x: current.x + dx, y: current.y + dy }));
+    }
+  };
+
+  if (nodes.length === 0) {
+    return <div style={{ padding: "48px 16px", textAlign: "center", color: ui.text2, border: `1px dashed ${ui.border}`, borderRadius: 10 }}>No memory files to show.</div>;
+  }
+  const groupBoxes = displayGroupBoxes(layout.groups, nodes);
   const neighbours = new Set<string>();
   if (selectedPath) neighbours.add(selectedPath);
   if (hovered) {
     neighbours.add(hovered);
-    for (const edge of graph.edges) {
+    for (const edge of layout.edges) {
       const a = nodes[edge.source]?.id, b = nodes[edge.target]?.id;
       if (a === hovered && b) neighbours.add(b);
       if (b === hovered && a) neighbours.add(a);
     }
   }
-  const groupBoxes = graph.groups.map(group => {
-    const members = nodes.filter(node => node.group === group);
-    if (members.length === 0) return null;
-    const minX = Math.min(...members.map(node => node.x - node.r)) - 26;
-    const maxX = Math.max(...members.map(node => node.x + node.r)) + 26;
-    const minY = Math.min(...members.map(node => node.y - node.r)) - 26;
-    const maxY = Math.max(...members.map(node => node.y + node.r)) + 30;
-    return { group, minX, minY, width: maxX - minX, height: maxY - minY };
-  }).filter(Boolean) as { group: string; minX: number; minY: number; width: number; height: number }[];
   const hoverNode = hovered ? nodes.find(node => node.id === hovered) : undefined;
-  const pointToSvg = (clientX: number, clientY: number) => {
-    const svg = svgRef.current;
-    if (!svg) return { x: 0, y: 0 };
-    const rect = svg.getBoundingClientRect();
-    return { x: ((clientX - rect.left) / rect.width) * 920, y: ((clientY - rect.top) / rect.height) * 560 };
-  };
-  const startPan = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (event.button !== 0) return;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    setDragging({ kind: "pan", startX: event.clientX, startY: event.clientY, originX: pan.x, originY: pan.y, moved: false });
-  };
-  const startNode = (event: ReactPointerEvent<SVGGElement>, node: GraphNode) => {
-    if (event.button !== 0) return;
-    event.stopPropagation();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    setDragging({ kind: "node", id: node.id, startX: event.clientX, startY: event.clientY, originX: node.x, originY: node.y, moved: false });
-  };
-  const pointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const current = dragRef.current;
-    if (!current) return;
-    const dx = event.clientX - current.startX, dy = event.clientY - current.startY;
-    if (Math.abs(dx) + Math.abs(dy) > 3) current.moved = true;
-    if (current.kind === "pan") setPan({ x: current.originX + dx, y: current.originY + dy });
-    else if (current.id) {
-      const point = pointToSvg(event.clientX, event.clientY);
-      setPositions(previous => previous.map(node => node.id === current.id ? { ...node, x: (point.x - pan.x) / zoom, y: (point.y - pan.y) / zoom } : node));
-    }
-  };
-  const pointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const current = dragRef.current;
-    setDragging(null);
-    if (current && current.kind === "node" && !current.moved && current.id) {
-      const node = nodes.find(item => item.id === current.id);
-      if (node?.path) onSelect(node.path);
-    }
-  };
-  const zoomBy = (factor: number) => setZoom(value => Math.max(0.12, Math.min(2.4, Number((value * factor).toFixed(3)))));
-  if (nodes.length === 0) {
-    return <div style={{ padding: "48px 16px", textAlign: "center", color: ui.text2, border: `1px dashed ${ui.border}`, borderRadius: 10 }}>No memory files to show.</div>;
-  }
-  const showLabels = zoom >= 0.33;
+  const showLabels = view.k >= LABEL_MIN_SCALE;
   return <div style={{ position: "relative", width: "100%", minWidth: 0 }}>
     <div style={{ position: "relative", border: `1px solid ${ui.border2}`, borderRadius: 10, overflow: "hidden", background: ui.canvas }}>
-      <svg ref={svgRef} role="img" aria-label="Memory graph (core, external and skills)" width="100%" height="100%" viewBox="0 0 920 560"
+      <svg ref={svgRef} role="img" aria-label="Memory graph (core, external and skills)" width="100%" height="100%" viewBox={`0 0 ${VIEW_BOX.width} ${VIEW_BOX.height}`}
+        tabIndex={0}
         style={{ display: "block", minHeight: 360, maxHeight: "70vh", touchAction: "none", cursor: dragging ? "grabbing" : "grab", background: ui.canvas }}
-        onWheel={(event: WheelEvent<SVGSVGElement>) => { event.preventDefault(); zoomBy(event.deltaY < 0 ? 1.08 : 0.92); }}
-        onDoubleClick={() => setZoom(value => value < 1.6 ? Math.min(2.4, value * 1.35) : 1)}
-        onPointerDown={startPan} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
+        onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel}
+        onDoubleClick={doubleClick} onKeyDown={keyDown}>
+        <title>Memory graph. Scroll or + / - to zoom, drag to pan, 0 resets.</title>
         <defs>
           <pattern id="rill-memory-dots" width="18" height="18" patternUnits="userSpaceOnUse">
             <circle cx="1.5" cy="1.5" r="1" fill={ui.border2} />
           </pattern>
         </defs>
-        <rect x="0" y="0" width="920" height="560" fill="url(#rill-memory-dots)" />
-        <g transform={`translate(${pan.x},${pan.y}) scale(${zoom})`}>
-          {groupBoxes.map(box => <g key={box.group} pointerEvents="none">
-            <rect x={box.minX} y={box.minY} width={box.width} height={box.height} rx={2} fill="none" stroke={ui.border} strokeWidth={1} strokeDasharray="4 4" />
-            <text x={box.minX + 6} y={box.minY + 14} fontSize={10} fontWeight={600} fill={ui.text2} style={{ textTransform: "uppercase", letterSpacing: "0.05em" }}>{box.group}</text>
-          </g>)}
-          {graph.edges.map((edge, index) => {
-            const a = nodes[edge.source], b = nodes[edge.target];
-            if (!a || !b) return null;
-            const active = (hovered && (a.id === hovered || b.id === hovered)) || (selectedPath && (a.id === selectedPath || b.id === selectedPath));
-            const dim = hovered && !active;
-            return <line key={index} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
-              stroke={active ? "#2737d0" : ui.text2} strokeWidth={active ? 1.3 : 0.85}
-              opacity={dim ? 0.08 : active ? 0.7 : 0.2} pointerEvents="none" />;
-          })}
-          {nodes.map(node => {
-            const selected = selectedPath === node.id;
-            const isHover = hovered === node.id;
-            const dim = hovered && !isHover && !neighbours.has(node.id);
-            const fill = node.kind === "core" ? "#3033c8" : node.kind === "skill" ? "#efc15d" : "#d7dbe0";
-            const labelVisible = showLabels || selected || isHover || neighbours.has(node.id);
-            return <g key={node.id} data-graph-node={node.kind} transform={`translate(${node.x},${node.y})`}
-              style={{ cursor: node.path ? "pointer" : "default", opacity: dim ? 0.24 : 1 }}
-              onPointerDown={(event: ReactPointerEvent<SVGGElement>) => startNode(event, node)}
-              onMouseEnter={() => setHovered(node.id)} onMouseLeave={() => setHovered(null)}>
-              {selected && <circle r={node.r + 5} fill="none" stroke="#2737d0" strokeWidth={2} opacity={0.75} />}
-              <circle r={node.r} fill={fill} stroke="var(--semantic-color-background-canvas, white)" strokeWidth={1.6} />
-              {labelVisible && <text y={node.r + 13} textAnchor="middle" fontSize={11} fill={ui.text} style={{ pointerEvents: "none", fontWeight: selected ? 600 : 400 }}>
-                {node.label.length > 24 ? node.label.slice(0, 22) + "…" : node.label}
-              </text>}
-            </g>;
-          })}
+        <rect x="0" y="0" width={VIEW_BOX.width} height={VIEW_BOX.height} fill="url(#rill-memory-dots)" />
+        <g transform={viewTransformString(view)}>
+          <g style={entranceStyle(entered, reduceMotion) as CSSProperties}>
+            {groupBoxes.map(box => <g key={box.key} pointerEvents="none">
+              <rect x={box.x} y={box.y} width={box.width} height={box.height} rx={2} fill="none" stroke={ui.border} strokeWidth={1} />
+              <text x={box.x + 6} y={box.y - 10} fontSize={11} fontWeight={700} fill={ui.text2} style={{ textTransform: "uppercase", letterSpacing: "0.05em" }}>{box.label}</text>
+            </g>)}
+            {layout.edges.map((edge, index) => {
+              const a = nodes[edge.source], b = nodes[edge.target];
+              if (!a || !b) return null;
+              const active = (hovered && (a.id === hovered || b.id === hovered)) || (selectedPath && (a.id === selectedPath || b.id === selectedPath));
+              const dim = hovered && !active;
+              return <line key={index} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
+                stroke={active ? "#2737d0" : ui.text2} strokeWidth={active ? 1.3 : 0.85}
+                opacity={dim ? 0.08 : active ? 0.7 : 0.2} pointerEvents="none" />;
+            })}
+            {nodes.map(node => {
+              const selected = selectedPath === node.id;
+              const isHover = hovered === node.id;
+              const dim = hovered && !isHover && !neighbours.has(node.id);
+              const fill = node.kind === "core" ? "#3033c8" : node.kind === "skill" ? "#efc15d" : "#d7dbe0";
+              const labelVisible = showLabels || selected || isHover || neighbours.has(node.id);
+              return <g key={node.id} data-graph-node={node.kind} data-node-id={node.id} transform={`translate(${node.x},${node.y})`}
+                style={{ cursor: node.path ? "pointer" : "default", opacity: dim ? 0.24 : 1, transition: "opacity 260ms cubic-bezier(0.22, 1, 0.36, 1)" }}
+                onMouseEnter={() => setHovered(node.id)} onMouseLeave={() => setHovered(null)}>
+                {selected && <circle r={node.r + 5} fill="none" stroke="#2737d0" strokeWidth={2} opacity={0.75} />}
+                <circle r={node.r} fill={fill} stroke="var(--semantic-color-background-canvas, white)" strokeWidth={1.6} />
+                {labelVisible && <text y={node.r + 13} textAnchor="middle" fontSize={11} fill={ui.text} style={{ pointerEvents: "none", fontWeight: selected ? 600 : 400 }}>
+                  {node.label.length > 24 ? node.label.slice(0, 22) + "…" : node.label}
+                </text>}
+              </g>;
+            })}
+          </g>
         </g>
       </svg>
       <div data-graph-legend="" style={{ position: "absolute", left: 12, bottom: 12, display: "flex", flexDirection: "column", gap: 5, padding: "8px 10px", borderRadius: 8, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 88%, transparent)", border: `1px solid ${ui.border2}`, fontSize: 11, color: ui.text, pointerEvents: "none" }}>
@@ -408,9 +526,9 @@ function GraphView({ docs, skills, selectedPath, onSelect }: {
         <div style={{ color: ui.text2, marginTop: 3 }}>{hoverNode.description}</div>
       </div>}
       <div style={{ position: "absolute", right: 12, bottom: 12, display: "flex", flexDirection: "column", gap: 4 }}>
-        <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1.2)} style={{ ...iconButton, width: 28, height: 28, padding: 0, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 90%, transparent)" }}>+</button>
-        <button type="button" aria-label="Zoom out" onClick={() => zoomBy(1 / 1.2)} style={{ ...iconButton, width: 28, height: 28, padding: 0, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 90%, transparent)" }}>−</button>
-        <button type="button" aria-label="Reset view" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); setPositions(layoutPositions(graph.nodes, graph.edges)); }} style={{ ...iconButton, width: 28, height: 28, padding: 0, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 90%, transparent)" }}>↺</button>
+        <button type="button" aria-label="Zoom in" title="Zoom in (+)" onClick={() => zoomAround(1.2)} style={{ ...iconButton, width: 28, height: 28, padding: 0, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 90%, transparent)" }}>+</button>
+        <button type="button" aria-label="Zoom out" title="Zoom out (−)" onClick={() => zoomAround(1 / 1.2)} style={{ ...iconButton, width: 28, height: 28, padding: 0, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 90%, transparent)" }}>−</button>
+        <button type="button" aria-label="Reset view" title="Reset view (0)" onClick={resetView} style={{ ...iconButton, width: 28, height: 28, padding: 0, background: "color-mix(in srgb, var(--semantic-color-background-canvas, Canvas) 90%, transparent)" }}>↺</button>
       </div>
     </div>
   </div>;
