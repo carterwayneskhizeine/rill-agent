@@ -46,6 +46,8 @@ test("schema 3 memory migrates to MemFS v2 with content, history, tombstones and
   writeFileSync(join(dir, "files", "topics", "work", "office.md"),
     '---\ntitle: "Office"\ndescription: "Work office"\nlinks: ["core/profile.md"]\n---\n\n# Office\n\nOffice is near the river.\n');
   writeFileSync(join(dir, "human.md"), "partial interrupted file\n");
+  writeFileSync(join(dir, "memory.state.json"), '{"legacy":true}\n');
+  writeFileSync(join(dir, "aa152da8-07fc-4901-8d9b-0d1ce566e902.md"), "Legacy linked record\n");
   const db = await openNodeSqliteDatabase(join(dir, "memory.sqlite"));
   await db.exec(`
     CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
@@ -105,6 +107,19 @@ test("schema 3 memory migrates to MemFS v2 with content, history, tombstones and
   assert.ok(backup.tombstones?.some(item => item.kind === "path"));
   assert.ok((await store.gitHistory({ limit: 10 })).length >= 1);
   assert.equal(await store.getDoc("old-profile").then(doc => doc?.path), "human.md");
+  const trackedFiles = () => git(["-C", dir, "ls-files"]).split("\n").filter(Boolean);
+  assert.equal(trackedFiles().includes("memory.state.json"), false, "legacy state file is not committed");
+  assert.equal(trackedFiles().includes("aa152da8-07fc-4901-8d9b-0d1ce566e902.md"), false, "legacy root record file is not committed");
+  assert.ok(trackedFiles().includes("human.md"));
+  assert.equal(git(["-C", dir, "status", "--porcelain"]), "", "ignored legacy files leave no untracked status");
+  git(["-C", dir, "add", "-f", "memory.state.json", "aa152da8-07fc-4901-8d9b-0d1ce566e902.md"]);
+  git(["-C", dir, "commit", "-m", "accidental legacy commit"]);
+  assert.ok(trackedFiles().includes("aa152da8-07fc-4901-8d9b-0d1ce566e902.md"));
+  await store.saveDoc({ path: "work/follow-up.md", title: "Follow up", description: "Follow up note", content: "Next step.", author: "owner" });
+  assert.equal(trackedFiles().includes("memory.state.json"), false, "a later commit untracks legacy state");
+  assert.equal(trackedFiles().includes("aa152da8-07fc-4901-8d9b-0d1ce566e902.md"), false, "a later commit untracks legacy root records");
+  const lastTreeFiles = git(["-C", dir, "ls-tree", "-r", "--name-only", "HEAD"]).split("\n").filter(Boolean);
+  assert.equal(lastTreeFiles.some(path => path === "memory.state.json" || path === "aa152da8-07fc-4901-8d9b-0d1ce566e902.md"), false);
 });
 
 test("memory Git commits, local bare remote push, failure recovery and credentials hygiene", async t => {

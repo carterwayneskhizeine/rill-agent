@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { normalizeMemoryPath } from "./memory-format.ts";
 
 export type GitIdentity = { name: string; email: string };
 export type GitCommitSummary = {
@@ -37,7 +38,16 @@ const EXCLUDE = [
   ".memory-operation.lock/*",
   "*.tmp",
   ".rill-memory-*",
+  "memory.state.json",
+  "/*.md",
+  "!/human.md",
+  "!/persona.md",
+  "!/MEMORY.md",
 ];
+
+function isMemoryTreePath(path: string) {
+  return normalizeMemoryPath(path) === path;
+}
 
 function realOwnerHome() {
   try { return userInfo().homedir; } catch { return process.env.HOME ?? "/root"; }
@@ -131,6 +141,9 @@ export function commitMemoryTree(root: string, message: string): { committed: bo
   ensureMemoryRepo(root);
   const identity = ownerGitIdentity();
   run(root, ["add", "-A", "--", "."]);
+  const listed = (run(root, ["ls-files", "-z"]).stdout as string).split("\0").filter((path: string) => Boolean(path));
+  const unwanted = listed.filter((path: string) => !isMemoryTreePath(path));
+  if (unwanted.length > 0) run(root, ["rm", "--cached", "--ignore-unmatch", "--", ...unwanted]);
   const staged = run(root, ["diff", "--cached", "--quiet"], { allowFail: true });
   if (staged.status === 0) return { committed: false };
   run(root, [
