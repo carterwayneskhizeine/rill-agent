@@ -158,7 +158,7 @@ function messageText(value: unknown) {
 }
 
 /** Groups recent committed entries into bounded owner turns for memory review. */
-function reviewTurnsFromEntries(entriesNewestFirst: readonly AnyEntry[]): ReviewTurn[] {
+function reviewTurnsFromEntries(entriesNewestFirst: readonly AnyEntry[], ownerPerson?: string): ReviewTurn[] {
   const chronological = [...entriesNewestFirst].reverse();
   type Draft = {
     person: string;
@@ -194,7 +194,7 @@ function reviewTurnsFromEntries(entriesNewestFirst: readonly AnyEntry[]): Review
     const author = inputAuthor(entry);
     if (author) {
       finish();
-      if (author.kind !== "person") continue;
+      if (author.kind !== "person" || (ownerPerson && author.person !== ownerPerson)) continue;
       const message = Array.isArray(entry.model) ? entry.model.find((item: AnyMessage) => item.role === "user") : undefined;
       current = {
         person: author.person,
@@ -547,7 +547,7 @@ function memoryExtension(self: any, harness: any, activeReviews: Set<any>, Revie
           const config = await reviewResolve(context, person, "config", {});
           if (!config?.enabled) return;
           const recent = await pageEntries(api as unknown as EntryApi, context, 256);
-          const turns = reviewTurnsFromEntries(recent);
+          const turns = reviewTurnsFromEntries(recent, person);
           if (turns.length === 0) return;
           const offer = await reviewResolve(context, person, "offer", { turns });
           if (!offer?.due) return;
@@ -730,6 +730,18 @@ export default defineFacet((host, facet) => {
       try { opened.durable.resume(); } catch {}
       return JSON.stringify({ queued: true });
     },
+    async cancel(_args, ctx) {
+      try {
+        const shared = await ready;
+        const open = await until(shared.harness, (value: any) => value !== undefined, ctx) as any;
+        if (!open || open.closing) return JSON.stringify({ cancelled: 0 });
+        const ids = [...shared.activeReviews];
+        await Promise.all(ids.map((id: any) => open.durable.abortTask(id, ctx).catch(() => {})));
+        return JSON.stringify({ cancelled: ids.length });
+      } catch {
+        return JSON.stringify({ cancelled: 0 });
+      }
+    },
   }), { admit: serverOnly });
   contribute(host, midi.id("memory"), (self) => {
     const harness = self.registry(SessionHarness);
@@ -758,7 +770,7 @@ export default defineFacet((host, facet) => {
               return;
             }
             const entries = await pageEntries(runtime, context, 256);
-            const turns = reviewTurnsFromEntries(entries);
+            const turns = reviewTurnsFromEntries(entries, person);
             const claim = await reviewResolve(context, person, "claim", { turns });
             if (!claim?.run) {
               await commitReviewResult(runtime, { status: "skipped", reason: String(claim?.reason ?? "none") }, context);
@@ -772,6 +784,22 @@ export default defineFacet((host, facet) => {
                 runId, status: "error", errorCode: "model_unavailable", durationMs: 0, usage: {},
               });
               await commitReviewResult(runtime, finished ?? { status: "failed" }, context);
+              return;
+            }
+            if (runtime.signal.aborted) {
+              const finished = await reviewResolve(context, person, "finish", {
+                runId, status: "cancelled", errorCode: "aborted", durationMs: 0, usage: {},
+              });
+              await commitReviewResult(runtime, finished ?? { status: "cancelled" }, context);
+              return;
+            }
+            const authorized = await reviewResolve(context, person, "authorize", { runId });
+            if (!authorized?.ok) {
+              const reason = String(authorized?.reason ?? "revoked").slice(0, 80);
+              const finished = await reviewResolve(context, person, "finish", {
+                runId, status: "cancelled", errorCode: reason, durationMs: 0, usage: {},
+              });
+              await commitReviewResult(runtime, finished ?? { status: "rejected", error: reason }, context);
               return;
             }
             const timeoutMs = reviewTimeoutMs();

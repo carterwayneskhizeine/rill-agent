@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -96,7 +96,7 @@ export default defineFacet((_host, self) => {
   })]);
 });
 `);
-  const { memory, permissions, reviewWorker } = await import(pathToFileURL(join(plugin, "contract.ts")).href);
+  const { memory, permissions, review, reviewWorker } = await import(pathToFileURL(join(plugin, "contract.ts")).href);
   const { openMemory } = await import(pathToFileURL(join(plugin, "memory.ts")).href);
   const { openNodeSqliteDatabase } = await import(pathToFileURL(join(root, "dist/src/api/v1/server.js")).href);
   const server = await testing.testServer({
@@ -123,7 +123,7 @@ export default defineFacet((_host, self) => {
   const owner = createHash("sha256").update(by.person).digest("hex");
   const requestManual = async () => {
     const store = await openMemory(join(memoryRoot, owner), openNodeSqliteDatabase);
-    try { await store.reviewManual(Date.now()); } finally { await store.close(); }
+    try { await store.reviewManual({ at: Date.now(), session: harness.session }); } finally { await store.close(); }
   };
   const reviewTrigger = async () => await harness.host.root(async (ctx: any) =>
     (await ctx.get(reviewWorker, { session: harness.session })).trigger({ person: by.person }, ctx),
@@ -136,7 +136,8 @@ export default defineFacet((_host, self) => {
   };
   return {
     tmp, api, testing, worker, plugin, tools, server, by, client, harness, context,
-    memory, permissions, manage, access, save, approve, requestManual, reviewTrigger,
+    memoryRoot, owner, openMemory, openNodeSqliteDatabase,
+    memory, permissions, review, reviewWorker, manage, access, save, approve, requestManual, reviewTrigger,
     fauxAssistantMessage: worker.fauxAssistantMessage,
     fauxText: worker.fauxText,
     fauxToolCall: worker.fauxToolCall,
@@ -469,7 +470,18 @@ test("Owner policy applies across private conversations and local learning respe
   };
   await ask("I prefer concise answers.");
   const list = async () => JSON.parse(await f.manage({ action: "list" }));
-  for (let i = 0; i < 30 && !(await list()).length; i++) await new Promise(resolve => setTimeout(resolve, 100));
+  let pending: any[] = [];
+  for (let i = 0; i < 80; i++) {
+    const status = JSON.parse(await f.manage({ action: "status" }));
+    pending = status.review.pendingCandidates;
+    if (pending.length > 0) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal((await list()).length, 0, "Review only never writes an active record directly");
+  assert.equal(pending.length, 1, "Review only stages the deterministic preference as pending");
+  assert.equal(pending[0].reason, "review_only");
+  const approved = JSON.parse(await f.manage({ action: "approve", id: pending[0].id }));
+  assert.equal(approved.status, "saved");
   assert.equal((await list()).length, 1);
   const learned = (await list())[0];
   assert.match(learned.source, /^conversation:/);
@@ -833,13 +845,21 @@ test("Automatic review learns a grounded lesson from a verified tool result for 
   ]);
   assert.equal((await h.ask("Please inspect the ledger check and explain what failed.", f.context)).status, "done");
   let rows: any[] = [];
+  let staged: any;
   for (let i = 0; i < 80; i++) {
-    rows = JSON.parse(await f.manage({ action: "list" }));
-    if (rows.some(row => row.kind === "lesson")) break;
+    const status = JSON.parse(await f.manage({ action: "status" }));
+    staged = status.review.pendingCandidates.find((item: any) => item.kind === "lesson");
+    if (staged) break;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
+  assert.ok(staged, "a tool-result lesson summary is staged for review: " + JSON.stringify({ seen, errors: h.errors }));
+  assert.equal(staged.reason, "needs_verification");
+  assert.equal((await JSON.parse(await f.manage({ action: "list" }))).some((row: any) => row.kind === "lesson"), false);
+  const approvedLesson = JSON.parse(await f.manage({ action: "approve", id: staged.id }));
+  assert.equal(approvedLesson.status, "saved");
+  rows = JSON.parse(await f.manage({ action: "list" }));
   const learned = rows.find(row => row.kind === "lesson");
-  assert.ok(learned, "a verified lesson is saved: " + JSON.stringify({ seen, errors: h.errors }));
+  assert.ok(learned, "the approved lesson is saved");
   assert.equal(learned.provenance?.basis, "tool_result");
   assert.equal(learned.provenance?.tool, "probe_read");
   assert.equal(learned.provenance?.quote, "ordinary tool read /tmp/ledger");
@@ -1016,6 +1036,373 @@ test("Changing learning authorization during a review rejects the stale result",
   const rows = JSON.parse(await f.manage({ action: "list" }));
   assert.equal(rows.length, 0);
   assert.equal(status.review.pendingCandidates.length, 0);
+});
+
+test("Changing learning settings during a model call and lease expiry leave no memory or pending candidates", { skip }, async t => {
+  const f = (await fixture(t))!;
+  const { harness: h, fauxAssistantMessage: message, fauxText: text } = f;
+  const replyText = (value: string) => message([text(value)]);
+  h.respond([() => replyText("Hello")]);
+  await h.ask("Hello", f.context);
+  const provider = (await f.access({ action: "list" }))[0][1].provider;
+  const today = new Date().toISOString().slice(0, 10);
+  const configure = (settings: object) => f.access({ action: "configure", scope: JSON.stringify(settings) });
+  const base = {
+    mode: "all", scopes: ["Personal", "Work"], providers: [provider],
+    learning: { scopes: ["Personal"], provider, model: "faux-1", save: "auto", since: 1 },
+  };
+  const list = async () => JSON.parse(await f.manage({ action: "list" }));
+  const statusOf = async () => JSON.parse(await f.manage({ action: "status" }));
+  const waitStatus = async (predicate: (value: any) => boolean) => {
+    let status: any;
+    for (let i = 0; i < 120; i++) {
+      status = await statusOf();
+      if (predicate(status)) return status;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return status;
+  };
+  const variants: Array<[string, object]> = [
+    ["learning closed", { mode: "all", scopes: ["Personal", "Work"], providers: [provider] }],
+    ["scope changed", { ...base, learning: { ...base.learning, scopes: ["Work"] } }],
+    ["provider changed", { mode: "all", scopes: ["Personal", "Work"], providers: [provider, "other-provider"], learning: { ...base.learning, provider: "other-provider" } }],
+    ["auto changed to review", { ...base, learning: { ...base.learning, save: "review" } }],
+  ];
+  let sent = 0;
+  for (const [index, [label, changed]] of variants.entries()) {
+    let release: () => void = () => {};
+    let started = false;
+    await configure(base);
+    const preference = `I prefer ${["jasmine tea", "oolong tea", "green tea", "oolong coffee"][index]} at noon.`;
+    h.respond([
+      () => replyText("OK"),
+      async (request: any) => {
+        const prompt = reviewPrompt(request);
+        assert.ok(prompt, label + ": review request was sent");
+        started = true;
+        sent++;
+        await new Promise<void>(resolve => { release = resolve; });
+        const turn = prompt.turns[0];
+        return replyText(JSON.stringify({ candidates: [{
+          kind: "preference", scope: "Personal", date: today,
+          text: "Owner prefers " + preference.slice(9).replace(/^./, letter => letter.toLowerCase()),
+          quote: preference.slice(9), sourceEntry: turn.inputEntry, basis: "owner_statement",
+        }] }));
+      },
+    ]);
+    await h.ask(preference, f.context);
+    const running = await waitStatus(status => started && status.review.recentRuns[0]?.status === "running");
+    assert.equal(running.review.recentRuns[0]?.status, "running", label);
+    await configure(changed);
+    release();
+    const finished = await waitStatus(status =>
+      ["rejected", "failed", "cancelled", "completed"].includes(status.review.recentRuns[0]?.status));
+    assert.equal(finished.review.recentRuns[0]?.status, "rejected", label + ": " + JSON.stringify(finished.review.recentRuns[0]));
+    assert.equal(finished.review.recentRuns[0]?.error, "revoked", label);
+    assert.equal((await list()).length, 0, label);
+    assert.equal(finished.review.pendingCandidates.length, 0, label);
+  }
+  assert.equal(sent, variants.length);
+
+  // A lease that expires while the provider still runs prevents the late result from writing.
+  await configure(base);
+  const previousLease = process.env.RILL_MEMORY_REVIEW_LEASE_MS;
+  process.env.RILL_MEMORY_REVIEW_LEASE_MS = "50";
+  t.after(() => {
+    if (previousLease === undefined) delete process.env.RILL_MEMORY_REVIEW_LEASE_MS;
+    else process.env.RILL_MEMORY_REVIEW_LEASE_MS = previousLease;
+  });
+  let releaseLease: () => void = () => {};
+  let leaseStarted = false;
+  h.respond([
+    () => replyText("OK"),
+    async (request: any) => {
+      const prompt = reviewPrompt(request);
+      assert.ok(prompt);
+      leaseStarted = true;
+      await new Promise<void>(resolve => { releaseLease = resolve; });
+      const turn = prompt.turns[0];
+      return replyText(JSON.stringify({ candidates: [{
+        kind: "preference", scope: "Personal", date: today,
+        text: "Owner prefers white tea in the evening.", quote: "white tea in the evening",
+        sourceEntry: turn.inputEntry, basis: "owner_statement",
+      }] }));
+    },
+  ]);
+  await h.ask("I prefer white tea in the evening.", f.context);
+  await waitStatus(status => leaseStarted && status.review.recentRuns[0]?.status === "running");
+  await new Promise(resolve => setTimeout(resolve, 150));
+  releaseLease();
+  const expired = await waitStatus(status => ["failed", "rejected"].includes(status.review.recentRuns[0]?.status));
+  assert.equal(expired.review.recentRuns[0]?.status, "failed");
+  assert.equal(expired.review.recentRuns[0]?.error, "lease_expired");
+  assert.equal((await list()).length, 0);
+  assert.equal(expired.review.pendingCandidates.length, 0);
+  if (previousLease === undefined) delete process.env.RILL_MEMORY_REVIEW_LEASE_MS;
+  else process.env.RILL_MEMORY_REVIEW_LEASE_MS = previousLease;
+
+  // Review failure does not block the next chat answer.
+  h.respond([() => replyText("Chat still answers.")]);
+  assert.equal((await h.ask("Hello after review failure.", f.context)).status, "done");
+});
+
+test("Revocation after a claim blocks authorization before any model request", { skip }, async t => {
+  const f = (await fixture(t))!;
+  const { harness: h, fauxAssistantMessage: message, fauxText: text } = f;
+  const replyText = (value: string) => message([text(value)]);
+  h.respond([() => replyText("Hello")]);
+  await h.ask("Hello", f.context);
+  const provider = (await f.access({ action: "list" }))[0][1].provider;
+  await f.access({ action: "configure", scope: JSON.stringify({
+    mode: "all", scopes: ["Personal"], providers: [provider],
+    learning: { scopes: ["Personal"], provider, model: "faux-1", save: "auto", since: 1 },
+  }) });
+  const store = await f.openMemory(join(f.memoryRoot, f.owner), f.openNodeSqliteDatabase);
+  let claim: any;
+  let newDigest = "";
+  try {
+    const raw = await store.policy();
+    const settings = JSON.parse(raw!);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const turn = {
+      inputEntry: "9001", at: Date.now(), user: "I prefer lemon tea at noon.",
+      assistant: [{ entryId: "9002", text: "OK" }], tools: [], signal: true,
+    };
+    claim = await store.reviewClaim({
+      session: h.session, owner: f.by.person,
+      policyDigest: createHash("sha256").update(raw!).digest("hex"),
+      provider: settings.learning.provider, model: settings.learning.model,
+      scopes: settings.learning.scopes, save: settings.learning.save, since: settings.learning.since,
+      turns: [turn], batch: 3, cooldownMs: 60000, leaseMs: 120000, now: Date.now(),
+    });
+  } finally {
+    await store.close();
+  }
+  assert.ok(claim.run, JSON.stringify(claim));
+  assert.equal(claim.run.input, 0);
+  await f.access({ action: "configure", scope: JSON.stringify({
+    mode: "all", scopes: ["Personal"], providers: [provider],
+  }) });
+  const after = await f.openMemory(join(f.memoryRoot, f.owner), f.openNodeSqliteDatabase);
+  try {
+    const rawAfter = await after.policy();
+    newDigest = createHash("sha256").update(rawAfter!).digest("hex");
+    const authorized = await after.reviewAuthorize({
+      runId: claim.run.id, session: h.session, owner: f.by.person, leaseMs: 120000, now: Date.now(),
+    });
+    assert.deepEqual(authorized, { ok: false, reason: "revoked" });
+    const finished = await after.reviewCommit({
+      runId: claim.run.id, session: h.session, owner: f.by.person, policyDigest: newDigest, allowed: false,
+      status: "cancelled", errorCode: "revoked", rawOutput: "", usage: {}, durationMs: 0, leaseMs: 120000, now: Date.now(),
+    });
+    assert.equal(finished.status, "rejected");
+    assert.equal(finished.error, "revoked");
+  } finally {
+    await after.close();
+  }
+  const status = JSON.parse(await f.manage({ action: "status" }));
+  assert.equal(status.review.recentRuns[0]?.input, 0, "no provider request was made");
+  assert.equal(status.review.recentRuns[0]?.output, 0);
+  assert.equal((await JSON.parse(await f.manage({ action: "list" }))).length, 0);
+  assert.equal(status.review.pendingCandidates.length, 0);
+  h.respond([() => replyText("Chat works after revocation.")]);
+  assert.equal((await h.ask("Hello after revocation.", f.context)).status, "done");
+});
+
+test("Cancelling a running review aborts its model request and writes no memory", { skip }, async t => {
+  const f = (await fixture(t))!;
+  const { harness: h, fauxAssistantMessage: message, fauxText: text } = f;
+  const replyText = (value: string) => message([text(value)]);
+  h.respond([() => replyText("Hello")]);
+  await h.ask("Hello", f.context);
+  const provider = (await f.access({ action: "list" }))[0][1].provider;
+  await f.access({ action: "configure", scope: JSON.stringify({
+    mode: "all", scopes: ["Personal"], providers: [provider],
+    learning: { scopes: ["Personal"], provider, model: "faux-1", save: "auto", since: 1 },
+  }) });
+  const today = new Date().toISOString().slice(0, 10);
+  let started = false;
+  let aborted = false;
+  h.respond([
+    () => replyText("OK"),
+    async (request: any, options: any) => {
+      const prompt = reviewPrompt(request);
+      assert.ok(prompt);
+      started = true;
+      await new Promise<void>((resolve, reject) => {
+        const fail = () => { aborted = true; reject(new Error("aborted")); };
+        if (options?.signal?.aborted) fail();
+        else options?.signal?.addEventListener("abort", fail, { once: true });
+        setTimeout(resolve, 5000);
+      });
+      const turn = prompt.turns[0];
+      return replyText(JSON.stringify({ candidates: [{
+        kind: "preference", scope: "Personal", date: today,
+        text: "Owner prefers chamomile tea in the evening.", quote: "chamomile tea in the evening",
+        sourceEntry: turn.inputEntry, basis: "owner_statement",
+      }] }));
+    },
+  ]);
+  await h.ask("I prefer chamomile tea in the evening.", f.context);
+  const statusOf = async () => JSON.parse(await f.manage({ action: "status" }));
+  let status: any;
+  for (let i = 0; i < 80; i++) {
+    status = await statusOf();
+    if (started && status.review.recentRuns[0]?.status === "running") break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(status.review.recentRuns[0]?.status, "running");
+  const cancelled = JSON.parse(await h.host.root(async (ctx: any) =>
+    (await ctx.get(f.reviewWorker, { session: h.session })).cancel({ person: f.by.person }, ctx),
+  f.context, { principal: { kind: "server" } as any }));
+  assert.equal(cancelled.cancelled, 1);
+  for (let i = 0; i < 80 && !aborted; i++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(aborted, true, "the model request receives the abort signal");
+  for (let i = 0; i < 80; i++) {
+    status = await statusOf();
+    if (status.review.recentRuns[0]?.status === "cancelled") break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(status.review.recentRuns[0]?.status, "cancelled");
+  assert.equal(status.review.recentRuns[0]?.error, "aborted");
+  assert.equal((await JSON.parse(await f.manage({ action: "list" }))).length, 0);
+  assert.equal(status.review.pendingCandidates.length, 0);
+  h.respond([() => replyText("Chat still answers.")]);
+  assert.equal((await h.ask("Hello after cancel.", f.context)).status, "done");
+});
+
+test("Formerly shared history, non-owner inputs and concurrent manual reviews stay isolated", { skip }, async t => {
+  const f = (await fixture(t))!;
+  const { harness: h, fauxAssistantMessage: message, fauxText: text } = f;
+  const replyText = (value: string) => message([text(value)]);
+  h.respond([() => replyText("Hello")]);
+  await h.ask("Hello", f.context);
+  const hProvider = (await f.access({ action: "list" }))[0][1].provider;
+  const statusOf = async () => JSON.parse(await f.manage({ action: "status" }));
+  const waitStatus = async (predicate: (value: any) => boolean) => {
+    let status: any;
+    for (let i = 0; i < 120; i++) {
+      status = await statusOf();
+      if (predicate(status)) return status;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return status;
+  };
+  const list = async () => JSON.parse(await f.manage({ action: "list" }));
+  const configure = (settings: object) => f.access({ action: "configure", scope: JSON.stringify(settings) });
+
+  // A session that was shared keeps its non-owner input out of later owner review.
+  const shared = await f.testing.testHarness(f.server, { plugins: [f.plugin, f.tools] }, f.context);
+  t.after(() => shared.close(f.context));
+  shared.respond([() => replyText("Shared hello.")]);
+  await shared.ask("Hello shared.", f.context);
+  const observed = (await f.access({ action: "policy" })).observed;
+  const sharedProvider = observed.find((value: string) => value !== hProvider) ?? observed[0]!;
+  const allProviders = [...new Set([hProvider, sharedProvider, ...observed])];
+  await configure({
+    mode: "all", scopes: ["Personal"], providers: allProviders,
+    learning: { scopes: ["Personal"], provider: sharedProvider, model: "faux-1", save: "auto", since: 1 },
+  });
+  const other = await f.testing.person(f.server, { name: "Other", in: [shared.workspace], role: "editor" }, f.context);
+  shared.respond([() => replyText("OK")]);
+  await shared.ask("I prefer mango tea in the morning.", f.context);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal((await list()).length, 0, "shared session turns never become memory");
+  const opened = await shared.harness(f.context);
+  const otherInput = await opened.submit(undefined, {
+    text: "I prefer durian tea in the morning.", requestId: randomUUID(),
+    author: { kind: "person", person: other.person, name: "Other" },
+  }, f.context);
+  await (await opened.durable.submission(otherInput, f.context)).wait(f.context);
+  const things = await f.testing.thingsStore(f.server.host, f.context);
+  await things.unsetRole({ workspace: shared.workspace, party: { kind: "person", person: other.person } }, f.context);
+
+  let reviewPromptSeen: any;
+  shared.respond([
+    () => replyText("OK"),
+    (request: any) => {
+      const prompt = reviewPrompt(request);
+      if (prompt) {
+        reviewPromptSeen = prompt;
+        return replyText(JSON.stringify({ candidates: [] }));
+      }
+      return replyText("OK");
+    },
+  ]);
+  await shared.ask("I prefer lychee tea in the evening.", f.context);
+  const reviewed = await waitStatus(status => status.review.recentRuns.length > 0 && status.review.recentRuns[0]?.status === "completed");
+  assert.equal(reviewed.review.recentRuns[0]?.status, "completed", JSON.stringify(reviewed.review.recentRuns));
+  assert.ok(reviewPromptSeen, "review request after the session became private");
+  assert.match(JSON.stringify(reviewPromptSeen.turns), /lychee tea/);
+  assert.doesNotMatch(JSON.stringify(reviewPromptSeen.turns), /durian tea/);
+  await shared.close(f.context);
+
+  // Save one confirmed preference, then verify a concurrent second session cannot start another review.
+  await configure({
+    mode: "all", scopes: ["Personal"], providers: allProviders,
+    learning: { scopes: ["Personal"], provider: hProvider, model: "faux-1", save: "auto", since: 1 },
+  });
+  const today = new Date().toISOString().slice(0, 10);
+  h.respond([() => replyText("OK"), (request: any) => {
+    const prompt = reviewPrompt(request);
+    assert.ok(prompt);
+    const turn = prompt.turns.find((item: any) => item.user.includes("jasmine tea"));
+    assert.ok(turn);
+    return replyText(JSON.stringify({ candidates: [{
+      kind: "preference", scope: "Personal", date: today,
+      text: "Owner prefers jasmine tea in the afternoon.", quote: "jasmine tea in the afternoon",
+      sourceEntry: turn.inputEntry, basis: "owner_statement",
+    }] }));
+  }]);
+  await h.ask("I prefer jasmine tea in the afternoon.", f.context);
+  await waitStatus(status => status.review.recentRuns[0]?.status === "completed" && status.review.recentRuns[0]?.saved === 1);
+  assert.equal((await list()).some((row: any) => row.text.includes("jasmine tea")), true);
+  const second = await f.testing.testHarness(f.server, { plugins: [f.plugin, f.tools] }, f.context);
+  t.after(() => second.close(f.context));
+  second.respond([() => replyText("Hi")]);
+  await second.ask("Hello second.", f.context);
+
+  const baselineCompleted = (await statusOf()).review.recentRuns.filter((run: any) => run.status === "completed").length;
+  let release: () => void = () => {};
+  let firstStarted = false;
+  let firstRequests = 0;
+  let secondRequests = 0;
+  h.respond([
+    () => replyText("OK"),
+    async (request: any) => {
+      const prompt = reviewPrompt(request);
+      assert.ok(prompt);
+      firstStarted = true;
+      firstRequests++;
+      await new Promise<void>(resolve => { release = resolve; });
+      return replyText(JSON.stringify({ candidates: [] }));
+    },
+  ]);
+  await h.ask("I prefer oolong tea in the evening.", f.context);
+  await waitStatus(status => firstStarted && status.review.recentRuns[0]?.status === "running");
+  second.respond([
+    (request: any) => {
+      if (reviewPrompt(request)) { secondRequests++; return replyText(JSON.stringify({ candidates: [] })); }
+      return replyText("Second session chat still answers.");
+    },
+  ]);
+  await second.ask("I prefer green tea in the morning.", f.context);
+  // Its automatic review hits the active run and skips; a manual request from the same session also deduplicates.
+  const manual = JSON.parse(await f.manage({ action: "review-now", session: second.session }));
+  assert.equal(manual.requested, true);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(secondRequests, 0, "a concurrent review makes no second model request");
+  const during = await statusOf();
+  assert.equal(during.review.recentRuns.filter((run: any) => run.status === "running").length, 1);
+  assert.equal(during.review.recentRuns.filter((run: any) => run.status === "completed").length, baselineCompleted);
+  release();
+  const done = await waitStatus(status => status.review.recentRuns.filter((run: any) => run.status === "running").length === 0);
+  assert.equal(done.review.recentRuns.filter((run: any) => run.status === "running").length, 0, JSON.stringify({ runs: done.review.recentRuns, firstRequests, secondRequests }));
+  assert.equal(done.review.recentRuns.filter((run: any) => run.status === "completed").length, baselineCompleted + 1);
+  assert.equal(firstRequests, 1);
+  const rows = await list();
+  assert.equal(rows.some((row: any) => row.text.includes("jasmine tea")), true);
+  assert.equal(rows.some((row: any) => row.text.includes("oolong tea")), false);
 });
 
 test("Worker restart cancels an in-flight review without saving and preserves learning settings", { skip }, async t => {

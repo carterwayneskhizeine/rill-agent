@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
 import { openMemory } from "../../midi/memory.ts";
-import { hasPreferenceSignal } from "../../midi/review.ts";
+import { buildReviewPrompt, checkCandidate, hasPreferenceSignal, looksConfirmation, sanitizeTurns } from "../../midi/review.ts";
 
 test("review signal recognizes durable lesson wording without treating ordinary requests as preferences", () => {
   assert.equal(hasPreferenceSignal("I prefer replies with a short bullet summary first."), true);
@@ -169,28 +170,44 @@ test("review commits ground preferences and lessons, deduplicates, and never rev
   const root = mkdtempSync(join(tmpdir(), "rill-memory-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const store = await openMemory(join(root, "store"), openNodeSqliteDatabase);
-  const base = Date.now();
+  const base = Date.parse("2027-01-01T12:00:00.000Z");
   const since = base - 1000;
-  const claim = async (turn: any, save: "auto" | "review" = "auto", scopes = ["Personal"], digest = "p1") => {
+  const today = "2027-01-01";
+  const setPolicy = async (save: "auto" | "review") => {
+    const raw = JSON.stringify({
+      mode: "disabled", scopes: [], providers: ["faux"],
+      learning: { scopes: ["Personal"], provider: "faux", model: "faux-1", save, since: 1 },
+    });
+    await store.policy(raw);
+    return createHash("sha256").update(raw).digest("hex");
+  };
+  const claim = async (turn: any, save: "auto" | "review" = "auto") => {
+    const digest = await setPolicy(save);
     const claimResult = await store.reviewClaim({
-      session: "session-a", policyDigest: digest, provider: "faux", model: "faux-1", scopes, save, since,
-      turns: [turn], batch: 3, cooldownMs: 60000, leaseMs: 120000, now: base,
+      session: "session-a", owner: "owner-1", policyDigest: digest, provider: "faux", model: "faux-1",
+      scopes: ["Personal"], save, since, turns: [turn], batch: 3, cooldownMs: 60000, leaseMs: 120000, now: base,
     });
     assert.ok(claimResult.run, "review run was claimed");
-    return claimResult;
+    return { ...claimResult, digest };
   };
+  const commit = async (claimed: any, output: string, options: Record<string, unknown> = {}) =>
+    await store.reviewCommit({
+      runId: claimed.run!.id, session: "session-a", owner: "owner-1", policyDigest: claimed.digest,
+      allowed: true, status: "ok", rawOutput: output, durationMs: 5, leaseMs: 120000, now: base + 10,
+      ...options,
+    } as any);
   const turn1 = {
     inputEntry: "10", at: base - 100, user: "I prefer a one-line summary first.", assistant: [{ entryId: "11", text: "OK" }],
     tools: [], signal: true,
   };
   const run1 = await claim(turn1);
-  const today = new Date(base).toISOString().slice(0, 10);
   const output1 = JSON.stringify({ candidates: [{
     kind: "preference", scope: "Personal", date: today, text: "Owner prefers a one-line summary first.",
     quote: "I prefer a one-line summary first.", sourceEntry: "10", basis: "owner_statement",
   }] });
-  const done1 = await store.reviewCommit({ runId: run1.run!.id, policyDigest: "p1", allowed: true, status: "ok",
-    rawOutput: output1, usage: { input: 12, output: 5, cacheRead: 2, cacheWrite: 1 }, durationMs: 34, now: base + 10 });
+  const done1 = await commit(run1, output1, {
+    usage: { input: 12, output: 5, cacheRead: 2, cacheWrite: 1 }, durationMs: 34, now: base + 10,
+  });
   assert.deepEqual(done1, { status: "completed", saved: 1, pending: 0, rejected: 0, duplicates: 0 });
   const learned = (await store.list()).find(row => row.kind === "preference")!;
   assert.equal(learned.source, "conversation:session-a:10");
@@ -206,38 +223,40 @@ test("review commits ground preferences and lessons, deduplicates, and never rev
 
   // A new source with the same preference is a duplicate, not a second record.
   const run2 = await claim({ ...turn1, inputEntry: "20", at: base - 50 });
-  const done2 = await store.reviewCommit({ runId: run2.run!.id, policyDigest: "p1", allowed: true, status: "ok",
-    rawOutput: JSON.stringify({ candidates: [{
-      kind: "preference", scope: "Personal", date: today, text: "Owner prefers a one-line summary first.",
-      quote: "I prefer a one-line summary first.", sourceEntry: "20", basis: "owner_statement",
-    }] }), durationMs: 5, now: base + 20 });
+  const done2 = await commit(run2, JSON.stringify({ candidates: [{
+    kind: "preference", scope: "Personal", date: today, text: "Owner prefers a one-line summary first.",
+    quote: "I prefer a one-line summary first.", sourceEntry: "20", basis: "owner_statement",
+  }] }), { durationMs: 5, now: base + 20 });
   assert.equal(done2.duplicates, 1);
   assert.equal((await store.list()).filter(row => row.kind === "preference").length, 1);
 
   // Correcting the record tombstones its old value so old evidence cannot resurrect it.
   const corrected = await store.correct(learned, "Owner prefers a short summary first.");
   const run3 = await claim({ ...turn1, inputEntry: "30", at: base - 20 });
-  const done3 = await store.reviewCommit({ runId: run3.run!.id, policyDigest: "p1", allowed: true, status: "ok",
-    rawOutput: JSON.stringify({ candidates: [{
-      kind: "preference", scope: "Personal", date: today, text: "Owner prefers a one-line summary first.",
-      quote: "I prefer a one-line summary first.", sourceEntry: "30", basis: "owner_statement",
-    }] }), durationMs: 5, now: base + 30 });
+  const done3 = await commit(run3, JSON.stringify({ candidates: [{
+    kind: "preference", scope: "Personal", date: today, text: "Owner prefers a one-line summary first.",
+    quote: "I prefer a one-line summary first.", sourceEntry: "30", basis: "owner_statement",
+  }] }), { durationMs: 5, now: base + 30 });
   assert.equal(done3.rejected, 1);
   assert.equal(done3.saved, 0);
   assert.deepEqual((await store.list()).find(row => row.id === corrected.id), corrected);
 
-  // A verified lesson from a successful tool result saves with its tool provenance.
+  // A summarized lesson from a successful tool result waits for review instead of auto-saving.
   const run4 = await claim({
     inputEntry: "40", at: base - 10, user: "Check the scratch file with probe_read.",
     assistant: [{ entryId: "43", text: "Checked." }],
     tools: [{ entryId: "42", name: "probe_read", isError: false, text: "ordinary tool read /tmp/verify" }], signal: true,
   });
-  const done4 = await store.reviewCommit({ runId: run4.run!.id, policyDigest: "p1", allowed: true, status: "ok",
-    rawOutput: JSON.stringify({ candidates: [{
-      kind: "lesson", scope: "Personal", date: today, text: "probe_read returns the synthetic content of a path.",
-      quote: "ordinary tool read /tmp/verify", sourceEntry: "42", basis: "tool_result",
-    }] }), durationMs: 5, now: base + 40 });
-  assert.equal(done4.saved, 1);
+  const done4 = await commit(run4, JSON.stringify({ candidates: [{
+    kind: "lesson", scope: "Personal", date: today, text: "probe_read returns the synthetic content of a path.",
+    quote: "ordinary tool read /tmp/verify", sourceEntry: "42", basis: "tool_result",
+  }] }), { durationMs: 5, now: base + 40 });
+  assert.equal(done4.saved, 0);
+  assert.equal(done4.pending, 1);
+  const pendingLesson = (await store.reviewStatus()).pendingCandidates.find(item => item.kind === "lesson")!;
+  assert.equal(pendingLesson.reason, "needs_verification");
+  const approvedLesson = await store.approveCandidate(pendingLesson.id);
+  assert.equal((approvedLesson as any).status, "saved");
   const lesson = (await store.list()).find(row => row.kind === "lesson")!;
   assert.equal(lesson.provenance?.tool, "probe_read");
   assert.equal(lesson.provenance?.entry, "42");
@@ -247,11 +266,10 @@ test("review commits ground preferences and lessons, deduplicates, and never rev
   const backup = JSON.parse(JSON.stringify(await store.snapshot()));
   await store.forget(corrected);
   const run5 = await claim({ ...turn1, inputEntry: "50", at: base - 5 });
-  const done5 = await store.reviewCommit({ runId: run5.run!.id, policyDigest: "p1", allowed: true, status: "ok",
-    rawOutput: JSON.stringify({ candidates: [{
-      kind: "preference", scope: "Personal", date: today, text: "Owner prefers a short summary first.",
-      quote: "I prefer a one-line summary first.", sourceEntry: "50", basis: "owner_statement",
-    }] }), durationMs: 5, now: base + 50 });
+  const done5 = await commit(run5, JSON.stringify({ candidates: [{
+    kind: "preference", scope: "Personal", date: today, text: "Owner prefers a short summary first.",
+    quote: "I prefer a one-line summary first.", sourceEntry: "50", basis: "owner_statement",
+  }] }), { durationMs: 5, now: base + 50 });
   assert.equal(done5.rejected, 1);
   assert.equal((await store.list()).some(row => row.id === corrected.id), false);
   const latest = JSON.parse(JSON.stringify(await store.state()));
@@ -275,16 +293,31 @@ test("review keeps dated events separate and stages conflicting candidates for o
   const root = mkdtempSync(join(tmpdir(), "rill-memory-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const store = await openMemory(join(root, "store"), openNodeSqliteDatabase);
-  const base = Date.now();
+  const base = Date.parse("2027-01-01T12:00:00.000Z");
+  const today = "2027-01-01";
   const since = base - 1000;
+  const setPolicy = async (save: "auto" | "review") => {
+    const raw = JSON.stringify({
+      mode: "disabled", scopes: [], providers: ["faux"],
+      learning: { scopes: ["Personal"], provider: "faux", model: "faux-1", save, since: 1 },
+    });
+    await store.policy(raw);
+    return createHash("sha256").update(raw).digest("hex");
+  };
   const claim = async (turn: any, save: "auto" | "review") => {
+    const digest = await setPolicy(save);
     const result = await store.reviewClaim({
-      session: "s", policyDigest: "p", provider: "faux", model: "faux-1", scopes: ["Personal"], save, since,
-      turns: [turn], batch: 3, cooldownMs: 60000, leaseMs: 120000, now: base,
+      session: "s", owner: "owner-2", policyDigest: digest, provider: "faux", model: "faux-1",
+      scopes: ["Personal"], save, since, turns: [turn], batch: 3, cooldownMs: 60000, leaseMs: 120000, now: base,
     });
     assert.ok(result.run);
-    return result;
+    return { ...result, digest };
   };
+  const commit = async (claimed: any, output: string, now: number) =>
+    await store.reviewCommit({
+      runId: claimed.run!.id, session: "s", owner: "owner-2", policyDigest: claimed.digest,
+      allowed: true, status: "ok", rawOutput: output, durationMs: 1, leaseMs: 120000, now,
+    });
   const eventTurn = {
     inputEntry: "1", at: base - 50,
     user: "On 2026-02-01 I visited 码头 Alpha. On 2026-02-02 I visited 码头 Alpha.",
@@ -295,7 +328,7 @@ test("review keeps dated events separate and stages conflicting candidates for o
     { kind: "event", scope: "Personal", date: "2026-02-01", text: "Owner visited 码头 Alpha.", quote: "visited 码头 Alpha", sourceEntry: "1", basis: "owner_statement" },
     { kind: "event", scope: "Personal", date: "2026-02-02", text: "Owner visited 码头 Alpha.", quote: "visited 码头 Alpha", sourceEntry: "1", basis: "owner_statement" },
   ] });
-  const eventDone = await store.reviewCommit({ runId: eventRun.run!.id, policyDigest: "p", allowed: true, status: "ok", rawOutput: eventOutput, durationMs: 1, now: base + 1 });
+  const eventDone = await commit(eventRun, eventOutput, base + 1);
   assert.equal(eventDone.pending, 2);
   let pending = (await store.reviewStatus()).pendingCandidates;
   assert.equal(pending.length, 2);
@@ -305,18 +338,18 @@ test("review keeps dated events separate and stages conflicting candidates for o
 
   // Same event on the same date is a duplicate; different dates stay separate.
   const sameRun = await claim({ ...eventTurn, inputEntry: "3", at: base - 40 }, "review");
-  const sameDone = await store.reviewCommit({ runId: sameRun.run!.id, policyDigest: "p", allowed: true, status: "ok", rawOutput: JSON.stringify({ candidates: [
+  const sameDone = await commit(sameRun, JSON.stringify({ candidates: [
     { kind: "event", scope: "Personal", date: "2026-02-01", text: "Owner visited 码头 Alpha.", quote: "visited 码头 Alpha", sourceEntry: "3", basis: "owner_statement" },
-  ] }), durationMs: 1, now: base + 2 });
+  ] }), base + 2);
   assert.equal(sameDone.duplicates, 1);
 
   await store.remember({ kind: "preference", scope: "Personal", date: "2026-02-01", text: "Always answer in Chinese" });
   const conflictRun = await claim({
     inputEntry: "4", at: base - 30, user: "Please always reply in English.", assistant: [{ entryId: "5", text: "OK" }], tools: [], signal: true,
   }, "auto");
-  const conflictDone = await store.reviewCommit({ runId: conflictRun.run!.id, policyDigest: "p", allowed: true, status: "ok", rawOutput: JSON.stringify({ candidates: [
-    { kind: "preference", scope: "Personal", date: "2026-02-01", text: "Always answer in English", quote: "Please always reply in English.", sourceEntry: "4", basis: "owner_statement" },
-  ] }), durationMs: 1, now: base + 3 });
+  const conflictDone = await commit(conflictRun, JSON.stringify({ candidates: [
+    { kind: "preference", scope: "Personal", date: today, text: "Always answer in English", quote: "Please always reply in English.", sourceEntry: "4", basis: "owner_statement" },
+  ] }), base + 3);
   assert.equal(conflictDone.pending, 1);
   pending = (await store.reviewStatus()).pendingCandidates;
   assert.equal(pending[0]?.reason, "conflict");
@@ -330,9 +363,9 @@ test("review keeps dated events separate and stages conflicting candidates for o
   const replayRun = await claim({
     inputEntry: "6", at: base - 20, user: "Always answer in Chinese is my preference.", assistant: [{ entryId: "7", text: "OK" }], tools: [], signal: true,
   }, "auto");
-  const replayDone = await store.reviewCommit({ runId: replayRun.run!.id, policyDigest: "p", allowed: true, status: "ok", rawOutput: JSON.stringify({ candidates: [
-    { kind: "preference", scope: "Personal", date: "2026-02-01", text: "Always answer in Chinese", quote: "Always answer in Chinese is my preference.", sourceEntry: "6", basis: "owner_statement" },
-  ] }), durationMs: 1, now: base + 4 });
+  const replayDone = await commit(replayRun, JSON.stringify({ candidates: [
+    { kind: "preference", scope: "Personal", date: today, text: "Always answer in Chinese", quote: "Always answer in Chinese is my preference.", sourceEntry: "6", basis: "owner_statement" },
+  ] }), base + 4);
   assert.equal(replayDone.rejected, 1);
   await store.close();
 });
@@ -341,22 +374,28 @@ test("review auto-saves an unrelated preference that shares only common words wi
   const root = mkdtempSync(join(tmpdir(), "rill-memory-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const store = await openMemory(join(root, "store"), openNodeSqliteDatabase);
-  const base = Date.now();
-  const today = new Date(base).toISOString().slice(0, 10);
+  const base = Date.parse("2027-01-01T12:00:00.000Z");
+  const today = "2027-01-01";
   await store.remember({ kind: "preference", scope: "Personal", date: today, text: "Prefers replies to start with a short bullet summary." });
   const turn = {
     inputEntry: "1", at: base - 10, user: "I prefer synthetic logs to include a run label first.",
     assistant: [{ entryId: "2", text: "OK" }], tools: [], signal: true,
   };
+  const raw = JSON.stringify({
+    mode: "disabled", scopes: [], providers: ["faux"],
+    learning: { scopes: ["Personal"], provider: "faux", model: "faux-1", save: "auto", since: 1 },
+  });
+  await store.policy(raw);
+  const digest = createHash("sha256").update(raw).digest("hex");
   const claimed = await store.reviewClaim({
-    session: "s1", policyDigest: "p", provider: "faux", model: "faux-1", scopes: ["Personal"], save: "auto",
+    session: "s1", owner: "owner-3", policyDigest: digest, provider: "faux", model: "faux-1", scopes: ["Personal"], save: "auto",
     since: base - 1000, turns: [turn], batch: 3, cooldownMs: 60000, leaseMs: 120000, now: base,
   });
   assert.ok(claimed.run);
-  const done = await store.reviewCommit({ runId: claimed.run!.id, policyDigest: "p", allowed: true, status: "ok", rawOutput: JSON.stringify({ candidates: [
+  const done = await store.reviewCommit({ runId: claimed.run!.id, session: "s1", owner: "owner-3", policyDigest: digest, allowed: true, status: "ok", rawOutput: JSON.stringify({ candidates: [
     { kind: "preference", scope: "Personal", date: today, text: "Prefers synthetic logs to include a run label first.",
       quote: "I prefer synthetic logs to include a run label first.", sourceEntry: "1", basis: "owner_statement" },
-  ] }), durationMs: 1, now: base + 1 });
+  ] }), durationMs: 1, leaseMs: 120000, now: base + 1 });
   assert.equal(done.saved, 1);
   assert.equal(done.pending, 0);
   assert.equal((await store.list()).filter(row => row.kind === "preference").length, 2);

@@ -183,7 +183,7 @@ function MemoryPanel({ session }: { session?: string }) {
             scopes: policy.scopes.length ? [...policy.scopes] : [scope.trim() || "Personal"],
             provider: policy.providers[0] ?? policy.observed[0] ?? "", model: "", save: "review", since: 1,
           } : undefined,
-        })} />Review new private chats and save durable memory automatically</label>
+        })} />Review new private chats for durable memory</label>
         {policy.learning && <>
           <p>Learning scopes</p>
           {[...new Set([...policy.learning.scopes, scope.trim(), ...rows.map(row => row.scope), ...policy.scopes])].filter(Boolean).map(name =>
@@ -213,8 +213,8 @@ function MemoryPanel({ session }: { session?: string }) {
             <option value="auto">Auto-save evidenced preferences and lessons</option>
           </select></label>
           <p>{policy.learning.save === "auto"
-            ? "Grounded preferences and verified lessons save directly. Contradictions, unverified lessons and other kinds wait for review."
-            : "New candidates wait for approval in Memory. No record changes during review."} Review uses only new private turns after saving these settings, runs in the background, and never grants access to your memory.</p>
+            ? "Clear source-backed preferences and confirmed lessons may save directly. Conflicts, unconfirmed items and other kinds wait for review."
+            : "New candidates wait for approval in Memory. No active record changes during review."} Review checks each candidate against its source, uses only new private turns after saving these settings, runs in the background, and never grants access to your memory.</p>
         </>}
         <button disabled={!!policy.learning && (!policy.learning.scopes.length || !policy.learning.provider.trim() ||
           !policy.learning.model.trim() || !policy.providers.includes(policy.learning.provider))} onClick={saveSettings}>Save settings and clear temporary approvals</button>

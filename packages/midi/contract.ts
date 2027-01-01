@@ -61,6 +61,7 @@ export const reviewWorker = midi.remote("review-worker", {
   admission: obj({}),
   methods: {
     trigger: method(obj({ person: str() }), str()),
+    cancel: method(obj({ person: str() }), str()),
   },
 });
 
@@ -74,20 +75,7 @@ export function lastingPreference(text: string) {
   return undefined;
 }
 
-export type LearningPolicy = {
-  scopes: string[];
-  provider: string;
-  model: string;
-  save: "auto" | "review";
-  since: number;
-};
-export type Policy = {
-  learning?: LearningPolicy;
-  mode: "all" | "ask" | "disabled";
-  scopes: string[];
-  providers: string[];
-  core?: { id: string; revision: string };
-};
+export type { LearningPolicy, Policy } from "./policy.ts";
 export type Grant = {
   session: string;
   provider: string;

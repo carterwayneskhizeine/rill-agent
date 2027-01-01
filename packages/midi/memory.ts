@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { normalizeText, parseReviewOutput, checkCandidate, sanitizeTurns, sourceMap, REVIEW_KINDS, REVIEW_MAX_TURNS, type ReviewTurn } from "./review.ts";
+import { normalizeText, parseReviewOutput, checkCandidate, sanitizeTurns, sanitizeExisting, sourceMap, contentTerms, redactSecrets, looksSecret, looksInjection, REVIEW_KINDS, REVIEW_MAX_TURNS, type ReviewTurn } from "./review.ts";
+import { parsePolicy, learningForReviewRun } from "./policy.ts";
 type Value = string | number | null;
 interface SqliteExecutor {
   run(sql: string, ...params: Value[]): Promise<void>;
@@ -29,7 +30,8 @@ export type Provenance = {
 export type Tombstone =
   | { kind: "value"; valueHash: string }
   | { kind: "source"; session: string; entry: string }
-  | { kind: "topic"; scope: string; topic: string };
+  | { kind: "topic"; scope: string; topic: string }
+  | { kind: "similar"; scope: string; tokens: string[] };
 type Input = { kind: typeof kinds[number]; scope: string; date: string; text: string; provenance?: Provenance };
 export type Entry = Input & { id: string; version: number; source: string; originRevision: string; revision: string; unavailable?: true };
 type Row = Omit<Entry, "text" | "unavailable" | "provenance"> & { body: string | null; file: string | null; linked: number; provenance: string | null };
@@ -148,6 +150,9 @@ function validTombstone(value: unknown): value is Tombstone {
     typeof item.entry === "string" && item.entry.length > 0 && item.entry.length <= 200 && Object.keys(item).length === 3;
   if (item.kind === "topic") return typeof item.scope === "string" && item.scope.length > 0 && item.scope.length <= 128 &&
     typeof item.topic === "string" && item.topic.length > 0 && item.topic.length <= 128 && Object.keys(item).length === 3;
+  if (item.kind === "similar") return typeof item.scope === "string" && item.scope.length > 0 && item.scope.length <= 128 &&
+    Array.isArray(item.tokens) && item.tokens.length > 0 && item.tokens.length <= 64 &&
+    item.tokens.every(token => typeof token === "string" && /^[0-9a-f]{64}$/.test(token)) && Object.keys(item).length === 3;
   return false;
 }
 
@@ -236,56 +241,111 @@ function parseJson<T>(text: string): T | undefined {
   try { return JSON.parse(text) as T; } catch { return undefined; }
 }
 
-function matchesTombstone(list: readonly Exclusion[], check: { value?: string; session?: string; entry?: string; scope?: string; topic?: string }) {
+function termHash(term: string) {
+  return hash("term:" + term);
+}
+
+function matchesExactTombstone(list: readonly Exclusion[], check: { value?: string; session?: string; entry?: string }) {
   for (const item of list) {
     const tomb = item.tombstone;
     if (!tomb) continue;
     if (tomb.kind === "value" && check.value !== undefined && tomb.valueHash === valueHash(check.value)) return "withdrawn value";
     if (tomb.kind === "source" && check.session !== undefined && check.entry !== undefined &&
         tomb.session === check.session && tomb.entry === check.entry) return "withdrawn source";
-    if (tomb.kind === "topic" && check.scope !== undefined && check.topic !== undefined &&
-        tomb.scope === check.scope && tomb.topic === check.topic) return "withdrawn topic";
   }
   return undefined;
 }
 
-function preferenceTopicKey(text: string) {
-  const value = normalizeText(text);
-  if (/(concise|brief|short|简短|简洁|精炼)/u.test(value) && /(answer|repl|respond|response|回答|回复)/u.test(value)) return "concise:yes";
-  if (/(chinese|中文|汉语|普通话)/u.test(value) && /(answer|repl|respond|response|回答|回复|用)/u.test(value)) return "language:zh";
-  if (/(english|英文|英语)/u.test(value) && /(answer|repl|respond|response|回答|回复|用)/u.test(value)) return "language:en";
+function matchesPossibleTombstone(list: readonly Exclusion[], check: { scope?: string; text?: string; topics?: readonly string[] }) {
+  const terms = check.text !== undefined ? contentTerms(check.text) : [];
+  const hashes = new Set(terms.map(termHash));
+  for (const item of list) {
+    const tomb = item.tombstone;
+    if (!tomb) continue;
+    if (tomb.kind === "topic" && check.scope !== undefined && tomb.scope === check.scope &&
+        check.topics?.includes(tomb.topic)) return "withdrawn topic";
+    if (tomb.kind === "similar" && check.scope !== undefined && tomb.scope === check.scope && terms.length > 0) {
+      let shared = 0;
+      for (const token of tomb.tokens) if (hashes.has(token)) shared++;
+      if (shared >= 2 && shared / Math.min(terms.length, tomb.tokens.length) >= 0.5) return "withdrawn value";
+      if (shared >= 1 && terms.length <= 2 && shared / terms.length >= 0.5) return "withdrawn value";
+    }
+  }
   return undefined;
 }
 
-const SIMILARITY_STOPWORDS = new Set([
-  "to", "in", "on", "of", "at", "by", "for", "from", "with", "into", "onto", "over", "under",
-  "the", "and", "or", "but", "is", "are", "was", "were", "be", "been", "being", "it", "its",
-  "this", "that", "these", "those", "as", "an", "a", "do", "does", "did", "has", "have", "had",
-  "will", "would", "shall", "should", "can", "could", "may", "might", "must", "not", "no",
-  "if", "then", "than", "when", "while", "so", "also", "very", "more", "most", "some", "any",
-  "i", "me", "my", "we", "our", "you", "your", "he", "she", "they", "them", "their",
-]);
-function tokensOf(text: string) {
+const LANGUAGE_NAMES: Record<string, string> = {
+  en: "english", zh: "chinese", fr: "french", de: "german", es: "spanish", ja: "japanese",
+  ko: "korean", ru: "russian", it: "italian", pt: "portuguese",
+};
+
+function preferenceTopicKeys(text: string): string[] {
   const value = normalizeText(text);
-  const words = (value.match(/[a-z0-9]{2,}/gu) ?? []).filter(word => !SIMILARITY_STOPWORDS.has(word));
-  const cjk = value.match(/[\u4e00-\u9fff]+/gu) ?? [];
-  const grams: string[] = [];
-  for (const segment of cjk) {
-    if (segment.length === 1) grams.push(segment);
-    else for (let i = 0; i < segment.length - 1; i++) grams.push(segment.slice(i, i + 2));
-  }
-  return new Set([...words, ...grams]);
+  const keys: string[] = [];
+  const replyContext = /(?:answer|answers|repl|reply|replies|respond|response|summary|summaries|总结|摘要|回答|回复|报告|说明)/u.test(value);
+  if (!replyContext) return keys;
+  if (/concise|brief|short|one-?line|single-?line|bullet|简短|简洁|简明|精炼/u.test(value)) keys.push("length:concise");
+  if (/long|detailed|verbose|lengthy|elaborate|comprehensive|thorough|详细|冗长|全面/u.test(value)) keys.push("length:detailed");
+  if (/english|英文|英语/u.test(value)) keys.push("language:en");
+  if (/chinese|中文|汉语|普通话/u.test(value)) keys.push("language:zh");
+  if (/french|法语|法文/u.test(value)) keys.push("language:fr");
+  if (/german|德语/u.test(value)) keys.push("language:de");
+  if (/spanish|西班牙语/u.test(value)) keys.push("language:es");
+  if (/japanese|日语/u.test(value)) keys.push("language:ja");
+  if (/korean|韩语/u.test(value)) keys.push("language:ko");
+  if (/russian|俄语/u.test(value)) keys.push("language:ru");
+  if (/italian|意大利语/u.test(value)) keys.push("language:it");
+  if (/portuguese|葡萄牙语/u.test(value)) keys.push("language:pt");
+  return [...new Set(keys)];
+}
+
+function preferenceTopicNames(text: string): string[] {
+  return preferenceTopicKeys(text).map(key => {
+    const [family, value] = key.split(":");
+    return family === "length" ? value! : LANGUAGE_NAMES[value!]!;
+  });
+}
+
+function preferenceTopicName(text: string) {
+  return preferenceTopicNames(text)[0];
 }
 
 function similarText(a: string, b: string) {
   const left = normalizeText(a), right = normalizeText(b);
   if (left === right) return true;
   if (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left))) return true;
-  const x = tokensOf(a), y = tokensOf(b);
+  const x = new Set(contentTerms(a)), y = new Set(contentTerms(b));
   if (x.size === 0 || y.size === 0) return false;
   let shared = 0;
   for (const token of x) if (y.has(token)) shared++;
   return shared >= 2 || shared / Math.min(x.size, y.size) >= 0.6;
+}
+
+type Statement = { kind: string; scope: string; date: string; text: string };
+
+function relationToRecord(candidate: Statement, record: Statement): "duplicate" | "conflict" | undefined {
+  if (candidate.scope !== record.scope || candidate.kind !== record.kind) return undefined;
+  const a = normalizeText(candidate.text), b = normalizeText(record.text);
+  if (candidate.kind === "event") {
+    if (candidate.date !== record.date) return undefined;
+    if (a === b) return "duplicate";
+    return similarText(candidate.text, record.text) ? "conflict" : undefined;
+  }
+  if (a === b) return "duplicate";
+  if (candidate.kind === "preference") {
+    const candidateKeys = preferenceTopicKeys(candidate.text);
+    const recordKeys = preferenceTopicKeys(record.text);
+    for (const left of candidateKeys) for (const right of recordKeys) {
+      if (left.split(":")[0] === right.split(":")[0] && left !== right) return "conflict";
+    }
+    if (candidateKeys.some(key => recordKeys.includes(key))) return "duplicate";
+  }
+  return similarText(candidate.text, record.text) ? "conflict" : undefined;
+}
+
+function safeExistingText(text: string) {
+  const redacted = redactSecrets(text);
+  return redacted.hidden ? "[withheld]" : redacted.text;
 }
 
 function recordIdFor(session: string, sourceEntry: string, kind: string, scope: string, date: string, normalized: string) {
@@ -330,7 +390,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       id TEXT PRIMARY KEY, started INTEGER, finished INTEGER, status TEXT, provider TEXT, model TEXT,
       turns INTEGER, input INTEGER, output INTEGER, cacheRead INTEGER, cacheWrite INTEGER, duration INTEGER,
       saved INTEGER, pending INTEGER, rejected INTEGER, duplicates INTEGER, error TEXT, policy TEXT, evidence TEXT,
-      session TEXT, scopes TEXT, save TEXT
+      session TEXT, scopes TEXT, save TEXT, owner TEXT
     );
     CREATE TABLE IF NOT EXISTS candidates(
       id TEXT PRIMARY KEY, run TEXT, created INTEGER, kind TEXT, scope TEXT, date TEXT, text TEXT,
@@ -345,6 +405,10 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
   const exclusionColumns = await db.all<{ name: string }>("PRAGMA table_info(excluded)");
   if (!exclusionColumns.some(column => column.name === "data")) {
     await db.exec("ALTER TABLE excluded ADD COLUMN data TEXT");
+  }
+  const runColumns = await db.all<{ name: string }>("PRAGMA table_info(review_runs)");
+  if (!runColumns.some(column => column.name === "owner")) {
+    await db.exec("ALTER TABLE review_runs ADD COLUMN owner TEXT");
   }
 
   async function meta(tx: SqliteExecutor, key: string) {
@@ -483,15 +547,10 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       id, 1, JSON.stringify(tombstone));
   }
 
-  async function tombstoned(tx: SqliteExecutor, check: { value?: string; session?: string; entry?: string; scope?: string; topic?: string }) {
+  async function tombstoned(tx: SqliteExecutor, check: { value?: string }) {
     for (const item of await exclusions(tx)) {
       const tomb = item.tombstone;
-      if (!tomb) continue;
-      if (tomb.kind === "value" && check.value !== undefined && tomb.valueHash === valueHash(check.value)) return "withdrawn value";
-      if (tomb.kind === "source" && check.session !== undefined && check.entry !== undefined &&
-          tomb.session === check.session && tomb.entry === check.entry) return "withdrawn source";
-      if (tomb.kind === "topic" && check.scope !== undefined && check.topic !== undefined &&
-          tomb.scope === check.scope && tomb.topic === check.topic) return "withdrawn topic";
+      if (tomb?.kind === "value" && check.value !== undefined && tomb.valueHash === valueHash(check.value)) return "withdrawn value";
     }
     return undefined;
   }
@@ -503,6 +562,10 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     }
     if (entry.provenance?.topic) {
       await addTombstone(tx, { kind: "topic", scope: entry.scope, topic: entry.provenance.topic });
+    }
+    const tokens = [...new Set(contentTerms(entry.text).map(termHash))].sort();
+    if (tokens.length > 0) {
+      await addTombstone(tx, { kind: "similar", scope: entry.scope, tokens });
     }
   }
 
@@ -563,8 +626,21 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
 
   async function reviewManualValue(tx: SqliteExecutor) {
     const raw = await meta(tx, "review-manual");
-    const value = Number(raw ?? "0");
-    return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+    if (!raw) return undefined;
+    const parsed = parseJson<unknown>(raw);
+    if (typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed > 0) return { at: parsed };
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const item = parsed as Record<string, unknown>;
+      if (Number.isSafeInteger(item.at) && (item.at as number) > 0 &&
+          (item.session === undefined || (typeof item.session === "string" && item.session.length > 0 && item.session.length <= 128))) {
+        return { at: item.at as number, ...(item.session !== undefined ? { session: item.session as string } : {}) };
+      }
+    }
+    return undefined;
+  }
+
+  function manualForSession(manual: { at: number; session?: string } | undefined, session: string) {
+    return manual && (manual.session === undefined || manual.session === session) ? manual : undefined;
   }
 
   async function reviewFailureValue(tx: SqliteExecutor) {
@@ -606,25 +682,73 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     },
     async learn(input: Input, topic: string, source: string, expected: string, allowed: () => boolean, provenance?: Provenance) {
       const id = hash(JSON.stringify(["preference", input.scope, topic]));
-      const saved = await db.transaction(async tx => {
-        if (!allowed() || await meta(tx, "owner-policy") !== expected ||
-            await tx.get("SELECT id FROM versions WHERE id=?", id) ||
-            await tx.get("SELECT id FROM excluded WHERE id=?", id) ||
-            await tombstoned(tx, { value: input.text, scope: input.scope, topic }) ||
-            await tx.get("SELECT id FROM records WHERE scope=? AND kind='preference' AND source NOT LIKE 'conversation:%'", input.scope) ||
-            await tx.get("SELECT id FROM records WHERE scope=? AND kind='preference' AND revision=?", input.scope, hash(input.text))) return false;
-        for (const row of await tx.all<Row>("SELECT * FROM records WHERE scope=? AND kind='preference'", input.scope)) {
-          if (parseProvenance(row.provenance)?.topic === topic) return false;
+      const normalized = normalizeText(input.text);
+      const candidateId = candidateIdFor("preference", input.scope, input.date, normalized);
+      const outcome = await db.transaction(async tx => {
+        if (!allowed()) return false;
+        const raw = await meta(tx, "owner-policy");
+        if (!raw || raw !== expected) return false;
+        const policy = parsePolicy(raw, true);
+        const learning = policy?.learning;
+        if (!policy || !learning || !policy.providers.includes(learning.provider)) return false;
+        if (learning.save !== "auto" && learning.save !== "review") return false;
+        if (!learning.scopes.includes(input.scope)) return false;
+        try { validate(input); } catch { return false; }
+        const session = provenance?.session ?? "";
+        const entry = provenance?.entry ?? "";
+        const excluded = await exclusions(tx);
+        if (excluded.some(item => item.id === id) ||
+            matchesExactTombstone(excluded, { value: input.text }) ||
+            (session && entry && matchesExactTombstone(excluded, { session, entry }))) return "rejected";
+        const possibleForgotten = !!matchesPossibleTombstone(excluded, { scope: input.scope, text: input.text, topics: [topic] });
+        if (await tx.get("SELECT id FROM versions WHERE id=?", id)) return "duplicate";
+        const knownCandidate = await tx.get<{ status: string }>("SELECT status FROM candidates WHERE id=?", candidateId);
+        if (knownCandidate) {
+          if (knownCandidate.status === "pending") return "pending";
+          if (knownCandidate.status === "saved") return "duplicate";
+          return "rejected";
+        }
+        const records = await tx.all<Row>("SELECT * FROM records WHERE scope=? AND kind='preference'", input.scope);
+        let conflictSnapshot: { id: string; version: number; revision: string; kind: string; scope: string; date: string; text: string } | undefined;
+        for (const row of records) {
+          if (!String(row.source).startsWith("conversation:")) return "duplicate";
+          let liveText: string;
+          try {
+            if (row.file) liveText = read(row.file);
+            else liveText = row.body ?? "";
+          } catch { continue; }
+          if (row.revision === hash(input.text) || parseProvenance(row.provenance)?.topic === topic) return "duplicate";
+          const relation = relationToRecord(
+            { kind: "preference", scope: input.scope, date: input.date, text: input.text },
+            { kind: row.kind, scope: row.scope, date: row.date, text: liveText },
+          );
+          if (relation === "duplicate") return "duplicate";
+          if (relation === "conflict" && !conflictSnapshot) {
+            conflictSnapshot = { id: row.id, version: row.version, revision: row.revision, kind: row.kind, scope: row.scope, date: row.date, text: safeExistingText(liveText) };
+          }
+        }
+        const recordProvenance: Provenance = {
+          ...(provenance ?? {}), basis: "preference", topic,
+          quote: provenance?.quote ?? input.text, recorded: input.date,
+        };
+        const reason = conflictSnapshot ? "conflict" : possibleForgotten ? "possibly_forgotten" : learning.save === "review" ? "review_only" : undefined;
+        if (reason) {
+          await tx.run("INSERT INTO candidates(id,run,created,kind,scope,date,text,quote,basis,sourceSession,sourceEntry,status,reason,recordId,existing,provenance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            candidateId, null, Date.now(), "preference", input.scope, input.date, input.text, input.text, "owner_statement",
+            session, entry, "pending", reason, null, conflictSnapshot ? JSON.stringify(conflictSnapshot) : null, JSON.stringify(recordProvenance));
+          return "pending";
         }
         const revision = hash(input.text);
-        const recordProvenance: Provenance = { ...(provenance ?? {}), basis: "preference", topic };
         await insert(tx, { ...input, provenance: recordProvenance, id, source, version: 1, revision, originRevision: revision });
         await bumpGeneration(tx);
+        await tx.run("INSERT INTO candidates(id,run,created,kind,scope,date,text,quote,basis,sourceSession,sourceEntry,status,reason,recordId,existing,provenance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          candidateId, null, Date.now(), "preference", input.scope, input.date, input.text, input.text, "owner_statement",
+          session, entry, "saved", "auto", id, null, JSON.stringify(recordProvenance));
         if (!allowed()) throw Error("Learning permission changed");
-        return true;
+        return "saved";
       });
-      if (saved) await syncState();
-      return saved;
+      if (outcome === "saved") await syncState();
+      return outcome;
     },
     async remember(input: Input) {
       const entry = await db.transaction(async tx => {
@@ -860,11 +984,18 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       await syncState();
       return report;
     },
-    async reviewManual(value?: number | null) {
+    async reviewManual(value?: number | { at: number; session?: string } | null) {
       if (value === null) await db.run("DELETE FROM meta WHERE key='review-manual'");
-      else if (value !== undefined) await setMeta(db, "review-manual", String(value));
+      else if (value !== undefined) {
+        const stored = typeof value === "number" ? value : JSON.stringify(value);
+        await setMeta(db, "review-manual", String(stored));
+      }
       const current = await reviewManualValue(db);
-      return current;
+      return current?.at;
+    },
+    async reviewRunningSessions(): Promise<string[]> {
+      const rows = await db.all<{ session: string }>("SELECT DISTINCT session FROM review_runs WHERE status='running'");
+      return rows.map(row => String(row.session)).filter(Boolean);
     },
     async reviewStatus(): Promise<ReviewStatus> {
       return db.transaction(async tx => {
@@ -891,7 +1022,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     },
     async reviewOffer(input: { session: string; since: number; turns: unknown; batch: number; cooldownMs: number; leaseMs: number; now: number }) {
       return db.transaction(async tx => {
-        const manual = await reviewManualValue(tx);
+        const manual = manualForSession(await reviewManualValue(tx), input.session);
         const running = await tx.all<{ id: string; started: number }>("SELECT id,started FROM review_runs WHERE status='running'");
         if (running.some(row => Number(row.started) + input.leaseMs > input.now)) {
           return { due: false, active: true, cooldown: false, unreviewed: 0, manual: manual !== undefined, reason: "active" };
@@ -910,16 +1041,21 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       });
     },
     async reviewClaim(input: {
-      session: string; policyDigest: string; provider: string; model: string; scopes: string[]; save: "auto" | "review";
+      session: string; owner?: string; policyDigest: string; provider: string; model: string; scopes: string[]; save: "auto" | "review";
       since: number; turns: unknown; batch: number; cooldownMs: number; leaseMs: number; now: number;
     }) {
       return db.transaction(async tx => {
+        const raw = await meta(tx, "owner-policy");
+        if (!raw || hash(raw) !== input.policyDigest ||
+            !learningForReviewRun(raw, { provider: input.provider, model: input.model, scopes: input.scopes, save: input.save, started: input.now })) {
+          return { reason: "policy_changed" } as const;
+        }
         const old = await tx.all<{ id: string; started: number }>("SELECT id,started FROM review_runs WHERE status='running'");
         if (old.some(row => Number(row.started) + input.leaseMs > input.now)) return { reason: "active" } as const;
         for (const row of old) {
           await tx.run("UPDATE review_runs SET status='failed', finished=?, error='lease_expired' WHERE id=? AND status='running'", input.now, row.id);
         }
-        const manual = await reviewManualValue(tx);
+        const manual = manualForSession(await reviewManualValue(tx), input.session);
         const failure = await reviewFailureValue(tx);
         if (manual === undefined && failure && input.now - failure.at < input.cooldownMs) return { reason: "cooldown" } as const;
         const reviewed = new Set((await tx.all<{ entry: string }>("SELECT entry FROM reviewed_turns WHERE session=?", input.session)).map(row => row.entry));
@@ -933,29 +1069,57 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         if (manual === undefined && turns.length < input.batch && !turns.some(turn => turn.signal)) {
           return { reason: "not_due", unreviewed: turns.length } as const;
         }
-        const existing = await reviewRows(tx, input.scopes);
+        const existing = sanitizeExisting(await reviewRows(tx, input.scopes), input.scopes);
         const runId = randomUUID();
-        await tx.run("INSERT INTO review_runs(id,started,finished,status,provider,model,turns,input,output,cacheRead,cacheWrite,duration,saved,pending,rejected,duplicates,error,policy,evidence,session,scopes,save) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        await tx.run("INSERT INTO review_runs(id,started,finished,status,provider,model,turns,input,output,cacheRead,cacheWrite,duration,saved,pending,rejected,duplicates,error,policy,evidence,session,scopes,save,owner) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           runId, input.now, null, "running", input.provider, input.model, turns.length,
           0, 0, 0, 0, 0, 0, 0, 0, 0, null, input.policyDigest, JSON.stringify(turns),
-          input.session, JSON.stringify(input.scopes), input.save);
+          input.session, JSON.stringify(input.scopes), input.save, input.owner ?? null);
         if (manual !== undefined) await tx.run("DELETE FROM meta WHERE key='review-manual'");
         const run: ReviewRunRow = {
           id: runId, started: input.now, status: "running", provider: input.provider, model: input.model,
           turns: turns.length, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, duration: 0,
           saved: 0, pending: 0, rejected: 0, duplicates: 0,
         };
-        return { run, turns, existing: existing.slice(0, 30).map(row => ({ kind: row.kind, scope: row.scope, date: row.date, text: row.text.slice(0, 200) })) } as const;
+        return { run, turns, existing } as const;
+      });
+    },
+    async reviewAuthorize(input: { runId: string; session: string; owner?: string; leaseMs?: number; now: number }) {
+      return db.transaction(async tx => {
+        const row = await tx.get<Record<string, unknown>>("SELECT * FROM review_runs WHERE id=?", input.runId);
+        if (!row) return { ok: false, reason: "unknown_run" } as const;
+        if (String(row.session) !== input.session || (input.owner !== undefined && String(row.owner ?? "") !== input.owner)) {
+          return { ok: false, reason: "session_mismatch" } as const;
+        }
+        if (String(row.status) !== "running") return { ok: false, reason: "not_running" } as const;
+        const started = Number(row.started);
+        if (input.leaseMs !== undefined && started + input.leaseMs <= input.now) return { ok: false, reason: "lease_expired" } as const;
+        const raw = await meta(tx, "owner-policy");
+        const scopes = parseJson<string[]>(String(row.scopes)) ?? [];
+        if (!raw || hash(raw) !== String(row.policy ?? "") ||
+            !learningForReviewRun(raw, {
+              provider: String(row.provider), model: String(row.model), scopes,
+              save: String(row.save), started,
+            })) {
+          return { ok: false, reason: "revoked" } as const;
+        }
+        return { ok: true } as const;
       });
     },
     async reviewCommit(input: {
-      runId: string; policyDigest: string; allowed: boolean; status: "ok" | "error" | "cancelled" | "timeout";
+      runId: string; session?: string; owner?: string; policyDigest: string; allowed: boolean;
+      status: "ok" | "error" | "cancelled" | "timeout";
       errorCode?: string; rawOutput?: string; usage?: { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown };
-      durationMs?: unknown; now: number;
+      durationMs?: unknown; leaseMs?: number; now: number;
+      stillAuthorized?: () => Promise<boolean> | boolean;
     }) {
       const outcome = await db.transaction(async tx => {
         const row = await tx.get<Record<string, unknown>>("SELECT * FROM review_runs WHERE id=?", input.runId);
         if (!row) throw Error("Unknown review run");
+        if ((input.session !== undefined && String(row.session) !== input.session) ||
+            (input.owner !== undefined && String(row.owner ?? "") !== input.owner)) {
+          return { status: "rejected", error: "session_mismatch" } as const;
+        }
         if (String(row.status) !== "running") {
           return { status: String(row.status), duplicate: true, saved: Number(row.saved), pending: Number(row.pending),
             rejected: Number(row.rejected), duplicates: Number(row.duplicates) } as const;
@@ -965,7 +1129,19 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           cacheRead: usageValue(input.usage?.cacheRead), cacheWrite: usageValue(input.usage?.cacheWrite),
         };
         const duration = usageValue(input.durationMs, 3_600_000);
-        if (row.policy !== input.policyDigest || !input.allowed) {
+        const started = Number(row.started);
+        if (input.leaseMs !== undefined && started + input.leaseMs <= input.now) {
+          await tx.run("UPDATE review_runs SET status='failed', finished=?, error='lease_expired', input=?, output=?, cacheRead=?, cacheWrite=?, duration=? WHERE id=?",
+            input.now, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, input.runId);
+          return { status: "failed", error: "lease_expired" } as const;
+        }
+        const raw = await meta(tx, "owner-policy");
+        const scopes = parseJson<string[]>(String(row.scopes)) ?? [];
+        const stillAuthorized = !input.allowed || !raw || hash(raw) !== String(row.policy ?? "") || hash(raw) !== input.policyDigest ||
+          !learningForReviewRun(raw, {
+            provider: String(row.provider), model: String(row.model), scopes, save: String(row.save), started,
+          }) || (input.stillAuthorized ? !(await input.stillAuthorized()) : false);
+        if (stillAuthorized) {
           await tx.run("UPDATE review_runs SET status='rejected', finished=?, error='revoked', input=?, output=?, cacheRead=?, cacheWrite=?, duration=? WHERE id=?",
             input.now, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, duration, input.runId);
           return { status: "rejected", error: "revoked" } as const;
@@ -986,7 +1162,6 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           return { status: "failed", error: parsed.error } as const;
         }
         const session = String(row.session);
-        const scopes = parseJson<string[]>(String(row.scopes)) ?? [];
         const save = String(row.save) === "auto" ? "auto" : "review";
         const evidence = parseJson<ReviewTurn[]>(String(row.evidence));
         if (!Array.isArray(evidence) || evidence.length === 0) {
@@ -998,17 +1173,32 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         const sources = sourceMap(evidence);
         const excluded = await exclusions(tx);
         const excludedIds = new Set(excluded.map(item => item.id));
-        const existing = await reviewRows(tx, scopes);
-        const today = new Date(input.now).toISOString().slice(0, 10);
+        const existingRecords = await reviewRows(tx, scopes);
+        const pendingRows = (await tx.all<{ scope: string; kind: string; date: string; text: string }>(
+          "SELECT scope,kind,date,text FROM candidates WHERE status='pending'")).map(row => ({
+            scope: row.scope, kind: row.kind, date: row.date, text: row.text,
+          }));
         let saved = 0, pending = 0, rejected = 0, duplicates = 0;
+
+        type WorkItem = {
+          candidate: (typeof parsed.candidates)[number];
+          check: Extract<Awaited<ReturnType<typeof checkCandidate>>, { ok: true }>;
+          normalized: string;
+          candidateId: string;
+          recordId: string;
+          possibleForgotten: boolean;
+          batchDuplicate: boolean;
+          batchConflict: boolean;
+        };
+        const items: WorkItem[] = [];
         for (const candidate of parsed.candidates) {
           const check = checkCandidate(candidate, evidence, scopes, sources.get(candidate.sourceEntry));
           if (!check.ok) { rejected++; continue; }
           const normalized = normalizeText(candidate.text);
           const candidateId = candidateIdFor(candidate.kind, candidate.scope, candidate.date, normalized);
           const recordId = recordIdFor(session, candidate.sourceEntry, candidate.kind, candidate.scope, candidate.date, normalized);
-          if (excludedIds.has(recordId) || matchesTombstone(excluded, { value: candidate.text }) ||
-              matchesTombstone(excluded, { session, entry: candidate.sourceEntry })) {
+          if (excludedIds.has(recordId) || matchesExactTombstone(excluded, { value: candidate.text }) ||
+              matchesExactTombstone(excluded, { session, entry: candidate.sourceEntry })) {
             rejected++; continue;
           }
           const knownCandidate = await tx.get<{ status: string }>("SELECT status FROM candidates WHERE id=?", candidateId);
@@ -1017,59 +1207,85 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
             else duplicates++;
             continue;
           }
-          const topicKey = candidate.kind === "preference" ? preferenceTopicKey(candidate.text) : undefined;
-          const topicName = topicKey === "concise:yes" ? "concise" : topicKey === "language:zh" ? "chinese" : topicKey === "language:en" ? "english" : undefined;
-          let duplicate = false;
-          let conflict: (typeof existing)[number] | undefined;
-          for (const record of existing) {
-            if (record.scope !== candidate.scope || record.kind !== candidate.kind) continue;
-            const recordNormalized = normalizeText(record.text);
-            if (candidate.kind === "event") {
-              if (record.date === candidate.date && recordNormalized === normalized) { duplicate = true; break; }
-              if (record.date === candidate.date && similarText(record.text, candidate.text)) { conflict = record; break; }
-              continue;
-            }
-            if (recordNormalized === normalized) { duplicate = true; break; }
-            if (candidate.kind === "preference") {
-              const recordTopic = preferenceTopicKey(record.text);
-              if (topicKey && recordTopic && topicKey.split(":")[0] === recordTopic.split(":")[0]) {
-                if (topicKey === recordTopic) duplicate = true;
-                else conflict = record;
-                break;
-              }
-            }
-            if (similarText(record.text, candidate.text)) { conflict = record; break; }
+          const possibleForgotten = !!matchesPossibleTombstone(excluded, {
+            scope: candidate.scope, text: candidate.text,
+            topics: candidate.kind === "preference" ? preferenceTopicNames(candidate.text) : [],
+          });
+          items.push({ candidate, check, normalized, candidateId, recordId, possibleForgotten, batchDuplicate: false, batchConflict: false });
+        }
+        for (let i = 0; i < items.length; i++) {
+          const left = items[i]!;
+          if (left.batchDuplicate) continue;
+          const statement: Statement = { kind: left.candidate.kind, scope: left.candidate.scope, date: left.candidate.date, text: left.candidate.text };
+          for (const candidateRow of pendingRows) {
+            const relation = relationToRecord(statement, candidateRow);
+            if (relation === "duplicate") { left.batchDuplicate = true; break; }
+            if (relation === "conflict") left.batchConflict = true;
           }
-          if (duplicate) { duplicates++; continue; }
+          if (left.batchDuplicate) { duplicates++; continue; }
+          for (let j = i + 1; j < items.length; j++) {
+            const right = items[j]!;
+            if (right.batchDuplicate) continue;
+            const relation = relationToRecord(statement, {
+              kind: right.candidate.kind, scope: right.candidate.scope, date: right.candidate.date, text: right.candidate.text,
+            });
+            if (relation === "duplicate") {
+              right.batchDuplicate = true;
+              duplicates++;
+            } else if (relation === "conflict") {
+              left.batchConflict = true;
+              right.batchConflict = true;
+            }
+          }
+        }
+        for (const item of items) {
+          if (item.batchDuplicate) continue;
+          const { candidate, check } = item;
+          let duplicateActive = false;
+          let conflictRecord: (typeof existingRecords)[number] | undefined;
+          for (const record of existingRecords) {
+            const relation = relationToRecord(candidate, record);
+            if (relation === "duplicate") { duplicateActive = true; break; }
+            if (relation === "conflict") { conflictRecord = record; break; }
+          }
+          if (duplicateActive) { duplicates++; continue; }
+          const topicName = candidate.kind === "preference" ? preferenceTopicName(candidate.text) : undefined;
           const provenance: Provenance = {
-            basis: candidate.basis, session, entry: candidate.sourceEntry, recorded: today, quote: candidate.quote,
+            basis: candidate.basis, session, entry: candidate.sourceEntry, recorded: check.sourceDate, quote: candidate.quote,
             run: input.runId,
             ...(check.source.type === "tool" && check.source.toolName ? { tool: check.source.toolName } : {}),
             ...(topicName ? { topic: topicName } : {}),
           };
-          const existingSnapshot = conflict
-            ? { id: conflict.id, version: conflict.version, revision: conflict.revision, kind: conflict.kind, scope: conflict.scope, date: conflict.date, text: conflict.text }
+          const existingSnapshot = conflictRecord
+            ? { id: conflictRecord.id, version: conflictRecord.version, revision: conflictRecord.revision, kind: conflictRecord.kind,
+                scope: conflictRecord.scope, date: conflictRecord.date, text: safeExistingText(conflictRecord.text) }
             : undefined;
-          if (!conflict && !check.pendingReason && save === "auto" && (candidate.kind === "preference" || candidate.kind === "lesson") && check.evidenced) {
+          const reason = conflictRecord || item.batchConflict ? "conflict" : item.possibleForgotten ? "possibly_forgotten" : check.pendingReason ?? "manual_review";
+          const autoSave = save === "auto" && !conflictRecord && !item.batchConflict && !item.possibleForgotten &&
+            !check.pendingReason && check.autoSave && (candidate.kind === "preference" || candidate.kind === "lesson");
+          if (autoSave) {
             try {
               await insert(tx, {
-                id: recordId, version: 1, kind: candidate.kind, scope: candidate.scope, date: candidate.date, text: candidate.text,
+                id: item.recordId, version: 1, kind: candidate.kind, scope: candidate.scope, date: candidate.date, text: candidate.text,
                 source: `conversation:${session}:${candidate.sourceEntry}`, originRevision: hash(candidate.text),
                 revision: hash(candidate.text), provenance,
               });
               await tx.run("INSERT INTO candidates(id,run,created,kind,scope,date,text,quote,basis,sourceSession,sourceEntry,status,reason,recordId,existing,provenance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                candidateId, input.runId, input.now, candidate.kind, candidate.scope, candidate.date, candidate.text,
-                candidate.quote, candidate.basis, session, candidate.sourceEntry, "saved", "auto", recordId, null, JSON.stringify(provenance));
+                item.candidateId, input.runId, input.now, candidate.kind, candidate.scope, candidate.date, candidate.text,
+                candidate.quote, candidate.basis, session, candidate.sourceEntry, "saved", "auto", item.recordId, null, JSON.stringify(provenance));
               await bumpGeneration(tx);
+              existingRecords.push({
+                id: item.recordId, version: 1, revision: hash(candidate.text), kind: candidate.kind, scope: candidate.scope,
+                date: candidate.date, text: candidate.text,
+              });
               saved++;
               continue;
             } catch {
               rejected++; continue;
             }
           }
-          const reason = conflict ? "conflict" : check.pendingReason ?? "manual_review";
           await tx.run("INSERT INTO candidates(id,run,created,kind,scope,date,text,quote,basis,sourceSession,sourceEntry,status,reason,recordId,existing,provenance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            candidateId, input.runId, input.now, candidate.kind, candidate.scope, candidate.date, candidate.text,
+            item.candidateId, input.runId, input.now, candidate.kind, candidate.scope, candidate.date, candidate.text,
             candidate.quote, candidate.basis, session, candidate.sourceEntry, "pending", reason, null,
             existingSnapshot ? JSON.stringify(existingSnapshot) : null, JSON.stringify(provenance));
           pending++;
@@ -1090,31 +1306,48 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         const row = await tx.get<Record<string, unknown>>("SELECT * FROM candidates WHERE id=?", id);
         if (!row || String(row.status) !== "pending") throw Error("Candidate is not pending");
         const candidate = candidateFromRow(row);
-        const excluded = await exclusions(tx);
-        if (matchesTombstone(excluded, { value: candidate.text }) ||
-            matchesTombstone(excluded, { session: candidate.sourceSession, entry: candidate.sourceEntry })) {
-          throw Error("This candidate was withdrawn and cannot be restored from old conversation evidence.");
-        }
-        const normalized = normalizeText(candidate.text);
-        const recordId = recordIdFor(candidate.sourceSession, candidate.sourceEntry, candidate.kind, candidate.scope, candidate.date, normalized);
-        if (excluded.some(item => item.id === recordId)) throw Error("This candidate was withdrawn.");
         if (!REVIEW_KINDS.includes(candidate.kind as typeof REVIEW_KINDS[number]) ||
             !validDate(candidate.date) || !candidate.text.trim() || !candidate.scope.trim()) {
           throw Error("Invalid candidate");
         }
-        const today = new Date().toISOString().slice(0, 10);
-        const provenance: Provenance = {
-          ...(candidate.provenance ?? {}), basis: candidate.basis, session: candidate.sourceSession,
-          entry: candidate.sourceEntry, recorded: today, quote: candidate.quote,
-        };
+        if (looksSecret(candidate.text) || looksSecret(candidate.quote) || looksInjection(candidate.text) || looksInjection(candidate.quote)) {
+          throw Error("Invalid candidate");
+        }
+        const excluded = await exclusions(tx);
+        const normalized = normalizeText(candidate.text);
+        const recordId = recordIdFor(candidate.sourceSession, candidate.sourceEntry, candidate.kind, candidate.scope, candidate.date, normalized);
+        if (excluded.some(item => item.id === recordId) ||
+            matchesExactTombstone(excluded, { value: candidate.text }) ||
+            matchesExactTombstone(excluded, { session: candidate.sourceSession, entry: candidate.sourceEntry })) {
+          throw Error("This candidate was withdrawn and cannot be restored from old conversation evidence.");
+        }
+        const topics = candidate.kind === "preference" ? preferenceTopicNames(candidate.text) : [];
+        if (matchesPossibleTombstone(excluded, { scope: candidate.scope, text: candidate.text, topics }) &&
+            candidate.reason !== "possibly_forgotten") {
+          throw Error("This candidate may match a forgotten memory; refresh candidates and review it again.");
+        }
         const existingView = await reviewRows(tx, [candidate.scope]);
         for (const record of existingView) {
-          if (record.kind !== candidate.kind || record.scope !== candidate.scope) continue;
-          if (normalizeText(record.text) === normalized && (candidate.kind !== "event" || record.date === candidate.date)) {
+          if (record.kind !== candidate.kind) continue;
+          const relation = relationToRecord(candidate, record);
+          if ((relation === "duplicate" || relation === "conflict") && candidate.existing && candidate.existing.id === record.id) continue;
+          if (relation === "duplicate") {
             await tx.run("UPDATE candidates SET status='saved', recordId=?, reason='duplicate' WHERE id=?", record.id, id);
             return { status: "saved", recordId: record.id, duplicate: true } as const;
           }
+          if (relation === "conflict") {
+            throw Error("Memory changed; this candidate conflicts with a current record. Refresh candidates and review again.");
+          }
         }
+        const fallbackDate = new Date().toISOString().slice(0, 10);
+        const recorded = candidate.provenance?.recorded && validDate(candidate.provenance.recorded)
+          ? candidate.provenance.recorded : fallbackDate;
+        const topicName = candidate.kind === "preference" ? (candidate.provenance?.topic ?? preferenceTopicName(candidate.text)) : undefined;
+        const provenance: Provenance = {
+          ...(candidate.provenance ?? {}), basis: candidate.basis, session: candidate.sourceSession,
+          entry: candidate.sourceEntry, recorded, quote: candidate.quote,
+          ...(topicName ? { topic: topicName } : {}),
+        };
         if (candidate.existing) {
           const liveRow = await tx.get<Row>("SELECT * FROM records WHERE id=?", candidate.existing.id);
           if (!liveRow) throw Error("Memory changed; refresh candidates and review again.");
@@ -1127,7 +1360,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           await tx.run("DELETE FROM records WHERE id=?", live.id);
           await tombstoneRecord(tx, live);
           const corrected = await insert(tx, {
-            ...live, text: candidate.text, revision: hash(candidate.text), version: live.version + 1, provenance,
+            ...live, kind: candidate.kind, scope: candidate.scope, date: candidate.date, text: candidate.text,
+            revision: hash(candidate.text), version: live.version + 1, provenance,
           }, false, true);
           await bumpGeneration(tx);
           await tx.run("UPDATE candidates SET status='saved', recordId=?, reason='approved_correction' WHERE id=?", corrected.id, id);
@@ -1152,6 +1386,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         const candidate = candidateFromRow(row);
         await tx.run("UPDATE candidates SET status='dismissed', reason='owner' WHERE id=?", id);
         await addTombstone(tx, { kind: "value", valueHash: valueHash(candidate.text) });
+        const tokens = [...new Set(contentTerms(candidate.text).map(termHash))].sort();
+        if (tokens.length > 0) await addTombstone(tx, { kind: "similar", scope: candidate.scope, tokens });
         await bumpGeneration(tx);
       });
       await syncState();

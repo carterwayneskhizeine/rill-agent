@@ -3,9 +3,10 @@ import { isAbsolute, join, resolve } from "node:path";
 import { allow, constant, deny, PI_WORKSPACE, defineFacet, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { callerKey, People, RolePersons, SessionAccess, ServerRuntime, admitOwner, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
-import { lastingPreference, type Policy, type Grant, type LearningPolicy, type RecallResult, type RecallStatus, memory, permissions, recall, review, reviewWorker, primary } from "./contract.ts";
+import { lastingPreference, type Policy, type Grant, type RecallResult, type RecallStatus, memory, permissions, recall, review, reviewWorker, primary } from "./contract.ts";
 import { type Entry, type MemoryState, type Snapshot, openMemory } from "./memory.ts";
 import { buildReviewPrompt, sanitizeTurns, REVIEW_BATCH_TURNS } from "./review.ts";
+import { parsePolicy } from "./policy.ts";
 
 type Store = Awaited<ReturnType<typeof openMemory>>;
 
@@ -49,40 +50,6 @@ async function openStore(root: string, person: string): Promise<Store> {
   return await openMemory(ownerDirectory(root, person), openNodeSqliteDatabase);
 }
 
-function validList(list: unknown): list is string[] {
-  return Array.isArray(list) && list.length <= 32 &&
-    list.every(item => typeof item === "string" && item.length <= 128 && item.trim() && item === item.trim());
-}
-
-function parseLearning(value: unknown): LearningPolicy | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const item = value as Record<string, unknown>;
-  if (!Array.isArray(item.scopes) || item.scopes.length === 0 || item.scopes.length > 32 ||
-      !item.scopes.every(scope => typeof scope === "string" && scope.trim() && scope === scope.trim() && scope.length <= 128)) return undefined;
-  if (typeof item.provider !== "string" || !item.provider.trim() || item.provider !== item.provider.trim() || item.provider.length > 128) return undefined;
-  if (typeof item.model !== "string" || !item.model.trim() || item.model !== item.model.trim() || item.model.length > 128) return undefined;
-  if (item.save !== "auto" && item.save !== "review") return undefined;
-  if (!Number.isSafeInteger(item.since) || (item.since as number) <= 0) return undefined;
-  return { scopes: [...item.scopes] as string[], provider: item.provider, model: item.model, save: item.save, since: item.since as number };
-}
-
-function parsePolicy(raw: string | undefined, strict = false): Policy | undefined {
-  if (raw === undefined) return strict ? undefined : { mode: "all", scopes: [], providers: [] };
-  try {
-    const p = JSON.parse(raw);
-    if (["all", "ask", "disabled"].includes(p.mode) && validList(p.scopes) && validList(p.providers) &&
-        (!p.core || (typeof p.core.id === "string" && typeof p.core.revision === "string"))) {
-      let learning: LearningPolicy | undefined;
-      if (p.learning !== undefined) {
-        learning = parseLearning(p.learning);
-        if (!learning && strict) return undefined;
-      }
-      return { mode: p.mode, scopes: p.scopes, providers: p.providers, core: p.core, ...(learning ? { learning } : {}) };
-    }
-  } catch {}
-  return undefined;
-}
-
 function policy(raw?: string): Policy {
   return parsePolicy(raw) ?? { mode: "disabled", scopes: [], providers: [] };
 }
@@ -97,19 +64,46 @@ function reviewCooldownMs() {
   return Number.isFinite(value) && value >= 0 ? Math.min(Math.floor(value), 3_600_000) : 60_000;
 }
 
+async function boundedCall<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T | undefined>(resolve => { timer = setTimeout(() => resolve(undefined), ms); }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function cancelReviewSessions(runtime: any, sessions: readonly string[], person: string, ctx: any) {
+  await Promise.all(sessions.map(async session => {
+    if (!session || !runtime?.currentWorker?.(session)) return;
+    try {
+      await boundedCall(
+        runtime.host.root(async (rootCtx: any) => (await rootCtx.get(reviewWorker, { session: session as any })).cancel({ person }, rootCtx), ctx),
+        500,
+      );
+    } catch {}
+  }));
+}
+
 export default defineFacet((host, self) => {
   self.contribute(Preferences, [primary]);
   const observed = new Set<string>();
   let epoch = 0;
   const grants = new Map<string, Grant>();
-  host.serve(permissions, (_params, principal) => {
+  host.serve(permissions, (_params, principal, _admitted, self) => {
     const { person } = principal as Extract<PiRoamPrincipal, { kind: "person" }>;
+    const runtime = self.registry(ServerRuntime);
     return {
-      async access({ action, key, scope, id, revision }) {
+      async access({ action, key, scope, id, revision }: any, ctx?: any) {
         if (action === "policy" || action === "configure") {
           const root = memoryRoot();
           if (!root) throw Error("Memory is unavailable");
           const store = await openStore(root, person);
+          let running: string[] = [];
+          let response: string;
           try {
             if (action === "configure") {
               const next = parsePolicy(scope, true);
@@ -122,11 +116,14 @@ export default defineFacet((host, self) => {
               if (next.learning) next.learning.since = Date.now();
               await store.policy(JSON.stringify(next));
               await store.reviewManual(null);
+              running = await store.reviewRunningSessions();
               epoch++;
               grants.clear();
             }
-            return JSON.stringify({ ...policy(await store.policy()), observed: [...observed] });
+            response = JSON.stringify({ ...policy(await store.policy()), observed: [...observed] });
           } finally { await store.close(); }
+          if (running.length) await cancelReviewSessions(runtime.value, running, person, ctx);
+          return response;
         }
         const grant = grants.get(key);
         if (grant?.person === person) {
@@ -163,16 +160,17 @@ export default defineFacet((host, self) => {
           const topic = query.length <= 100 && lastingPreference(query);
           const [entry, timestamp] = turn.split(":");
           const time = Number(timestamp);
-          if (!topic || !raw || !settings.learning || !entry || !Number.isSafeInteger(time) ||
+          if (!topic || !raw || !settings.learning || !settings.providers.includes(settings.learning.provider) ||
+              !entry || !Number.isSafeInteger(time) ||
               time <= settings.learning.since || time > Date.now() || !(await store.verify()).ok) {
             return reply("denied", "ineligible");
           }
           const date = new Date(time).toISOString().slice(0, 10);
-          const saved = await store.learn({
+          const outcome = await store.learn({
             kind: "preference", scope: settings.learning.scopes[0]!, date, text: query,
           }, topic, "conversation:" + session + ":" + entry, raw, () => started === epoch && privateSession(),
           { session, entry, recorded: date, basis: "preference" });
-          return reply(saved ? "ok" : "empty", "learning");
+          return reply(outcome === "saved" ? "ok" : outcome === "pending" ? "pending" : "empty", outcome || "ineligible");
         }
         if (operation === "access" && observed.size < 64) observed.add(provider);
         const shared = settings.mode === "all";
@@ -351,7 +349,7 @@ export default defineFacet((host, self) => {
           const verification = await store.verify();
           if (!verification.ok) return JSON.stringify({ run: null, reason: "blocked", message: verification.problem });
           const result = await store.reviewClaim({
-            session, policyDigest: createHash("sha256").update(raw).digest("hex"),
+            session, owner: person, policyDigest: createHash("sha256").update(raw).digest("hex"),
             provider: learning.provider, model: learning.model, scopes: learning.scopes, save: learning.save,
             since: learning.since, turns: sanitizeTurns(body.turns), batch: REVIEW_BATCH_TURNS,
             cooldownMs: reviewCooldownMs(), leaseMs: reviewLeaseMs(), now: Date.now(),
@@ -363,19 +361,32 @@ export default defineFacet((host, self) => {
             turns: result.turns.length,
           });
         }
+        if (operation === "authorize") {
+          const runId = typeof body.runId === "string" && body.runId.length <= 100 ? body.runId : "";
+          if (!runId) return JSON.stringify({ ok: false, reason: "bad_request" });
+          const currentOwner = await privateOwner(ctx, session);
+          if (!currentOwner || currentOwner.person !== person) return JSON.stringify({ ok: false, reason: "private_session" });
+          const result = await store.reviewAuthorize({ runId, session, owner: person, leaseMs: reviewLeaseMs(), now: Date.now() });
+          return JSON.stringify(result);
+        }
         if (operation === "finish") {
           const runId = typeof body.runId === "string" && body.runId.length <= 100 ? body.runId : "";
           const status = ["ok", "error", "cancelled", "timeout"].includes(body.status as string) ? body.status as "ok" | "error" | "cancelled" | "timeout" : undefined;
           if (!runId || !status) return JSON.stringify({ status: "rejected", error: "bad_request" });
           const overlong = typeof body.rawOutput === "string" && body.rawOutput.length > 200000;
           const rawOutput = typeof body.rawOutput === "string" && !overlong ? body.rawOutput : "";
-          const allowed = enabled && !!(await privateOwner(ctx, session))?.person;
+          const currentOwner = await privateOwner(ctx, session);
+          const allowed = enabled && currentOwner?.person === person;
           const digest = raw ? createHash("sha256").update(raw).digest("hex") : "";
           const usage = body.usage && typeof body.usage === "object" && !Array.isArray(body.usage) ? body.usage as Record<string, unknown> : {};
           const result = await store.reviewCommit({
-            runId, policyDigest: digest, allowed, status: overlong ? "error" : status,
+            runId, session, owner: person, policyDigest: digest, allowed, status: overlong ? "error" : status,
             errorCode: overlong ? "output_too_large" : typeof body.errorCode === "string" ? body.errorCode.slice(0, 80) : undefined,
-            rawOutput, usage, durationMs: body.durationMs, now: Date.now(),
+            rawOutput, usage, durationMs: body.durationMs, leaseMs: reviewLeaseMs(), now: Date.now(),
+            stillAuthorized: async () => {
+              const latest = await privateOwner(ctx, session);
+              return latest?.person === person;
+            },
           });
           return JSON.stringify(result);
         }
@@ -407,7 +418,7 @@ export default defineFacet((host, self) => {
             if (!sessionOwner || sessionOwner.person !== person) throw Error("Review requires the owner's private session.");
             const verification = await store.verify();
             if (!verification.ok) throw Error(verification.problem);
-            await store.reviewManual(Date.now());
+            await store.reviewManual({ at: Date.now(), session });
             try {
               const result = await runtime.value.host.root(async (rootCtx: any) =>
                 (await rootCtx.get(reviewWorker, { session: session as any })).trigger({ person }, rootCtx), ctx);
@@ -431,6 +442,8 @@ export default defineFacet((host, self) => {
             await store.reviewManual(null);
             epoch++;
             grants.clear();
+            const running = await store.reviewRunningSessions();
+            if (running.length) await cancelReviewSessions(runtime.value, running, person, ctx);
           }
           if (action === "save") await store.remember({ kind, scope, date, text });
           if (action === "link" || action === "import") {
