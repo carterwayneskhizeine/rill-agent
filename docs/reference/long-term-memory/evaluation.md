@@ -1,6 +1,6 @@
 # Evidence and remaining acceptance work
 
-[Study scope](README.md) · [Routes](options.md) · [Proposed integration](integration-design.md)
+[Study scope](README.md) · [Routes](options.md) · [Midi integration](integration-design.md) · [Personal memory design](reflection-design.md)
 
 ## Release checks
 
@@ -188,7 +188,7 @@ On 2027-01-01 the stability fixes ran on a disposable HOME with a separate patch
 The scripted regression tests added for this work cover the cases not exercised by the live run: deterministic preference learning respecting Review only and learning off, quotes with one-off, negated, question, third-party, hypothetical, uncertain, fake-date and fake-lesson candidates, same-batch duplicate and conflict checks, pending approval rechecking changed records and tombstones, forgotten paraphrases and old-source replay, secret and full tool-output exclusion before the reviewer request, policy revocation before a request, during a model call and after a result, expired lease, duplicate completion, wrong session or owner, cancellation aborting the model request, formerly shared sessions, non-owner inputs and concurrent manual reviews. See the [stability postmortem](../../../postmortem/026-memory-review-stability.md).
 ## Step 2c reflection
 
-The baseline is Rill `6821ec0`. The [postmortem](../../../postmortem/027-memory-reflection-context.md) records both baseline candidate inputs and the reproduced owner-wide cooldown. The [implementation design](reflection-design.md) lists the parts of Step 2c beyond the verification and retry slice.
+The baseline is Rill `6821ec0`. The [postmortem](../../../postmortem/027-memory-reflection-context.md) records both baseline candidate inputs and the reproduced owner-wide cooldown. This section is a historical record of the Step 2c slice; the [current design](reflection-design.md) and [Step 2d acceptance](#personal-memory-experience-acceptance) record the replacement that followed it.
 
 | Evidence | Outcome |
 |---|---|
@@ -256,3 +256,44 @@ The first live merge attempt was rejected before approval because its quote span
 | 10. Web controls and source display | Chromium shows actual core text and its budget, the scope filter, record tier checkboxes, pending Before/After differences, saved change differences, source evidence, Review only, Auto-save, dismissal and undo. The live merge approval exercised the pending and saved diff display; the live tier move exercised the projection controls. |
 
 The source verifier uses the public, fork-aware Durable read inside the live worker. Roam's installed 1.12.0 source exposes a search-index remote internally but has no `v1/worker/search` export. The test harness can validate exact entries in its directly connected worker but does not register it in the production worker locator. Source recall fails closed when that locator cannot resolve a source. Both live models use OpenCode Go. No separate provider participated, and these small samples do not estimate general accuracy. The implementation added no storage engine, persistent service or dependency; the existing SQLite schema and Markdown files are unchanged.
+
+## Personal memory experience acceptance
+
+On 2027-01-01 Step 2d was checked in an isolated profile on loopback port 43705 with synthetic files, synthetic conversations and the real OpenCode Go `deepseek-v4.1-flash` model. The disposable HOME was `/root/.rill-ui-accept`; the test used no production profile, no real `/root/Code/rill-memory` data, no real personal memory and no synthetic message in the formal main chat. The production OpenCode Go provider key was entered into the isolated profile through the Web UI; no key value was printed, stored in this repository or committed. All temporary login links, helper scripts, browser screenshots and the isolated profile were deleted after verification.
+
+### Real Web UI and model scenarios
+
+| Scenario | Observed evidence |
+|---|---|
+| Empty state, populated files, graph and history | Chromium opened the real Memory page at desktop and 390-pixel widths. The empty state explained that Rill learns from private chats; the seeded store showed 2 core and 6 external files, Markdown content, links, last-change source, recent-change list and a heatmap. The graph showed real file nodes grouped as core and external with real link edges, node selection opened the file, and zoom controls worked within the narrow viewport. |
+| Files editing, content search and sync | Editing a seeded preference in Files saved a new version and change; **Undo this change** created a restored version. Searching `昆明` matched the file body and filtered the tree. A later real model correction showed as a new file version and History change; History displayed the exact before/after line diff, author, source chat and entry. |
+| Two fresh private chats, no setup | In a new private chat, the synthetic message about restoring a wooden sailboat named Marigold near West Lake in Hangzhou produced `topics/projects/marigold.md` and a successful background run. A second fresh chat asked for the city and boat name and answered “Marigold” and “Hangzhou” from that file. No scope, provider, reviewer, core pin or approval was configured. |
+| Background summary and fresh recall | The second chat's background run reported `ok`, 816 input, 59 output, 512 cache-read tokens, 1,480 ms and zero changes because the first chat had already saved the file through the explicit memory tool. Later fresh chats recalled backlog facts written by the background task. |
+| Pause, paused messages and resume backlog | The owner pressed **Pause automatic learning** in Manage; a header showed `Paused` and the button changed to **Resume automatic learning**. Two synthetic turns were sent while paused: “My sister Meilin lives in Kunming and runs a small flower shop.” and “I collect vintage fountain pens, mostly Japanese pocket pens.” The model's direct memory writes and lookups were blocked and it answered that memory was paused. Pressing resume triggered a background `catchup` run (8 entries, cursor 20 → 39): it created `topics/experiences/fountain-pens.md` and updated `topics/people/sister.md` to add Meilin and the flower shop in one batch, with evidence quotes and source entries 32 and 23. The run took 5,314 ms, 1,019 input, 726 output, 512 cache-read, and reported 2 changes and 0 skipped. |
+| Fresh chat uses backlog memory | A new chat asked “What do you know about my sister and her work, and about what I collect?” It called the memory tools, opened both files and answered Meilin in Kunming running a small flower shop and vintage fountain pens, mostly Japanese pocket pens. A subsequent fresh Chinese chat asked “我姐姐现在住在哪里、做什么工作？我平时收藏什么？” and answered in Chinese from the same files in 3 seconds. |
+| Correction through conversation | In the Chinese chat the owner wrote “更正一下：我姐姐 Meilin 已经搬到大理，现在在那边教钢琴，不再开花店了。” The model called `memory_correct`. The store immediately advanced `topics/people/sister.md` to version 4 with summary “Corrected on owner request”, evidence and source entry 26, preserving the rest of the file and marking the change as Rill. |
+| Forgetting and no resurrection through retrieval or History | The owner wrote “请忘掉我收藏复古钢笔这件事。” The model called `memory_forget`; the active file disappeared and the store wrote path, value, sentence, similar-term and two source-entry tombstones (entry 32 creation and entry 35 forget). A fresh chat asking about the collection answered that nothing was recorded about a collection, while it still answered the corrected sister fact. Selecting the delete in History and pressing **Restore this file** was refused with “Restoring that version would bring back forgotten content (forgotten value)”. |
+| Graph, History and Manage controls | On the populated store the graph had 8 real nodes for 8 active files (2 core, 6 external); the History detail showed a real correction diff and the deleted file diff; Manage showed **Pause automatic learning**, **Export backup**, **Choose backup**, **Restore backup**, **Delete all memory**, storage check, file counts, pending chats and the latest summary's model, duration and token counters. No approval, reviewer or review-now controls appeared. |
+
+### Scripted checks and fault coverage
+
+The isolated tests ran without the real profile. `node --test` on `memory.test.ts`, `memory-stability.test.ts` and `memory-roam.test.ts` passed 22 of 22 tests. They cover: Markdown store and Chinese/English search; bounded core; versions, restore, forgetting and backup repetition; schema 1/2 migration preserving IDs, provenance, tombstones and old tables; external file edits becoming owner changes; multi-file batch provenance and cursor; ungrounded and unsafe rejection; concurrent owner edit winning over summarizer; lease, expiry and failure cursor handling; pause/cancel; withdrawn memory across old-session replay and restore; core limits; source tombstones; two fresh private chats; explicit remember/correct/forget; pause blocking memory and fallback tools; backlog resume; stale result withholding; model error pending and retry success; shared-session denial and non-owner input not learned; live source verification; worker restart resuming without duplicates; and a new message cancelling an active run while the next batch includes both turns once. `midi-upgrade.test.ts` passed 8 of 8 tests, covering published-release interface checks, plugin type-checking against a staged release, upgrade/rollback backups and native plugin migration.
+
+### Metrics: earlier step and current step
+
+The earlier Step 2c Web trial record above supplies the comparison baseline. It used a separate reviewer model or policy and required owner approval for ambiguous or merged candidates; the table below compares recorded observations, not an identical benchmark.
+
+| Measure | Earlier Step 2c Web observations | Step 2d isolated real-model runs |
+|---|---|---|
+| Background model requests in final run | One review request plus a possible verification request; 3 of 4 recorded outcomes waited for manual approval or dismissal. | 8 background runs covering 9 answered turns across 5 private chats; no separate verification request or approval wait. |
+| Input / output tokens | 302–2,175 input; 72–707 output in recorded trials. | Sum 7,658 input (mean 957); sum 1,323 output (mean 165). |
+| Cache-read tokens | 0–768 in recorded trials. | 512 on 7 of 8 runs (sum 3,584); first run 0. |
+| Run latency | 4,771–7,111 ms in recorded trials. | 1,167–5,314 ms; mean 1,940 ms, median 1,451 ms. |
+| Success and writes | 4 recorded trials: 1 saved directly, 3 pending; scripted faults passed. | 8 of 8 runs `ok`; 1 catch-up batch applied 2 file changes (create + merge update), 7 runs made no change, 0 skipped; 2 edited files had correct evidence and source entries. |
+| Owner setup | Per-chat scope/provider policy, optional core pins, separate save rule and review model; manual approval for pending changes. | Nothing per chat: open a private chat and talk. One pause switch and one Manage panel. |
+
+The sample is small and the earlier tables mixed two same-provider models and different turn sizes. It shows that the new default path removed repeated approval and policy state and completed these synthetic background batches without false saves. It does not establish a general accuracy, recall or cost rate. The worker and server run with the existing prompt-cache path; the acceptance did not measure a separate cache hit rate for the main chat after the background calls.
+
+### Remaining limits
+
+The live acceptance used one provider and one model. Model-unavailable, timeout, restart, concurrent-edit, shared-session and source-verification faults were exercised against the real Roam server and worker with scripted providers, not by taking the live provider offline. The public production HTTP check reaches the hostname without signing into the production browser profile. Verification of real personal memory preservation is limited to metadata, counts, hashes and the migrated file index so real memory text was not exposed in this record.

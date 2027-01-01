@@ -287,18 +287,19 @@ function writeOfficialPackage(root: string, version: string, options: {
   writeFile(root, "dist/src/api/v1/index.d.ts", `export type SessionId = string;
 export const SessionId: any;
 export const Session: any;
+export const Translations: any;
 export const nul: any;
 export const allow:any, constant:any, deny:any, PI_WORKSPACE:any, method: any, obj: any, oneOf: any, Server: any, sessionOf:any, str: any, until:any;
 export function contribute(host:any, name:string, register:(self:any)=>void):void;
 export type PiRoamPrincipal = {kind:"person"; person:string};
 export type JsonValue = any;
 export function union(values: any[]): any;
-export function plugin(name: string): { remote(name:string, options:{ hostAddress?: (address:{ session:any })=>any; [key:string]:any }):any; preference<T = any>(name: string, options: any): any; id(short: string): string };
+export function plugin(name: string): { remote(name:string, options:{ hostAddress?: (address:{ session:any })=>any; [key:string]:any }):any; preference<T = any>(name: string, options: any): any; id(short: string): string; messages(...args:any[]): any; app(...args:any[]): any };
 export function defineFacet(fn: (host: { serve(contract:any, make:(params:any, principal:any, admitted:any, self:any)=>Record<string,(input:any,ctx:any)=>any>, options?:{ admit?:(params:any,principal:any)=>any }):void }, self: any) => any): any;
 `);
   writeFile(root, "dist/src/api/v1/server.d.ts", "export const callerKey:any, People:any, RolePersons:any, SessionAccess:any, ServerRuntime:any, admitOwner: any, openNodeSqliteDatabase: any; export function defineFacet(fn: (host: any, self: any) => any): any;\n");
   writeFile(root, "dist/src/api/v1/worker.d.ts", "export const ToolTask:any, GenerationTask:any, CompactionTask:any;\nexport const defineTask:any; export function chord(fn:(ctx:any)=>Promise<string>,context:any):Promise<string>; export function hook(task:any,hooks:{onRunEnd?:(end:any,api:{conversationId:string;entries(...args:any[]):Promise<{items:any[];next?:any}>},ctx:any)=>any;beforeTool?:(call:any,api:{conversationId:string;agent(ctx:any):Promise<any>;entries(...args:any[]):Promise<{items:{model?:{role:string;content:any[]}[]}[]}>},context:any)=>any;beforeRequest?:(req:{messages:any[]},api:{conversationId:string;agent(ctx:any):Promise<any>;entries(...args:any[]):Promise<{items:{id:number;model?:any[]}[]}>},ctx:any)=>any;beforeCompact?:(compaction:any,api:any,ctx:any)=>any}):any; export function defineExtension(value: any): any;\nexport function section(name: string, fn: (context: any) => any): any;\nexport function wrapSection(name: string, fn: (base: any) => { render: (input: any, context: any) => any }): any;\n");
-  writeFile(root, "dist/src/api/v1/web.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\nexport const ErrorLine: any; export function useHeld(...args:any[]): any;\nexport function useAction(of?: any): { run(fn: (ctx: any) => any): Promise<any>; pending: boolean; error: any };\nexport function useLinks(): { href(options: any, to?: any): string };\n");
+  writeFile(root, "dist/src/api/v1/web.d.ts", "export function defineFacet(fn: (host: any, self: any) => any): any;\nexport const ErrorLine: any; export const appView: any; export const homePath: any;\nexport function useHeld(...args:any[]): any;\nexport function useLinkHref(...args:any[]): any;\nexport function useNarrowViewport(...args:any[]): any;\nexport function useAction(of?: any): { run(fn: (ctx: any) => any): Promise<any>; pending: boolean; error: any };\nexport function useLinks(): { href(options: any, to?: any): string };\n");
   for (const path of ["web-kit", "testing", "testing-component", "testing-register"]) {
     const declaration = path === "web-kit" ? "export function useRoute(...args:any[]): any;\n" : "export {};\n";
     writeFile(root, `dist/src/api/v1/${path}.d.ts`, declaration);
@@ -351,6 +352,14 @@ export function defineFacet(fn: (host: { serve(contract:any, make:(params:any, p
   }));
   writeFile(root, "node_modules/@earendil-works/elanor-react/index.d.ts", "export const IconButton: any;\nexport const Tooltip: { Root: any; Trigger: any; Portal: any; Positioner: any; Popup: any };\n");
   writeFile(root, "node_modules/@earendil-works/elanor-react/index.js", "export const IconButton = () => null;\nexport const Tooltip = {};\n");
+  writeFile(root, "node_modules/@earendil-works/elanor-markdown/package.json", JSON.stringify({
+    name: "@earendil-works/elanor-markdown", version: "0.1.0", type: "module",
+    exports: { ".": { types: "./index.d.ts", default: "./index.js" }, "./react": { types: "./react.d.ts", default: "./react.js" } },
+  }));
+  writeFile(root, "node_modules/@earendil-works/elanor-markdown/index.d.ts", "export {};\n");
+  writeFile(root, "node_modules/@earendil-works/elanor-markdown/index.js", "export {};\n");
+  writeFile(root, "node_modules/@earendil-works/elanor-markdown/react.d.ts", "export const Markdown: any;\n");
+  writeFile(root, "node_modules/@earendil-works/elanor-markdown/react.js", "export const Markdown = () => null;\n");
   writeFile(root, "node_modules/react/package.json", JSON.stringify({
     name: "react", version: "19.0.0", type: "module",
     exports: { ".": { types: "./index.d.ts", default: "./index.js" }, "./jsx-runtime": { types: "./jsx-runtime.d.ts", default: "./jsx-runtime.js" } },
@@ -359,6 +368,8 @@ export function defineFacet(fn: (host: { serve(contract:any, make:(params:any, p
 export type ReactNode = any;
 export function useState<T>(initial?: T | (() => T)): [T, (value: T | ((previous: T) => T)) => void];
 export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+export function useMemo<T>(factory: () => T, deps?: readonly unknown[]): T;
+export function useCallback<T extends (...args: any[]) => any>(fn: T, deps?: readonly unknown[]): T;
 `);
   writeFile(root, "node_modules/react/index.js", "export {};\n");
   writeFile(root, "node_modules/react/jsx-runtime.d.ts", `export namespace JSX {

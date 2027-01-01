@@ -10,7 +10,7 @@ A live `hy4-flash` reviewer proposed one preference that named two existing note
 
 ## Cause
 
-`quoteContexts` in [review.ts](../packages/midi/review.ts) searched for a quote within one sentence. When the quote crossed a sentence boundary, it fell back to the entire user turn. The trailing “do not call tools.” sentence made `looksNegation` true, and the local candidate check returned `negated` before the proposal could wait for review. A wider fallback also risked attaching an earlier unrelated sentence to a later quote.
+`quoteContexts` (`packages/midi/review.ts`, removed in Step 2d) searched for a quote within one sentence. When the quote crossed a sentence boundary, it fell back to the entire user turn. The trailing “do not call tools.” sentence made `looksNegation` true, and the local candidate check returned `negated` before the proposal could wait for review. A wider fallback also risked attaching an earlier unrelated sentence to a later quote.
 
 ## Fix and prevention
 

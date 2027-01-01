@@ -482,12 +482,12 @@ export function stagePluginRepository(target: string, candidatePackageRoot: stri
   writeFileSync(join(target, "tsconfig.json"), JSON.stringify({
     extends: `${ROAM_PACKAGE}/tsconfig.plugin.json`,
     compilerOptions: { skipLibCheck: true },
-    files: ["plugin.ts", "contract.ts", "server.ts", "worker.ts", "memory.ts", "review.ts", "policy.ts", "prompt.ts", "identity.ts", "web.tsx", "logo.ts"],
+    files: ["plugin.ts", "contract.ts", "server.ts", "worker.ts", "memory.ts", "safety.ts", "reflection.ts", "prompt.ts", "identity.ts", "web.tsx", "logo.ts"],
     include: [],
   }, null, 2) + "\n");
   mkdirSync(join(target, "node_modules/@earendil-works"), { recursive: true });
   symlinkTarget(join(target, "node_modules", ...ROAM_PACKAGE.split("/")), candidatePackageRoot);
-  for (const name of ["@earendil-works/elanor-react", "react", "react-dom"]) {
+  for (const name of ["@earendil-works/elanor-react", "@earendil-works/elanor-markdown", "react", "react-dom"]) {
     symlinkTarget(join(target, "node_modules", ...name.split("/")), join(candidatePackageRoot, "node_modules", ...name.split("/")));
   }
   mkdirSync(join(target, "node_modules/@types"), { recursive: true });

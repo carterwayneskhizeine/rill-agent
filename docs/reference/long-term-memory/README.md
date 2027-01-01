@@ -2,13 +2,13 @@
 
 Research for [Phase 4, Step 1.2](../../phase.md#phase-4--personal-memory-and-learning), read on 2026-12-31, and the design behind the Midi Rill memory implementation. The study itself added no capability; the current store, worker and owner controls live in [packages/midi](../../../packages/midi/).
 
-**Route C uses Roam's public plugin interfaces and Chord's SQLite adapter with a separate, owner-controlled collection of Markdown and structured records.** Start with direct lookup and bounded substring search. Give an eligible conversation an owner-selected set of core records and let the assistant open evidence when a question needs it. The same records answer “Which project did I work on at the harbor?” after a provider change and “What am I planning now?” after the owner edits a file.
+**Route C uses Roam's public plugin interfaces with a separate, owner-controlled personal memory of Markdown files and a SQLite index.** The owner's private conversations share one personal memory and learn automatically; a dedicated Memory page shows real files, links and change history. Direct lookup and bounded substring search come first, with a small core compiled into each private request and external topics read on demand. The same files answer questions after a model change and after the owner edits a file.
 
 - [Options and upstream evidence](options.md) compares native storage, existing memory systems and the selected combination.
-- [Integration design](integration-design.md) traces authorization, retrieval, corrections, deletion, recovery and future CLI access.
-- [Evaluation](evaluation.md) reports the isolated experiments, synthetic acceptance, a small owner-approved real-data acceptance and the checks still needed in a real conversation.
+- [Integration design](integration-design.md) traces the server, worker, Durable task, validation, recovery and backup boundaries.
+- [Personal memory design](reflection-design.md) describes the current files, prompt budget, automatic summary sequence, Graph and history model.
+- [Evaluation](evaluation.md) reports the isolated experiments, synthetic and real-data checks, acceptance records and remaining limits.
 - [Letta comparison](letta-comparison.md) traces Memory Blocks, MemFS, reflection and history across the archived server and Letta Code.
-- [Step 2c design](reflection-design.md) describes the layered record views and the stages of reflection and approval.
 
 ## Why this combination
 
@@ -18,11 +18,11 @@ In the [13 synthetic queries](evaluation.md#retrieval-results), scoped substring
 
 ## Approved scope
 
-The [record types](integration-design.md#one-authority-per-record) determine which source owns each value. The Midi server and worker use the public Roam interfaces with the independent store in route C. Direct lookup and substring search come first. Indexes and embeddings depend on measured misses.
+The owner has one personal memory for all existing and future private Owner conversations. Automatic learning and reading are on by default, use the current chat model and need no per-conversation grant, per-item approval, reviewer setting or core pin. Shared, guest, other-account and unauthorized sessions never receive private memory. The owner can pause automatic learning globally, edit or delete files, restore an earlier change when it does not bring back forgotten content, export a backup and delete all memory.
 
-Sources and grants start empty. The owner selects read-only files or explicitly imports passages. Only approved private sessions and providers receive personal evidence. Only preferences the owner approves for recurring use enter the core. The [withdrawal rules](../../behavior.md#memory-and-preferences) distinguish live evidence from existing conversations. Synthetic acceptance precedes any use of real material; the first small owner-approved real-data acceptance is recorded in the [evaluation](evaluation.md#real-data-acceptance).
+The [file layout and data authority](reflection-design.md#from-conversation-to-current-memory) keep current content in readable Markdown under `~/.rill/memory`, outside the Roam profile, Git and the terminal runtime, with SQLite for the index, changes, tombstones and background cursors. Personal source material, credentials and real conversations never enter the public repository. The [withdrawal rules](../../behavior.md#memory-and-preferences) distinguish forgetting active files from old chats, exported backups and requests already sent to a provider. Synthetic acceptance precedes any use of real material; the [evaluation](evaluation.md) records each trial.
 
-The [assistant behavior](../../behavior.md#memory-and-preferences), [architecture](../../architecture.md#memory-architecture) and [integration design](integration-design.md) describe the memory step. The [synthetic acceptance](evaluation.md#synthetic-acceptance), the small [real-data acceptance](evaluation.md#real-data-acceptance) and the [automatic learning acceptance](evaluation.md#automatic-learning-acceptance) passed; [local preference learning](evaluation.md#local-preference-acceptance) records the earlier deterministic subset. Proactive follow-ups and cross-client delivery remain open in later Phase 4 steps.
+The [assistant behavior](../../behavior.md#memory-and-preferences), [architecture](../../architecture.md#memory-architecture) and [integration design](integration-design.md) describe the memory system. The [personal memory experience acceptance](evaluation.md#personal-memory-experience-acceptance) records the live isolated UI and model checks. Proactive follow-ups and cross-client delivery remain open in later Phase 4 steps.
 
 ## Evidence and scope
 

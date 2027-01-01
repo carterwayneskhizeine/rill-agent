@@ -72,7 +72,7 @@ test("MCP discovers pages, filters names and keeps current permissions on resume
   assert.equal(new Set(names).size, 6);
   assert.equal(names.at(-1), "delegate");
   assert.ok(names.every((n: string) => /^[a-zA-Z0-9_]{1,64}$/.test(n)));
-  assert.doesNotMatch(JSON.stringify(start), /private|NEVER_INJECT_THIS|hidden-config-value|LIME-831/);
+  assert.doesNotMatch(JSON.stringify(start), /"private"|NEVER_INJECT_THIS|hidden-config-value|LIME-831/);
   assert.deepEqual(start.tools[1].parameters.required, ["parcel"]);
   assert.equal(start.tools[1].parameters.additionalProperties, false);
   assert.equal(reply.messages.at(-1).tool_call_id, reply.messages.at(-2).tool_calls[0].id);

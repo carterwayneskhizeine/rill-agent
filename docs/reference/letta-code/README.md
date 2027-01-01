@@ -389,4 +389,4 @@ All links below point to the studied commit `848d10a22efb17e52b270106920a8920bb6
 
 ## Follow-up reading on memory
 
-The [Phase 4 Letta comparison](../long-term-memory/letta-comparison.md) covers the later analysis of MemFS v1 and v2, the archived REST server, the SDK and desktop app, and reflection's scheduling and permissions. The [Step 2c design](../long-term-memory/reflection-design.md) records how Midi Rill uses that evidence.
+The [Phase 4 Letta comparison](../long-term-memory/letta-comparison.md) covers the later analysis of MemFS v1 and v2, the archived REST server, the SDK and desktop app, and reflection's scheduling and permissions. The [personal memory design](../long-term-memory/reflection-design.md) records how Midi Rill uses that evidence.
