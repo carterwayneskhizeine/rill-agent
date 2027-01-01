@@ -229,6 +229,9 @@ test("concurrent writes, rename links, Git undo and forgotten content are safe",
   const createSecret = (await store.gitHistory({ path: "notes/secret.md", limit: 5 }))[0]!;
   await store.deleteDoc({ path: "notes/secret.md", author: "owner", summary: "Forgot gate code" });
   assert.equal(await store.getDoc("notes/secret.md"), undefined);
+  assert.equal(await store.gitCommit(createSecret.sha), undefined);
+  assert.ok(!(await store.gitHistory()).some(item => item.sha === createSecret.sha));
+  assert.doesNotMatch(JSON.stringify(await store.listChanges()), /9911/);
   const resurrect = await store.restoreGitCommit(createSecret.sha, { path: "notes/secret.md", side: "after" });
   assert.equal(resurrect.restored.length, 0);
   assert.ok(resurrect.skipped.some(item => item.path === "notes/secret.md" && /forgotten/.test(item.reason)));

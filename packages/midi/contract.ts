@@ -77,12 +77,13 @@ export const learning = midi.remote("learning", {
 });
 
 export const memoryWorker = midi.remote("memory-worker", {
-  version: 1,
+  version: 2,
   params: { session: SessionId },
   hostAddress: ({ session }) => Session({ session }),
   admission: obj({}),
   methods: {
     catchUp: method(obj({ person: str() }), str()),
+    experiences: method(obj({ person: str(), entries: str(), query: str() }), str()),
     verifySource: method(obj({ person: str(), entry: str(), quote: str() }), str()),
   },
 });

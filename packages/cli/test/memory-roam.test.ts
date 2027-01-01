@@ -51,7 +51,7 @@ process.once("exit", () => {
   try { rmSync(processRoot, { recursive: true, force: true }); } catch {}
 });
 
-async function fixture(t: test.TestContext, options: { extraPlugins?: string[] } = {}) {
+async function fixture(t: test.TestContext, options: { extraPlugins?: string[]; followed?: boolean } = {}) {
   const root = roamRoot();
   if (!root) return undefined;
   const api = await import(pathToFileURL(join(root, "dist/src/api/v1/index.js")).href);
@@ -107,9 +107,14 @@ export default defineFacet((_host, self) => {
   t.after(() => server.close(api.BACKGROUND_CONTEXT));
   const by = await testing.owner(server, api.BACKGROUND_CONTEXT);
   const client = await server.client(by, api.BACKGROUND_CONTEXT);
-  const harness = await testing.testHarness(server, { plugins: [plugin, tools] }, api.BACKGROUND_CONTEXT);
+  const harness = await testing.testHarness(server, { plugins: [plugin, tools], ...(options.followed ? { settings: "agent thing" } : {}) }, api.BACKGROUND_CONTEXT);
   t.after(() => harness.close(api.BACKGROUND_CONTEXT));
   const context = api.BACKGROUND_CONTEXT;
+  const setPrivate = async (h: any, value: boolean) => server.host.root(async (ctx: any) => {
+    const workspace = await ctx.get(api.Workspace, { workspace: h.workspace });
+    await api.withTicks(workspace, "share").setPrivate({ private: value }, ctx);
+  }, context, { principal: { kind: "server" } });
+  await setPrivate(harness, true);
   const manage = async (args: Record<string, unknown> = {}) => {
     const raw = await client.root(async (ctx: any) =>
       (await ctx.get(memory, {})).manage({
@@ -125,7 +130,7 @@ export default defineFacet((_host, self) => {
     try { return await fn(store); } finally { await store.close(); }
   };
   return {
-    tmp, api, testing, worker, plugin, tools, server, by, client, harness, context,
+    setPrivate, tmp, api, testing, worker, plugin, tools, server, by, client, harness, context,
     memoryRoot, owner, openMemory, openNodeSqliteDatabase, withStore,
     memory, recall, learning, memoryWorker, manage, ownerHash: owner,
     fauxAssistantMessage: worker.fauxAssistantMessage,
@@ -194,6 +199,7 @@ test("two new private chats need no setup: background learning saves memory and 
 
   const second = await f.testing.testHarness(f.server, { plugins: [f.plugin, f.tools] }, f.context);
   t.after(() => second.close(f.context));
+  await f.setPrivate(second, true);
   let captured: any[] = [];
   second.respond([
     message([call("memory_search", { query: "Chengdu|住所" })], { stopReason: "toolUse" }),
@@ -551,4 +557,43 @@ test("memory management exposes Git history, rename and only authorized skill no
   assert.ok(history.commits.some((commit: any) => /Renamed/.test(commit.subject)));
   const commit = await f.manage({ action: "git-commit", sha: history.commits[0].sha });
   assert.ok(commit.commit.files.some((file: any) => file.path === "guides/skills.md"));
+});
+
+test("read-only recall finds an unsaved private input and excludes shared sources", { skip }, async t => {
+  const f = (await fixture(t, { followed: true }))!;
+  const { harness: h, fauxAssistantMessage: message, fauxText: text, fauxToolCall: call } = f;
+  const { SessionControl } = await import(pathToFileURL(join(roamRoot()!, "dist/plugins/sessions/contract.js")).href);
+  await f.server.host.root(async (ctx: any) => {
+    const control = await ctx.get(SessionControl, { session: h.session });
+    await control.send({ text: "Yesterday the ferry stopped at Cedar Pier.", requestId: randomUUID(),
+      author: { kind: "person", person: f.by.person, name: "Owner" } }, ctx);
+  }, f.context, { principal: { kind: "server" } });
+  await waitFor(async () => f.withStore(async store => (await store.privateInputs()).length > 0), 15000);
+  const second = await f.testing.testHarness(f.server, { plugins: [f.plugin, f.tools] }, f.context);
+  t.after(() => second.close(f.context));
+  await f.setPrivate(second, true);
+  let captured: any[] = [];
+  second.respond([
+    message([call("memory_recall", { query: "渡轮|ferry" })], { stopReason: "toolUse" }),
+    (request: any) => {
+      assert.match(request.messages[0].content, /read-only recall/);
+      assert.match(JSON.stringify(request.messages), /Cedar Pier/);
+      return message([text("0")], { stopReason: "stop" });
+    },
+    (request: any) => { captured = request.messages; return message([text("Cedar Pier")], { stopReason: "stop" }); },
+    message([text("No change")], { stopReason: "stop" }),
+  ]);
+  assert.equal((await second.ask("昨天渡轮停在哪里？", f.context)).status, "done");
+  const result = toolResults(captured).find(row => row.tool === "memory_recall");
+  assert.match(result?.text ?? "", /Cedar Pier/);
+  assert.ok(result?.text.includes(h.session));
+  await f.setPrivate(h, false);
+  await waitFor(async () => (await f.manage({ action: "status" })).runs.some((r: any) => r.session === second.session && r.status === "ok"));
+  second.respond([
+    message([call("memory_recall", { query: "ferry" })], { stopReason: "toolUse" }),
+    (request: any) => { captured = request.messages; return message([text("Unknown.")], { stopReason: "stop" }); },
+    message([text("No change")], { stopReason: "stop" }),
+  ]);
+  await second.ask("Which ferry terminal was that?", f.context);
+  assert.doesNotMatch(JSON.stringify(captured), /Cedar Pier/);
 });

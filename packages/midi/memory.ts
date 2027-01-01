@@ -429,6 +429,9 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     CREATE TABLE IF NOT EXISTS tombstones(
       id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, key TEXT UNIQUE, at INTEGER, data TEXT
     );
+    CREATE TABLE IF NOT EXISTS private_inputs(
+      session TEXT, entry TEXT, at INTEGER, PRIMARY KEY(session,entry)
+    );
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE IF NOT EXISTS cursors(
       session TEXT PRIMARY KEY, owner TEXT, last_entry INTEGER, last_at INTEGER, attempts INTEGER,
@@ -638,6 +641,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
   }
 
   async function addContentTombstones(tx: SqliteExecutor, path: string, content: string, at: number, source?: { session?: string; entry?: string }) {
+    // An old paraphrase can lack a file path or even a matching literal. Retire prior raw evidence.
+    await tx.run("DELETE FROM private_inputs WHERE at<=?", at);
     if (content.trim()) {
       await addTombstone(tx, "value", `value:${valueHash(content)}`, { hash: valueHash(content) }, at);
       for (const segment of segments(content)) {
@@ -887,6 +892,7 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     validateDocFields({ path, title: meta.title, description: meta.description, content }, edit.author);
     if (core) await checkCoreBudget(tx, path, content);
     const before = existing ? await currentContent(tx, path) : null;
+    if (existing && edit.explicit && before !== content) await tx.run("DELETE FROM private_inputs WHERE at<=?", edit.at);
     const prevVersionRow = await tx.get<{ version: number | null }>("SELECT MAX(version) AS version FROM changes WHERE path=?", path);
     const previousVersion = Math.max(existing?.version ?? 0, prevVersionRow?.version ?? 0);
     const version = previousVersion + 1;
@@ -1537,6 +1543,15 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     return buildReflectionPrompt({ turns, docs, files, forgotten: forgotten.slice(0, 30), now });
   }
 
+  async function hiddenHistory() {
+    const tombstones = await loadTombstones(db);
+    const paths = tombstones.flatMap(({ row, data }) => row.kind === "path" && typeof data.path === "string" ? [data.path] : []);
+    return (path: string, ...values: unknown[]) => {
+      const content = values.filter(value => typeof value === "string").join("\n");
+      return paths.some(item => path === item || content.includes(item)) || Boolean(tombstoneBlocks(tombstones, { path, content }));
+    };
+  }
+
   const store = {
     close: () => db.close(),
     verify,
@@ -1745,6 +1760,13 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       const rows = pathFilter
         ? await db.all<Record<string, unknown>>("SELECT * FROM changes WHERE path=? ORDER BY id DESC LIMIT ?", pathFilter, limit)
         : await db.all<Record<string, unknown>>("SELECT * FROM changes ORDER BY id DESC LIMIT ?", limit);
+      const hidden = await hiddenHistory();
+      for (const row of rows) {
+        if (!hidden(String(row.path), row.before, row.after, row.evidence, row.summary)) continue;
+        row.before = row.after = row.evidence = null;
+        row.summary = "Withdrawn memory";
+        row.path = "[withdrawn]";
+      }
       return rows.map(row => ({
         id: Number(row.id), at: Number(row.at), author: row.author === "owner" ? "owner" : "assistant",
         operation: String(row.operation ?? ""), path: String(row.path ?? ""),
@@ -1762,10 +1784,16 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
     async gitHistory(options: { path?: string; limit?: number } = {}) {
       if (!isGitRepo(root)) return [];
       const limit = Math.max(1, Math.min(options.limit ?? 50, 200));
-      return options.path ? gitLogForPath(root, options.path, limit) : gitLog(root, { limit });
+      const hidden = await hiddenHistory();
+      const commits = options.path ? gitLogForPath(root, options.path, limit) : gitLog(root, { limit });
+      return commits.filter(commit => !hidden("", commit.subject, commit.body) && !commit.files.some(file => hidden(file.path)));
     },
     async gitCommit(sha: string) {
-      return gitCommitDetail(root, sha);
+      const detail = gitCommitDetail(root, sha);
+      const hidden = await hiddenHistory();
+      if (!detail || hidden("", detail.subject, detail.body) ||
+          detail.files.some(file => hidden(file.path, file.before, file.after))) return undefined;
+      return detail;
     },
     async gitStatus() {
       const remote = getRemoteUrl(root);
@@ -2316,10 +2344,29 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         ...(typeof row.error === "string" && row.error ? { error: row.error } : {}), updatedAt: Number(row.updated_at ?? 0),
       }));
     },
+    async recordPrivateInput(session: string, entry: string, at: number) {
+      if (!/^[1-9]\d{0,15}$/u.test(entry) || !Number.isSafeInteger(at) || Math.abs(Date.now() - at) > 60000) return;
+      await db.run("INSERT OR IGNORE INTO private_inputs(session,entry,at) SELECT ?,?,? WHERE ?>COALESCE((SELECT MAX(at) FROM tombstones),0)", session, entry, at, at);
+    },
+    async revokeInputs(session: string) {
+      await db.run("DELETE FROM private_inputs WHERE session=?", session);
+    },
+    async privateInputs() {
+      return db.all<{ session: string; entry: string; at: number }>(
+        "SELECT session,entry,at FROM private_inputs ORDER BY at DESC LIMIT 256");
+    },
+    async allowedExperience(session: string, entry: string, at: number, text: string) {
+      if (!text || looksInjection(text) || looksSecret(text)) return false;
+      const row = await db.get("SELECT 1 FROM private_inputs WHERE session=? AND entry=? AND at=?", session, entry, at);
+      if (!row) return false;
+      const list = await loadTombstones(db);
+      return !tombstoneBlocks(list, { source: { session, entry }, content: text }) &&
+        !list.some(({ row, data }) => row.kind === "similar" && tombstoneBlocks([{ row, data }], { path: typeof data.path === "string" ? data.path : undefined, content: text }));
+    },
     async historyEvidence(pathOrId: string) {
       const path = await db.transaction(async tx => await resolvePath(tx, pathOrId));
       if (!path) return undefined;
-      const rows = await db.all<Record<string, unknown>>("SELECT * FROM changes WHERE path=? AND evidence IS NOT NULL ORDER BY id DESC LIMIT 10", path);
+      const rows = await db.all<Record<string, unknown>>("SELECT * FROM changes WHERE path=? ORDER BY id DESC LIMIT 1", path);
       for (const row of rows) {
         if (typeof row.evidence === "string" && typeof row.session === "string" && typeof row.entry === "string") {
           return { id: path, quote: row.evidence, session: row.session, entry: row.entry, at: Number(row.at ?? 0) };

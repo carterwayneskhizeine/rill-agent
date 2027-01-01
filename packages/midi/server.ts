@@ -487,7 +487,7 @@ export default defineFacet((host, self) => {
     const owner = await (await ctx.get(People, {})).owner({}, ctx);
     const roles = await ctx.get(RolePersons, { workspace: PI_WORKSPACE });
     const access = await ctx.get(SessionAccess, { session, callerKey: callerKey({ kind: "person", ...owner }) });
-    const ok = roles.persons.value.length === 1 && roles.persons.value[0] === owner.person && access.answer.value !== null;
+    const ok = (await liveSessionInfo(ctx, session))?.private === true && roles.persons.value.length === 1 && roles.persons.value[0] === owner.person && access.answer.value !== null;
     return ok ? owner : undefined;
   }
 
@@ -504,8 +504,13 @@ export default defineFacet((host, self) => {
         if (owner.person !== person) return reply("denied", "owner", { message: "Owner only" });
         const roles = await ctx.get(RolePersons, { workspace: PI_WORKSPACE });
         const access = await ctx.get(SessionAccess, { session, callerKey: callerKey({ kind: "person", ...owner }) });
-        const privateSession = () => roles.persons.value.length === 1 && roles.persons.value[0] === person && access.answer.value !== null;
-        if (!privateSession()) return reply("denied", "private-session", { message: "Private owner session required" });
+        const workspace = await ctx.get(Workspace, { workspace: session });
+        const privateSession = () => workspace.info.value.present && workspace.info.value.private === true && roles.persons.value.length === 1 && roles.persons.value[0] === person && access.answer.value !== null;
+        if (!privateSession()) {
+          const store = await openStore(root, person);
+          try { await store.revokeInputs(session); } finally { await store.close(); }
+          return reply("denied", "private-session", { message: "Private owner session required" });
+        }
         if (query.length > 20000) return reply("denied", "query-length", { message: "Request rejected" });
         let store: MemoryStore;
         try { store = await openStore(root, person); }
@@ -520,7 +525,42 @@ export default defineFacet((host, self) => {
             return reply("blocked", ["paused"], { message: "Memory is paused. Resume it in Memory before using long-term memory." });
           }
           const stillAllowed = () => privateSession();
-          if (operation === "access") return reply("ok", ["access"], { message: "Private memory is available for this owner conversation." });
+          if (operation === "access") {
+            if (query) await store.recordPrivateInput(session, turn, Number(query));
+            return reply("ok", ["access"], { message: "Private memory is available for this owner conversation." });
+          }
+          if (operation === "recall") {
+            const inputs = await store.privateInputs();
+            const sessions = [...new Set(inputs.map(item => item.session))].slice(0, 8);
+            const records: RecallRecord[] = [];
+            const service = runtime.value;
+            for (const source of sessions) {
+              if (!service || !stillAllowed() || records.length >= 6) break;
+              const ids = inputs.filter(item => item.session === source && !(source === session && item.entry === turn))
+                .map(item => item.entry).slice(0, 64);
+              if (!ids.length) continue;
+              try {
+                const raw = await boundedCall(service.host.root(async (rootCtx: any) => {
+                  const allowed = async () => (await privateOwner(rootCtx, source))?.person === person;
+                  if (!await allowed()) return null;
+                  const worker = await rootCtx.get(memoryWorker, { session: source as never });
+                  const answer = await worker.experiences({ person, entries: JSON.stringify(ids), query: query.slice(0, 256) }, rootCtx);
+                  return await allowed() ? answer : null;
+                }, ctx), 2000);
+                if (raw === null) await store.revokeInputs(source);
+                if (typeof raw !== "string") continue;
+                for (const hit of JSON.parse(raw)) {
+                  if (!ids.includes(hit.entry) || !await store.allowedExperience(source, hit.entry, hit.at, hit.text)) continue;
+                  records.push({ path: "conversation", title: new Date(hit.at).toISOString(), session: source, entry: hit.entry, text: hit.text });
+                  if (records.length === 6) break;
+                }
+              } catch { /* An unreachable worker supplies no evidence. */ }
+            }
+            if (!stillAllowed() || (await store.settings()).paused) return reply("denied", "withdrawn");
+            return reply(records.length ? "ok" : "empty", ["recall", query, records], {
+              records, message: "Private historical evidence only. Cite date, session and entry. Abstain if unsupported.",
+            });
+          }
           if (operation === "core") {
             const core = await store.compileCore();
             if (!stillAllowed()) return reply("denied", "withdrawn", { message: "Access withdrawn" });
