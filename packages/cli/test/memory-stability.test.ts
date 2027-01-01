@@ -283,3 +283,22 @@ test("deleting a file tombstones its source so the same conversation entry canno
   assert.equal(blocked.changes, 0);
   assert.ok(blocked.rejected?.includes("forgotten"));
 });
+
+test("reflection reads only the requesting session's unchanged snapshot", async t => {
+  const store = await setup(t);
+  const path = "projects/road.md";
+  await store.saveDoc({ path, title: "Road", description: "Planning", content: "Friday walk.", author: "owner" });
+  const turns = [turn("1", "The walk should start Saturday morning.")];
+  const claim = await store.claimRun({ session: "a", owner: OWNER, turns, fromCursor: 0, toCursor: 2,
+    trigger: "turn", entryCount: 2, now: t0, leaseMs: 5000 });
+  const id = claim.run!.id;
+  assert.equal((await store.readDraftSource("a", id, path))?.content, "Friday walk.");
+  assert.equal(await store.readDraftSource("b", id, path), undefined);
+  assert.equal(await store.readDraftSource("a", id, "../.rill/auth.json"), undefined);
+  await store.deleteDoc({ path, author: "owner" });
+  assert.equal(await store.readDraftSource("a", id, path), undefined);
+  const result = await store.finishRun({ session: "a", owner: OWNER, runId: id, turns, now: t0 + 100,
+    status: "ok", rawOutput: JSON.stringify({ edits: [{ op: "put", path: "human.md", content: "Walk on Friday.",
+      summary: "Walk", evidence: "The walk should start Saturday morning." }] }) });
+  assert.equal(result.status, "conflict");
+});

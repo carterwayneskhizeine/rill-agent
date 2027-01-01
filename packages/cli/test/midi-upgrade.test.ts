@@ -402,7 +402,7 @@ export const Fragment: any;
   writeFile(root, "node_modules/react-dom/index.js", "export {};\n");
   for (const name of ["node", "react", "react-dom"]) {
     writeFile(root, `node_modules/@types/${name}/package.json`, JSON.stringify({ name: `@types/${name}`, version: "1.0.0", types: "index.d.ts" }));
-    writeFile(root, `node_modules/@types/${name}/index.d.ts`, name === "node" ? "declare var process: any;\ndeclare var Buffer: any; declare module 'node:crypto'; declare module 'node:fs'; declare module 'node:path'; declare module 'node:os'; declare module 'node:child_process';\n" : "export {};\n");
+    writeFile(root, `node_modules/@types/${name}/index.d.ts`, name === "node" ? "declare var process: any;\ndeclare var Buffer: any; declare module 'node:crypto'; declare module 'node:fs'; declare module 'node:path'; declare module 'node:os'; declare module 'node:child_process'; declare module 'node:util'; declare module 'node:url';\n" : "export {};\n");
   }
   for (const path of UPSTREAM_FILES) {
     writeFile(root, path, upstreamContent(path, version));

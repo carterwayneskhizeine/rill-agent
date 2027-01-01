@@ -211,7 +211,7 @@ function termHash(term: string) {
   return hash("term:" + term);
 }
 function piPath(path: string) {
-  return resolve(path).split("/").includes(".pi");
+  return resolve(path).split("/").some((part: string) => part === ".pi" || part === ".letta");
 }
 function parseJson<T>(text: string): T | undefined {
   try { return JSON.parse(text) as T; } catch { return undefined; }
@@ -2074,6 +2074,17 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
         updatedAt: Number(row.updated_at ?? 0),
       };
     },
+    async readDraftSource(session: string, runId: string, path: string) {
+      if (normalizeDocPath(path) !== path) return undefined;
+      return db.transaction(async tx => {
+        const run = await tx.get<{ snapshot: string }>("SELECT snapshot FROM runs WHERE id=? AND session=? AND status='running'", runId, session);
+        const row = await tx.get<Row>("SELECT * FROM files WHERE path=?", path);
+        if (!run || !row || parseJson<Record<string, string>>(run.snapshot)?.[path] !== row.hash) return undefined;
+        const content = readDocContent(row);
+        if (!content || canonicalFor(path, row.title, row.description, content) !== row.hash) return undefined;
+        return { path, title: row.title, description: row.description, content, core: isCorePath(path) };
+      });
+    },
     async claimRun(input: ClaimInput): Promise<{ run?: { id: string; fromCursor: number; toCursor: number; prompt: { system: string; user: string }; turns: number }; skip?: { reason: string; cursor?: number } }> {
       const turns = sanitizeTurns(input.turns);
       return await db.transaction(async tx => {
@@ -2179,7 +2190,8 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
           return { status: "error" as const, runId: input.runId, cursor: currentCursor, error: code };
         }
         const snapshot = parseJson<Record<string, string>>(String(run.snapshot ?? "{}")) ?? {};
-        const uniquePaths = [...new Set(parsed.edits.map(edit => edit.path))];
+        // A draft may copy knowledge from a different file. A withdrawal anywhere invalidates the snapshot.
+        const uniquePaths = [...new Set([...Object.keys(snapshot), ...parsed.edits.map(edit => edit.path)])];
         for (const path of uniquePaths) {
           const current = await tx.get<Row>("SELECT * FROM files WHERE path=?", path);
           const expected = Object.hasOwn(snapshot, path) ? snapshot[path] : null;

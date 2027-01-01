@@ -66,7 +66,7 @@ function graphSkills(): GraphSkill[] {
   try { policy = JSON.parse(raw); } catch { return []; }
   const roots = Array.isArray(policy?.skills?.roots) ? policy.skills.roots : [];
   const home = userInfo().homedir;
-  const banned = (path: string) => path.split("/").includes(".pi") || path.includes("/.config/pi");
+  const banned = (path: string) => path.split("/").some((part: string) => part === ".pi" || part === ".letta") || path.includes("/.config/pi");
   const skills = new Map<string, GraphSkill>();
   const addSkillDir = (dir: string, source: string) => {
     if (skills.size >= 100) return;
@@ -204,8 +204,10 @@ const MainChatStore = midi.local("main-chat-store", {
 });
 
 export default defineFacet((host, self) => {
+  const startedAt = Date.now();
   self.contribute(Preferences, [primary]);
   let wakeSweep: (() => void) | undefined;
+  let observeSource: ((session: string, person: string) => void) | undefined;
   const mainChatOpenings = new Map<string, Promise<unknown>>();
 
   host.serve(MainChatStore, (_params, storeSelf) => {
@@ -526,7 +528,10 @@ export default defineFacet((host, self) => {
           }
           const stillAllowed = () => privateSession();
           if (operation === "access") {
-            if (query) await store.recordPrivateInput(session, turn, Number(query));
+            if (Number(query) >= startedAt) {
+              observeSource?.(session, person);
+              await store.recordPrivateInput(session, turn, Number(query));
+            }
             return reply("ok", ["access"], { message: "Private memory is available for this owner conversation." });
           }
           if (operation === "recall") {
@@ -770,6 +775,12 @@ export default defineFacet((host, self) => {
             ...(paused ? { reason: "paused" } : {}),
           });
         }
+        if (operation === "read") {
+          if (paused || typeof body.path !== "string" || typeof body.runId !== "string") return "{}";
+          const doc = await store.readDraftSource(session, body.runId, body.path);
+          return (await privateOwner(ctx, session))?.person === person && !(await store.settings()).paused
+            ? JSON.stringify({ doc }) : "{}";
+        }
         if (operation === "claim") {
           if (paused) return JSON.stringify({ skip: true, reason: "paused" });
           const fromCursor = Number(body.fromCursor);
@@ -1005,6 +1016,42 @@ export default defineFacet((host, self) => {
       });
     };
     sweep.open(async (context: any) => {
+      const watching = new Set<string>();
+      observeSource = (session, person) => {
+        const root = memoryRoot();
+        const service = runtime.value;
+        if (!root || !service || watching.has(session) || stopped) return;
+        watching.add(session);
+        void service.host.root(async (ctx: any) => {
+          const workspace = await ctx.get(Workspace, { workspace: session });
+          const roles = await ctx.get(RolePersons, { workspace: PI_WORKSPACE });
+          const owner = await (await ctx.get(People, {})).owner({}, ctx);
+          const access = await ctx.get(SessionAccess, { session, callerKey: callerKey({ kind: "person", ...owner }) });
+          const watches = await Promise.all([workspace.info.watch(ctx), roles.persons.watch(ctx), access.answer.watch(ctx)]);
+          try {
+            await new Promise<void>(resolve => {
+              const stop = () => {
+                controller.signal.removeEventListener("abort", stop);
+                resolve();
+              };
+              const check = () => {
+                if (stopped || owner.person !== person || workspace.info.value?.private !== true ||
+                    roles.persons.value.length !== 1 || roles.persons.value[0] !== person || !access.answer.value) stop();
+              };
+              controller.signal.addEventListener("abort", stop, { once: true });
+              for (const watch of watches) watch.start(async (event: any) => event.kind === "failed" ? stop() : check());
+              check();
+            });
+          } finally {
+            await Promise.all(watches.map(watch => watch.stop()));
+          }
+        }, context).catch(() => undefined).finally(async () => {
+          watching.delete(session);
+          if (stopped) return;
+          const store = await openStore(root, person);
+          try { await store.revokeInputs(session); } finally { await store.close(); }
+        }).catch(() => undefined);
+      };
       const startMs = Number(process.env.RILL_MEMORY_SWEEP_START_MS);
       const interval = Number(process.env.RILL_MEMORY_SWEEP_MS);
       const startDelay = Number.isFinite(startMs) && startMs >= 0 ? Math.floor(startMs) : 1500;
@@ -1028,6 +1075,7 @@ export default defineFacet((host, self) => {
                     const answer = await service.host.root(async (rootCtx: any) => {
                       const found = await privateOwner(rootCtx, session);
                       if (!found) return "skip";
+                      observeSource?.(session, found.person);
                       const result = await boundedCall((await rootCtx.get(memoryWorker, { session: session as never })).catchUp(
                         { person: found.person }, rootCtx), 6000);
                       return typeof result === "string" ? result : "skip";
@@ -1051,7 +1099,7 @@ export default defineFacet((host, self) => {
           if (wakeSweep === wake) wakeSweep = undefined;
         }
       })();
-      return { stop: () => { stopped = true; controller.abort(); if (wakeSweep === wake) wakeSweep = undefined; } };
+      return { stop: () => { stopped = true; observeSource = undefined; controller.abort(); if (wakeSweep === wake) wakeSweep = undefined; } };
     }, (value: any) => { try { value?.stop(); } catch {} });
   });
 });

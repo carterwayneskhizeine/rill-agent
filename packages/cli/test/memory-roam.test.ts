@@ -204,7 +204,7 @@ test("two new private chats need no setup: background learning saves memory and 
   second.respond([
     message([call("memory_search", { query: "Chengdu|住所" })], { stopReason: "toolUse" }),
     (request: any) => { captured = request.messages; return message([text("You live in Chengdu and prefer concise answers.")], { stopReason: "stop" }); },
-    message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" }),
+    message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" }),
   ]);
   const answer = await second.ask("Where do I live and how do you answer me?", f.context);
   assert.equal(answer.status, "done");
@@ -220,7 +220,7 @@ test("two new private chats need no setup: background learning saves memory and 
 test("owner explicit remember, correct and forget tools take effect immediately and forgetting blocks restore", { skip }, async t => {
   const f = (await fixture(t))!;
   const { harness: h, fauxAssistantMessage: message, fauxText: text, fauxToolCall: call } = f;
-  const noop = () => message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" });
+  const noop = () => message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" });
   let captured: any[] = [];
   h.respond([
     message([call("memory_remember", { query: "notes/preferences.md|Prefers short replies." })], { stopReason: "toolUse" }),
@@ -295,7 +295,7 @@ test("pausing blocks memory and other tools, and resuming summarizes the old bac
   h.respond([
     message([call("memory_search", { query: "Harbor" })], { stopReason: "toolUse" }),
     (request: any) => { captured = request.messages; return message([text("You live at Harbor House.")], { stopReason: "stop" }); },
-    message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" }),
+    message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" }),
   ]);
   await h.ask("What is my private profile now?", f.context);
   assert.match(toolResults(captured).filter(row => row.tool === "memory_search").at(-1)!.text, /Harbor House/);
@@ -337,7 +337,7 @@ test("current memory edits revalidate and withhold stale tool results and answer
   const f = (await fixture(t))!;
   const { harness: h, fauxAssistantMessage: message, fauxText: text, fauxToolCall: call } = f;
   await f.manage({ action: "save", path: "work/office.md", title: "Office", description: "Office location", content: "Office is at North Pier.", expectedVersion: "" });
-  const noop = () => message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" });
+  const noop = () => message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" });
   let captured: any[] = [];
   h.respond([
     message([call("memory_read", { query: "work/office.md" })], { stopReason: "toolUse" }),
@@ -464,7 +464,7 @@ test("a worker restart during reflection keeps the batch and finishes it after r
         if (signal?.aborted) stop();
         else signal?.addEventListener("abort", stop, { once: true });
       });
-      return message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" });
+      return message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" });
     },
     () => stage(f, [{ op: "put", path: "travel/chengdu.md", title: "Chengdu trip", description: "Chengdu travel plan", content: "Plans a Chengdu trip in April.", summary: "Trip plan", evidence: "I plan a Chengdu trip in April" }]), commitDraft(f)
   ]);
@@ -504,7 +504,7 @@ test("a new owner message cancels active reflection and the next batch includes 
         if (signal?.aborted) reject(new Error("aborted"));
         else signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
       });
-      return message([text(JSON.stringify({ edits: [] }))], { stopReason: "stop" });
+      return message([f.fauxToolCall("commit_memory", {})], { stopReason: "toolUse" });
     },
     message([text("Good to know.")], { stopReason: "stop" }),
     (request: any) => {
@@ -581,18 +581,20 @@ test("read-only recall finds an unsaved private input and excludes shared source
       return message([text("0")], { stopReason: "stop" });
     },
     (request: any) => { captured = request.messages; return message([text("Cedar Pier")], { stopReason: "stop" }); },
-    message([text("No change")], { stopReason: "stop" }),
+    message([call("commit_memory", {})], { stopReason: "toolUse" }),
   ]);
   assert.equal((await second.ask("昨天渡轮停在哪里？", f.context)).status, "done");
   const result = toolResults(captured).find(row => row.tool === "memory_recall");
   assert.match(result?.text ?? "", /Cedar Pier/);
   assert.ok(result?.text.includes(h.session));
   await f.setPrivate(h, false);
+  await waitFor(async () => f.withStore(async store => !(await store.privateInputs()).some((item: any) => item.session === h.session)));
+  await f.setPrivate(h, true);
   await waitFor(async () => (await f.manage({ action: "status" })).runs.some((r: any) => r.session === second.session && r.status === "ok"));
   second.respond([
     message([call("memory_recall", { query: "ferry" })], { stopReason: "toolUse" }),
     (request: any) => { captured = request.messages; return message([text("Unknown.")], { stopReason: "stop" }); },
-    message([text("No change")], { stopReason: "stop" }),
+    message([call("commit_memory", {})], { stopReason: "toolUse" }),
   ]);
   await second.ask("Which ferry terminal was that?", f.context);
   assert.doesNotMatch(JSON.stringify(captured), /Cedar Pier/);

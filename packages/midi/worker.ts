@@ -473,6 +473,7 @@ async function summaryStale(
 
 function memoryExtension(self: any, harness: any, activeTasks: Set<any>, MemoryTask: any) {
   const outcomes = new Map<string, RecallStatus>();
+  let observedTurn = "";
   const selections = new Map<string, { state: string; index: number }>();
   const open = () => harness.value as any;
   async function scheduleMemory(target: any, person: string, trigger: string, context: any, immediate = false) {
@@ -623,7 +624,8 @@ function memoryExtension(self: any, harness: any, activeTasks: Set<any>, MemoryT
         if (author?.kind === "person" && provider) {
           const core = await live("core", "");
           const at = current?.entry.model?.find((item: AnyMessage) => item.role === "user")?.timestamp;
-          const access = await live("access", String(at ?? ""));
+          const access = await live("access", observedTurn === turn ? "" : String(at ?? ""));
+          observedTurn = turn;
           const systemIndex = projected.findIndex(message => message.role === "system");
           if (systemIndex >= 0) {
             const system = projected[systemIndex]!;
@@ -770,7 +772,7 @@ export default defineFacet((host, facet) => {
       const open = shared.harness.value;
       const settings = shared.settings.value;
       if (!open || open.closing || !settings?.known || settings.ended) return "[]";
-      const terms = query.split("|").map(normalizeMatch).filter(term => term.length > 1).slice(0, 6);
+      const terms = String(query).split("|").map(normalizeMatch).filter(term => term.length > 1).slice(0, 6);
       const ids = new Set<string>(JSON.parse(entries).slice(0, 64));
       const numbers = [...ids].map(Number).filter(Number.isSafeInteger);
       if (!terms.length || !numbers.length) return "[]";
@@ -913,7 +915,8 @@ export default defineFacet((host, facet) => {
         const started = runtime.now();
         const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
         try {
-          const { message, rawOutput } = await reflect(runtime, model, run, controller.signal, usage);
+          const { message, rawOutput } = await reflect(runtime, model, run, controller.signal, usage,
+            async path => (await learningResolve(context, person, "read", { path, runId }))?.doc);
           const durationMs = Math.max(0, runtime.now() - started);
           if (message?.stopReason === "error") {
             await learningResolve(context, person, "finish", {

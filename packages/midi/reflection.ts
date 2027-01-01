@@ -155,7 +155,7 @@ Use one authoritative file per topic in directory/name.md with a name and a desc
 For a proven repeatable workflow, use procedures/name.md. Describe prerequisites, steps and a verification check in plain language. Extend an existing procedure first. Never add executable code or request privileges.
 
 ## Tools
-Inspect a file with read_memory. Stage whole-file edits with stage_memory, using an exact substring of one user message as evidence (no added quotes, labels or commentary). Review tool results and correct errors. Finish with commit_memory when the draft is ready. If nothing changed, finish without edits. Only the host can publish changes.`;
+Inspect a file with read_memory. Stage whole-file edits with stage_memory, using an exact substring of one user message as evidence (no added quotes, labels or commentary). Review tool results and correct errors. Finish with commit_memory when the draft is ready. If nothing changed, call commit_memory with an empty draft. Never return text. Only the host can publish changes.`;
 
 export function buildReflectionPrompt(input: {
   turns: readonly Turn[];
@@ -212,7 +212,8 @@ const tools = [
 ];
 
 export async function reflect(runtime: any, model: any, run: { id: string; prompt: { system: string; user: string } },
-    signal: AbortSignal, usage: { input: number; output: number; cacheRead: number; cacheWrite: number }) {
+    signal: AbortSignal, usage: { input: number; output: number; cacheRead: number; cacheWrite: number },
+    load?: (path: string) => Promise<PromptDoc | undefined>) {
   const snapshot = JSON.parse(run.prompt.user);
   const files = new Map<string, PromptDoc>(snapshot.existingMemory.map((doc: PromptDoc) => [doc.path, doc]));
   const unavailable = new Set(snapshot.otherFiles.map((doc: PromptFile) => doc.path));
@@ -231,12 +232,11 @@ export async function reflect(runtime: any, model: any, run: { id: string; promp
       { maxTokens: Math.min(2400, remaining), signal, sessionId: "rill-memory:" + run.id });
     for (const key of Object.keys(usage) as (keyof typeof usage)[]) usage[key] += Number(message.usage?.[key] ?? 0) || 0;
     signal.throwIfAborted();
+    if (usage.output > 6000 || Object.values(usage).reduce((a, b) => a + b, 0) > 48000) throw Error("Reflection token budget exceeded");
     if (message.stopReason === "error" || message.stopReason === "aborted") return { message, rawOutput: "" };
     const calls = message.content.filter((part: any) => part.type === "toolCall");
     if (message.stopReason === "length" || ids.size + calls.length > 48) throw Error("Incomplete reflection");
-    if (!calls.length && !draft.size && !failed.size && message.stopReason === "stop" && !ids.size) {
-      return { message, rawOutput: JSON.stringify({ edits: [] }) };
-    }
+    if (!calls.length) throw Error("Reflection did not finish through a tool");
     messages.push(message);
     for (const call of calls) {
       if (!call.id || ids.has(call.id)) throw Error("Invalid reflection call");
@@ -248,6 +248,13 @@ export async function reflect(runtime: any, model: any, run: { id: string; promp
         if (calls.length === 1 && !failed.size) return { message, rawOutput: JSON.stringify({ edits: [...draft.values()] }) };
         error = "Resolve failed edits and commit in a separate step.";
       } else if (path && call.name === "read_memory") {
+        if (unavailable.has(path) && load) {
+          const doc = await load(path);
+          if (doc?.path === path && !looksSecret(doc.content) && !looksInjection(doc.content)) {
+            files.set(path, doc);
+            unavailable.delete(path);
+          }
+        }
         result = draft.get(path) ?? files.get(path) ?? (unavailable.has(path) ? "Outside snapshot" : "Absent");
       } else if (path && call.name === "stage_memory") {
         const parsed = parseReflectionOutput(JSON.stringify({ edits: [call.arguments] }));
