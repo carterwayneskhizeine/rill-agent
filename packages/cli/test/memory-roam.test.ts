@@ -569,12 +569,13 @@ test("read-only recall finds an unsaved private input and excludes shared source
       author: { kind: "person", person: f.by.person, name: "Owner" } }, ctx);
   }, f.context, { principal: { kind: "server" } });
   await waitFor(async () => f.withStore(async store => (await store.privateInputs()).length > 0), 15000);
+  await waitFor(async () => !(await f.server.workers(f.context))[h.session], 15000);
   const second = await f.testing.testHarness(f.server, { plugins: [f.plugin, f.tools] }, f.context);
   t.after(() => second.close(f.context));
   await f.setPrivate(second, true);
   let captured: any[] = [];
   second.respond([
-    message([call("memory_recall", { query: "渡轮|ferry" })], { stopReason: "toolUse" }),
+    message([call("memory_recall", { query: "渡轮|orange ferry" })], { stopReason: "toolUse" }),
     (request: any) => {
       assert.match(request.messages[0].content, /read-only recall/);
       assert.match(JSON.stringify(request.messages), /Cedar Pier/);

@@ -539,8 +539,9 @@ export default defineFacet((host, self) => {
             const sessions = [...new Set(inputs.map(item => item.session))].slice(0, 8);
             const records: RecallRecord[] = [];
             const service = runtime.value;
+            const deadline = Date.now() + 12000;
             for (const source of sessions) {
-              if (!service || !stillAllowed() || records.length >= 6) break;
+              if (!service || !stillAllowed() || records.length >= 6 || Date.now() >= deadline) break;
               const ids = inputs.filter(item => item.session === source && !(source === session && item.entry === turn))
                 .map(item => item.entry).slice(0, 64);
               if (!ids.length) continue;
@@ -551,7 +552,7 @@ export default defineFacet((host, self) => {
                   const worker = await rootCtx.get(memoryWorker, { session: source as never });
                   const answer = await worker.experiences({ person, entries: JSON.stringify(ids), query: query.slice(0, 256) }, rootCtx);
                   return await allowed() ? answer : null;
-                }, ctx), 2000);
+                }, ctx), Math.min(6000, Math.max(1, deadline - Date.now())));
                 if (raw === null) await store.revokeInputs(source);
                 if (typeof raw !== "string") continue;
                 for (const hit of JSON.parse(raw)) {
@@ -563,7 +564,7 @@ export default defineFacet((host, self) => {
             }
             if (!stillAllowed() || (await store.settings()).paused) return reply("denied", "withdrawn");
             return reply(records.length ? "ok" : "empty", ["recall", query, records], {
-              records, message: "Private historical evidence only. Cite date, session and entry. Abstain if unsupported.",
+              records, message: "Historical evidence only. Copy the exact UTC timestamp, full session ID and entry ID. The timestamp dates the message. Do not infer an event date from relative words like yesterday. Abstain if unsupported.",
             });
           }
           if (operation === "core") {
