@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   GROUP_GAP, MAX_ZOOM, MIN_ZOOM, VIEW_BOX, VIEW_CENTER,
   clampNodeToGroup, clientToViewBox, clientToWorld, computeGraph, createGraphMotion, displayGroupBoxes,
-  entranceStyle, fitView, layoutGraph, panByClientDelta, pinchView, settleGraphMotion, stepGraphMotion,
+  entranceStyle, fitView, fitViewIn, layoutGraph, panByClientDelta, pinchView, placeGraphLabels, settleGraphMotion, stepGraphMotion,
   viewToWorld, viewTransformString, wheelZoomFactor, worldToView, zoomAt,
   type GraphDoc, type GraphSkill, type GraphGroup, type ViewTransform,
 } from "../../midi/graph.ts";
@@ -315,4 +315,65 @@ test("fitView, wheel, pan, double-click anchor and pinch keep the intended view 
   close(afterPinch.y, anchored.y);
   assert.deepEqual(pinchView(pinchStart, pinchMid, pinchMid, 1.25), zoomAt(pinchStart, pinchMid, 1.25));
   assert.match(viewTransformString(panned), /^translate\(.+\) scale\(.+\)$/);
+});
+
+test("fitViewIn fits inside the usable area left by panel overlays at the real viewport size", () => {
+  const bounds = { minX: -100, minY: -50, maxX: 500, maxY: 350, width: 600, height: 400 };
+  const viewport = { width: 667, height: 882 };
+  const insets = { top: 76, right: 44, bottom: 118, left: 24 };
+  const view = fitViewIn(bounds, viewport, insets);
+  const left = bounds.minX * view.k + view.x;
+  const right = bounds.maxX * view.k + view.x;
+  const top = bounds.minY * view.k + view.y;
+  const bottom = bounds.maxY * view.k + view.y;
+  close(left, 24);
+  close(right, 667 - 44);
+  assert.ok(top >= 76 - 1e-6 && bottom <= 882 - 118 + 1e-6, "the graph stays inside the usable vertical area");
+  close((left + right) / 2, 24 + (667 - 24 - 44) / 2);
+  close((top + bottom) / 2, 76 + (882 - 76 - 118) / 2);
+  const narrow = fitViewIn(bounds, { width: 370, height: 700 }, { top: 66, right: 36, bottom: 108, left: 12 });
+  close(bounds.minX * narrow.k + narrow.x, 12);
+  close(bounds.maxX * narrow.k + narrow.x, 370 - 36);
+  assert.ok(narrow.k < view.k, "a narrower panel uses a smaller fit scale instead of deforming the canvas");
+  const centered = fitViewIn(bounds, { width: 920, height: 560 }, { top: 32, right: 32, bottom: 32, left: 32 });
+  const symmetric = fitView(bounds, { width: 920, height: 560 }, 32);
+  close(centered.k, symmetric.k);
+  close(centered.x, symmetric.x);
+  close(centered.y, symmetric.y);
+});
+
+test("placeGraphLabels keeps readable labels apart at a narrow mobile scale", () => {
+  const docs: GraphDoc[] = [
+    { path: "human.md", core: true, size: 900, description: "Owner profile", links: ["work/rill.md"] },
+    { path: "persona.md", core: true, size: 900, description: "Assistant persona", links: [] },
+    { path: "MEMORY.md", core: true, size: 500, description: "Root index", links: ["human.md", "persona.md", "work/rill.md"] },
+    { path: "work/MEMORY.md", core: false, size: 300, description: "Work index", links: ["work/rill.md"] },
+    { path: "work/rill.md", core: false, size: 800, description: "Work notes", links: ["human.md"] },
+  ];
+  const skills: GraphSkill[] = [
+    { id: "skills/one/SKILL.md", name: "weekly-review", description: "Review the week", source: "user" },
+    { id: "skills/two/SKILL.md", name: "meeting-notes", description: "Meeting notes", source: "user" },
+  ];
+  const layout = layoutGraph(computeGraph(docs, skills));
+  const settled = settleGraphMotion(createGraphMotion(layout, { reducedMotion: true }));
+  const view: ViewTransform = { x: 20, y: 10, k: 0.52 };
+  const visible = new Set(settled.nodes.map(node => node.id));
+  const placements = placeGraphLabels(settled.nodes, view, visible, new Set(["human.md"]));
+  assert.equal(placements.size, settled.nodes.length);
+  const rects = settled.nodes.map(node => {
+    const point = placements.get(node.id)!;
+    const width = Math.min(180, Math.max(18, node.label.length * 6.8 + 4));
+    const cx = view.x + (node.x + point.x) * view.k;
+    const cy = view.y + (node.y + point.y) * view.k;
+    return { id: node.id, left: cx - width / 2, right: cx + width / 2, top: cy - 10, bottom: cy + 3 };
+  });
+  for (let left = 0; left < rects.length; left++) {
+    for (let right = left + 1; right < rects.length; right++) {
+      const a = rects[left]!;
+      const b = rects[right]!;
+      const overlaps = a.left < b.right - 2 && a.right > b.left + 2 && a.top < b.bottom - 2 && a.bottom > b.top + 2;
+      assert.equal(overlaps, false, `${a.id} label overlaps ${b.id} label at mobile scale`);
+    }
+  }
+  assert.deepEqual(placeGraphLabels(settled.nodes, view, visible, new Set(["human.md"])), placements, "placement is deterministic");
 });

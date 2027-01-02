@@ -881,7 +881,7 @@ export default defineFacet((host, self) => {
             const docs = await store.listMeta();
             const settings = await store.settings();
             const changes = await store.listChanges({ limit: 300 });
-            const commits = await store.gitHistory({ limit: 30 });
+            const commits = await store.gitSummary({ limit: 500 });
             return JSON.stringify({
               paused: settings.paused, docs, changes, git: await store.gitStatus(), commits,
               skills: graphSkills(),

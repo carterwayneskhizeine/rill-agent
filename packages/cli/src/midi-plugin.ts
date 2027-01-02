@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { join } from "node:path";
 
 export const MIDI_PLUGIN_FILES = [
-  "plugin.json", "plugin.ts", "contract.ts", "server.ts", "memory.ts", "memory-format.ts", "memory-git.ts", "safety.ts", "reflection.ts", "worker.ts", "prompt.ts", "identity.ts", "graph.ts", "web.tsx",
+  "plugin.json", "plugin.ts", "contract.ts", "server.ts", "memory.ts", "memory-format.ts", "memory-git.ts", "safety.ts", "reflection.ts", "worker.ts", "prompt.ts", "identity.ts", "graph.ts", "memory-view.ts", "web.tsx",
 ] as const;
 
 /** Writes the bundled Rill plugin source and its generated logo into an empty directory. */

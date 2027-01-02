@@ -95,7 +95,7 @@ const LINK_DISTANCE = 90;
 const LINK_STRENGTH = 0.02;
 const TARGET_STRENGTH = 0.055;
 const COLLIDE_STRENGTH = 0.9;
-const COLLIDE_GAP = 17;
+const COLLIDE_GAP = 26;
 const ALPHA_START = 0.8;
 const ALPHA_MIN = 0.003;
 const ALPHA_DECAY = 0.018;
@@ -543,21 +543,102 @@ export function settleGraphMotion(motion: GraphMotion, maxTicks = 600): GraphMot
   return { ...current, active: false };
 }
 
+export type LabelRect = { left: number; right: number; top: number; bottom: number };
+
+/** Chooses where each visible node label sits so readable screen-size labels do not overlap at any zoom. */
+export function placeGraphLabels(
+  nodes: readonly PositionedNode[],
+  view: ViewTransform,
+  visible: ReadonlySet<string>,
+  priority: ReadonlySet<string> = new Set(),
+  obstacles: readonly LabelRect[] = [],
+  bounds: ViewportSize | undefined = undefined,
+): Map<string, Point> {
+  const scale = Math.max(view.k, 0.05);
+  const items = nodes.filter(node => visible.has(node.id)).map(node => ({
+    node,
+    cx: view.x + node.x * scale,
+    cy: view.y + node.y * scale,
+    r: node.r * scale,
+    width: Math.min(180, Math.max(18, node.label.length * 6.8 + 4)),
+  }));
+  items.sort((a, b) =>
+    Number(priority.has(b.node.id)) - Number(priority.has(a.node.id))
+    || a.cy - b.cy || a.cx - b.cx || a.node.id.localeCompare(b.node.id));
+  const placed: LabelRect[] = obstacles.map(rect => ({ ...rect }));
+  const overlaps = (rect: LabelRect) =>
+    placed.some(other => rect.left < other.right + 2 && rect.right > other.left - 2
+      && rect.top < other.bottom + 2 && rect.bottom > other.top - 2);
+  const inside = (rect: LabelRect) => !bounds
+    || (rect.left >= 4 && rect.right <= bounds.width - 4 && rect.top >= 4 && rect.bottom <= bounds.height - 4);
+  const placements = new Map<string, Point>();
+  for (const item of items) {
+    const candidates: Point[] = [
+      { x: 0, y: item.r + 12 },
+      { x: 0, y: -(item.r + 3) },
+      { x: 0, y: item.r + 25 },
+      { x: 0, y: -(item.r + 16) },
+      { x: item.width / 2 + item.r + 4, y: 2 },
+      { x: -(item.width / 2 + item.r + 4), y: 2 },
+    ];
+    let chosen = candidates[0]!;
+    let assigned = false;
+    for (const candidate of candidates) {
+      const rect = {
+        left: item.cx + candidate.x - item.width / 2,
+        right: item.cx + candidate.x + item.width / 2,
+        top: item.cy + candidate.y - 10,
+        bottom: item.cy + candidate.y + 3,
+      };
+      if (overlaps(rect) || !inside(rect)) continue;
+      placed.push(rect);
+      chosen = candidate;
+      assigned = true;
+      break;
+    }
+    if (!assigned) {
+      placed.push({
+        left: item.cx + chosen.x - item.width / 2,
+        right: item.cx + chosen.x + item.width / 2,
+        top: item.cy + chosen.y - 10,
+        bottom: item.cy + chosen.y + 3,
+      });
+    }
+    placements.set(item.node.id, { x: chosen.x / scale, y: chosen.y / scale });
+  }
+  return placements;
+}
+
 export function clampZoom(k: number) {
   return clamp(k, MIN_ZOOM, MAX_ZOOM);
 }
 
-/** Fits all group envelopes inside the view box with padding and centers them at the view center. */
-export function fitView(bounds: GraphBounds, viewport: ViewportSize = VIEW_BOX, padding = FIT_PADDING): ViewTransform {
+export type ViewInsets = { top: number; right: number; bottom: number; left: number };
+
+/**
+ * Fits all group envelopes inside the usable area left after the panel's overlays (legend, controls, tooltip).
+ * The graph stays centered in that usable area rather than in the whole panel, and never deforms with the panel.
+ */
+export function fitViewIn(
+  bounds: GraphBounds,
+  viewport: ViewportSize = VIEW_BOX,
+  insets: ViewInsets = { top: FIT_PADDING, right: FIT_PADDING, bottom: FIT_PADDING, left: FIT_PADDING },
+  maxScale = FIT_MAX_SCALE,
+): ViewTransform {
   if (!(bounds.width > 0) || !(bounds.height > 0)) return { x: 0, y: 0, k: 1 };
-  const availableWidth = Math.max(1, viewport.width - padding * 2);
-  const availableHeight = Math.max(1, viewport.height - padding * 2);
-  const k = clamp(Math.min(availableWidth / bounds.width, availableHeight / bounds.height), MIN_ZOOM, FIT_MAX_SCALE);
+  const availableWidth = Math.max(1, viewport.width - insets.left - insets.right);
+  const availableHeight = Math.max(1, viewport.height - insets.top - insets.bottom);
+  const k = clamp(Math.min(availableWidth / bounds.width, availableHeight / bounds.height), MIN_ZOOM, maxScale);
   return {
     k,
-    x: viewport.width / 2 - ((bounds.minX + bounds.maxX) / 2) * k,
-    y: viewport.height / 2 - ((bounds.minY + bounds.maxY) / 2) * k,
+    x: insets.left + availableWidth / 2 - ((bounds.minX + bounds.maxX) / 2) * k,
+    y: insets.top + availableHeight / 2 - ((bounds.minY + bounds.maxY) / 2) * k,
   };
+}
+
+/** Fits all group envelopes inside the view box with padding and centers them at the view center. */
+export function fitView(bounds: GraphBounds, viewport: ViewportSize = VIEW_BOX, padding = FIT_PADDING): ViewTransform {
+  return fitViewIn(bounds, viewport, { top: padding, right: padding, bottom: padding, left: padding });
 }
 
 /** Zooms around a point in view-box coordinates so the world point under that anchor stays fixed. */

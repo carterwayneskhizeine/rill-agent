@@ -9,7 +9,7 @@ import {
   relativeMemoryLink, resolveRelativeTarget, ROOT_FILES, serializeMemoryFile, validateMemoryFileFrontmatter, MAX_CORE_CHARS, MAX_FILE_CHARS,
 } from "./memory-format.ts";
 import {
-  approvedRemote, authorizeRemote, commitMemoryTree, ensureMemoryRepo, getRemoteUrl, gitCommitDetail, gitContentAt, gitHead, gitLog, gitLogForPath,
+  approvedRemote, authorizeRemote, commitMemoryTree, ensureMemoryRepo, getRemoteUrl, gitCommitDetail, gitContentAt, gitHead, gitLog, gitLogForPath, gitLogSummary,
   isGitRepo, isSafeRemoteUrl, markPushPending, readPushStatus, schedulePush, setRemoteUrl,
 } from "./memory-git.ts";
 import {
@@ -1812,6 +1812,12 @@ export async function openMemory(directory: string, openNodeSqliteDatabase: (pat
       const hidden = await hiddenHistory();
       const commits = options.path ? gitLogForPath(root, options.path, limit) : gitLog(root, { limit });
       return commits.filter(commit => !hidden("", commit.subject, commit.body) && !commit.files.some(file => hidden(file.path)));
+    },
+    async gitSummary(options: { limit?: number } = {}) {
+      if (!isGitRepo(root)) return [];
+      const limit = Math.max(1, Math.min(options.limit ?? 200, 500));
+      const hidden = await hiddenHistory();
+      return gitLogSummary(root, { limit }).filter(commit => !hidden("", commit.subject, commit.body));
     },
     async gitCommit(sha: string) {
       const detail = gitCommitDetail(root, sha);

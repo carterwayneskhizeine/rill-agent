@@ -266,6 +266,15 @@ export function gitLog(root: string, options: { limit?: number } = {}): GitCommi
   return parseCommits(result.stdout).map(commit => ({ ...commit, files: changedFiles(root, commit.sha) }));
 }
 
+/** Commit list without per-commit diff-tree work, for the activity calendar and overview timeline. */
+export function gitLogSummary(root: string, options: { limit?: number } = {}): GitCommitSummary[] {
+  if (!isGitRepo(root) || !gitHead(root)) return [];
+  const limit = Math.max(1, Math.min(options.limit ?? 50, 500));
+  const result = run(root, ["log", `--max-count=${limit}`, `--format=${COMMIT_FORMAT}`, "--date=iso-strict"], { allowFail: true });
+  if (result.status !== 0) return [];
+  return parseCommits(result.stdout).map(commit => ({ ...commit, files: [] }));
+}
+
 export function gitLogForPath(root: string, path: string, limit = 50): GitCommitSummary[] {
   if (!isGitRepo(root) || !gitHead(root)) return [];
   const result = run(root, ["log", `--max-count=${limit}`, `--format=${COMMIT_FORMAT}`, "--date=iso-strict", "--", path], { allowFail: true });
