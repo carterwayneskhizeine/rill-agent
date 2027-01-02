@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reflect } from "../../midi/reflection.ts";
+import { reflect, type ProposedEdit } from "../../midi/reflection.ts";
 
 test("reflection stages inert procedures, pairs calls and requires a separate commit", async () => {
   const path = "procedures/release.md";
@@ -34,7 +34,7 @@ test("reflection stages inert procedures, pairs calls and requires a separate co
 test("reflection resumes a saved draft with carried steps and returns the staged content", async () => {
   const path = "preferences/seats.md";
   const evidence = "I prefer aisle seats.";
-  const edit = { op: "put", path, title: "Seats", description: "Seat preference", summary: "Seats", evidence, content: evidence };
+  const edit: ProposedEdit = { op: "put", path, title: "Seats", description: "Seat preference", summary: "Seats", evidence, content: evidence };
   let calls = 0;
   const persisted: any[] = [];
   const models = { async completeSimple(_model: unknown, request: any) {

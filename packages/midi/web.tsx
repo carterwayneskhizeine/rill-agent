@@ -3,7 +3,7 @@ import { defineFacet, sessionOf, Translations } from "@earendil-works/pi-roam/v1
 import { appView, ErrorLine, homePath, useAction, useHeld, useLinkHref, useLinks, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   clampNodeToGroup, clientToViewBox, clientToWorld, computeGraph, createGraphMotion, displayGroupBoxes, DOUBLE_CLICK_ZOOM,
   entranceStyle, fitView, LABEL_MIN_SCALE, layoutGraph, panByClientDelta, pinchView, stepGraphMotion, VIEW_BOX, VIEW_CENTER,
@@ -181,6 +181,16 @@ function Heatmap({ changes, weeks = 26 }: { changes: Change[]; weeks?: number })
   </div>;
 }
 
+type GraphKeyEvent = {
+  key: string;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  target: EventTarget | null;
+  preventDefault(): void;
+};
+
 type PointerInteraction =
   | { kind: "pan"; pointerId: number; startClientX: number; startClientY: number; origin: ViewTransform; moved: boolean }
   | { kind: "node"; pointerId: number; nodeId: string; startClientX: number; startClientY: number; moved: boolean }
@@ -230,13 +240,13 @@ function GraphView({ docs, skills, selectedPath, onSelect }: {
     return () => media.removeEventListener?.("change", update);
   }, []);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (viewSignatureRef.current === boundsSignature) return;
     viewSignatureRef.current = boundsSignature;
     setView(fitView(layout.bounds));
   }, [boundsSignature, layout.bounds]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const previous = new Map(nodesRef.current.map(node => [node.id, { x: node.x, y: node.y }]));
     const motion = createGraphMotion(layout, {
       reducedMotion: reduceMotion,
@@ -304,7 +314,8 @@ function GraphView({ docs, skills, selectedPath, onSelect }: {
   };
   const zoomAround = (factor: number, anchor: Point = VIEW_CENTER) => setView(current => zoomAt(current, anchor, factor));
   const pointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const pointerType = (event as ReactPointerEvent<SVGSVGElement> & { pointerType?: string }).pointerType;
+    if (pointerType === "mouse" && event.button !== 0) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointersRef.current.size === 2) {
@@ -413,13 +424,13 @@ function GraphView({ docs, skills, selectedPath, onSelect }: {
   };
   const pointerUp = (event: ReactPointerEvent<SVGSVGElement>) => finishPointer(event, false);
   const pointerCancel = (event: ReactPointerEvent<SVGSVGElement>) => finishPointer(event, true);
-  const doubleClick = (event: MouseEvent<SVGSVGElement>) => {
+  const doubleClick = (event: MouseEvent<SVGSVGElement> & { clientX: number; clientY: number }) => {
     const svg = svgRef.current;
     if (!svg) return;
     const anchor = clientToViewBox(event.clientX, event.clientY, svg.getBoundingClientRect());
     setView(current => current.k >= 1.6 ? fitView(layout.bounds) : zoomAt(current, anchor, DOUBLE_CLICK_ZOOM));
   };
-  const keyDown = (event: ReactKeyboardEvent<SVGSVGElement>) => {
+  const keyDown = (event: GraphKeyEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
