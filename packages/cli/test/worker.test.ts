@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
-import { launcher, hasTmux, terminal } from "./chat-pty.ts";
+import { launcher, hasTmux, startDaemon, terminal } from "./chat-pty.ts";
 import { fixture as mcpFixture, records } from "./mcp-fixture.ts";
 import { storedEntries } from "./runtime-records.ts";
 
@@ -40,16 +40,18 @@ function fixture(t: TestContext, crash = false, scenario = "background") {
   };
   const invoke = (...args: string[]) => spawnSync(launcher, args, { cwd: workspace, env, encoding: "utf8", timeout: 10000 });
   t.after(() => {
-    invoke("runtime", "stop");
+    invoke("app-server", "daemon", "stop", "--force");
     rmSync(home, { recursive: true, force: true });
   });
+  const started = invoke("app-server", "daemon", "start");
+  assert.equal(started.status, 0, started.stderr);
   function json(command: string, ...args: string[]) {
     const result = invoke("task", command, ...args);
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     return JSON.parse(result.stdout);
   }
   function model(...args: string[]) {
-    const result = invoke("model", "--workspace", workspace, ...args);
+    const result = invoke("model", "--daemon", "--workspace", workspace, ...args);
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     return { reply: result.stdout, session: JSON.parse(result.stderr.trim().split("\n").at(-1)!).sessionId as string };
   }
@@ -74,7 +76,7 @@ test("a saved conversation delegates, keeps talking, and receives one verified r
   assert.ok(!firstWorker.tools.includes("delegate"));
   assert.ok(!firstWorker.tools.includes("bash"));
   assert.ok(!firstWorker.tools.some((tool: string) => tool.startsWith("mcp__")));
-  const otherTurn = spawn(launcher, ["model", "--workspace", f.workspace, "--session", seed.session, "hold main"],
+  const otherTurn = spawn(launcher, ["model", "--daemon", "--workspace", f.workspace, "--session", seed.session, "hold main"],
     { cwd: f.workspace, env: f.env, stdio: "ignore" });
   const finished = once(otherTurn, "exit");
   t.after(() => { if (otherTurn.exitCode === null) otherTurn.kill(); });
@@ -90,7 +92,10 @@ test("a saved conversation delegates, keeps talking, and receives one verified r
   assert.equal(f.calls().length, 8, "delivery made no additional model request");
   writeFileSync(f.releaseMain, "");
   assert.deepEqual(await finished, [0, null]);
-  assert.equal(f.invoke("runtime", "stop").status, 0);
+  const stopped = f.invoke("app-server", "daemon", "stop", "--force");
+  assert.equal(stopped.status, 0, stopped.stderr);
+  const restarted = f.invoke("app-server", "daemon", "start");
+  assert.equal(restarted.status, 0, restarted.stderr);
   assert.equal(f.json("show", task.id).state, "complete");
   assert.equal(f.reports(seed.session).length, 1);
   const database = join(f.home, ".rill", "runtime.sqlite");
@@ -102,7 +107,7 @@ test("a saved conversation delegates, keeps talking, and receives one verified r
 test("cancelling a main request leaves its admitted worker running, and cancelling the worker leaves chat available", async t => {
   const f = fixture(t);
   const main = f.model("--new-session", "Start here");
-  const process = spawn(launcher, ["model", "--workspace", f.workspace, "--session", main.session, "--allow-write",
+  const process = spawn(launcher, ["model", "--daemon", "--workspace", f.workspace, "--session", main.session, "--allow-write",
     "Delegate and hold main"], { cwd: f.workspace, env: f.env, stdio: "ignore" });
   const exited = once(process, "exit");
   t.after(() => { if (process.exitCode === null) process.kill(); });
@@ -111,7 +116,7 @@ test("cancelling a main request leaves its admitted worker running, and cancelli
   process.kill("SIGINT");
   assert.deepEqual(await exited, [130, null]);
   assert.equal(f.json("show", task.id).state, "running");
-  const nextTurn = spawn(launcher, ["model", "--workspace", f.workspace, "--session", main.session, "hold main"],
+  const nextTurn = spawn(launcher, ["model", "--daemon", "--workspace", f.workspace, "--session", main.session, "hold main"],
     { cwd: f.workspace, env: f.env, stdio: "ignore" });
   const finished = once(nextTurn, "exit");
   t.after(() => { if (nextTurn.exitCode === null) nextTurn.kill(); });
@@ -136,6 +141,8 @@ for (const changed of [false, true]) {
     assert.deepEqual(f.json("dispatch", ...args), { ...task, created: false });
     writeFileSync(f.release, "");
     await until(() => existsSync(f.killed) ? true : undefined);
+    const restarted = f.invoke("app-server", "daemon", "start");
+    assert.equal(restarted.status, 0, restarted.stderr);
     const path = join(f.workspace, "out.txt");
     if (changed) writeFileSync(path, "externally changed");
     const interrupted = f.json("show", task.id);
@@ -183,7 +190,10 @@ test("a background MCP call with a lost reply keeps its uncertainty across resta
   const task = f.json("dispatch", "--mcp-config", config, "Check the synthetic parcel queue");
   await until(() => f.json("show", task.id).state === "unknown" ? true : undefined);
   const view = f.json("show", task.id);
-  assert.equal(f.invoke("runtime", "stop").status, 0);
+  const stopped = f.invoke("app-server", "daemon", "stop", "--force");
+  assert.equal(stopped.status, 0, stopped.stderr);
+  const restarted = f.invoke("app-server", "daemon", "start");
+  assert.equal(restarted.status, 0, restarted.stderr);
   f.json("resume", task.id);
   await until(() => f.json("show", task.id).state === "unknown" ? true : undefined);
   assert.equal(records(f.home).filter(event => event.call).length, 1);
@@ -209,7 +219,8 @@ test("a worker without a provider key waits for an explicitly authorized resume"
 
 for (const exit of ["/exit", "/quit"]) test(`chat shows the running count, task details and one result after ${exit} and reopening`, { skip: !hasTmux }, async t => {
   const h = terminal(t, fixtureEnvironment);
-  const first = h.start("worker", ["--no-suggestions", "--allow-write"], undefined,
+  startDaemon({ ...h.env, TASK_HOLD: join(h.home, "release") });
+  const first = h.start("worker", ["--daemon", "--no-suggestions", "--allow-write"], undefined,
     ["env", `TASK_HOLD=${join(h.home, "release")}`]);
   await first.waitFor(/Ready/);
   first.send("Delegate a report");
@@ -222,7 +233,7 @@ for (const exit of ["/exit", "/quit"]) test(`chat shows the running count, task 
   first.send(exit);
   await first.waitFor(/Terminal restored, exit 0/);
   writeFileSync(join(h.home, "release"), "");
-  const reopened = h.start("reopened", ["--no-suggestions"]);
+  const reopened = h.start("reopened", ["--daemon", "--no-suggestions"]);
   const screen = await reopened.waitFor(/Worker report about synthetic files/);
   assert.equal(screen.match(/Worker report about synthetic files/g)?.length, 1);
   reopened.send("/exit");
@@ -232,12 +243,13 @@ for (const exit of ["/exit", "/quit"]) test(`chat shows the running count, task 
 
 test("chat resumes a waiting worker with fresh grants and cancels it without closing chat", { skip: !hasTmux }, async t => {
   const h = terminal(t, fixtureEnvironment);
+  startDaemon(h.env);
   const env = { ...h.env, TASK_HOLD: join(h.home, "release") };
   const dispatch = spawnSync(launcher, ["task", "dispatch", "--workspace", h.workspace, "Make a report"],
     { env: { ...env, DEEPSEEK_API_KEY: "" }, cwd: h.workspace, encoding: "utf8", timeout: 10000 });
   assert.equal(dispatch.status, 0, dispatch.stderr);
   const { id } = JSON.parse(dispatch.stdout);
-  const pane = h.start("resume-worker", ["--no-suggestions", "--allow-write"]);
+  const pane = h.start("resume-worker", ["--daemon", "--no-suggestions", "--allow-write"]);
   await pane.waitFor(/Ready/);
   pane.send(`/tasks ${id}`);
   await pane.waitFor(/Supply DEEPSEEK_API_KEY/);
@@ -284,7 +296,10 @@ test("one turn starts two workline children with independent tools, waits and re
   assert.deepEqual(await finished, [0, null]);
   assert.deepEqual(JSON.parse(output).map((row: { state: string }) => row.state), ["complete", "unverified"]);
   assert.equal(f.calls().length, 6);
-  assert.equal(f.invoke("runtime", "stop").status, 0);
+  const stopped = f.invoke("app-server", "daemon", "stop", "--force");
+  assert.equal(stopped.status, 0, stopped.stderr);
+  const restarted = f.invoke("app-server", "daemon", "start");
+  assert.equal(restarted.status, 0, restarted.stderr);
   assert.deepEqual(f.json("list", ...group), JSON.parse(output));
   assert.equal(f.reports(main.session).length, 2);
   f.model("--session", main.session, "Summarize");
@@ -329,6 +344,8 @@ test("a workline survives a runtime crash between a verified write and a plannin
   const main = f.model("--new-session", "--allow-write", "Delegate two");
   writeFileSync(f.release, "");
   await until(() => existsSync(f.killed) ? true : undefined);
+  const restarted = f.invoke("app-server", "daemon", "start");
+  assert.equal(restarted.status, 0, restarted.stderr);
   const group = ["--workline", "Project"];
   const [code, plan] = f.json("list", ...group);
   assert.equal(code.state, "interrupted");
@@ -347,7 +364,8 @@ test("a workline survives a runtime crash between a verified write and a plannin
 test("chat filters a workline and acknowledges each notice across reconnects", { skip: !hasTmux }, async t => {
   const h = terminal(t, fixtureEnvironment);
   const release = join(h.home, "release");
-  const chat = h.start("pair", ["--no-suggestions", "--allow-write"], undefined,
+  startDaemon({ ...h.env, TASK_HOLD: release, TASK_HOLD_MAIN: release });
+  const chat = h.start("pair", ["--daemon", "--no-suggestions", "--allow-write"], undefined,
     ["env", `TASK_HOLD=${release}`, `TASK_HOLD_MAIN=${release}`]);
   await chat.waitFor(/Ready/);
   chat.send("Delegate two");
@@ -357,12 +375,12 @@ test("chat filters a workline and acknowledges each notice across reconnects", {
   chat.send("/exit");
   await chat.waitFor(/Terminal restored, exit 0/);
   writeFileSync(release, "");
-  const reopened = h.start("reports", ["--no-suggestions"]);
+  const reopened = h.start("reports", ["--daemon", "--no-suggestions"]);
   await reopened.waitFor(/Worker report about synthetic files/);
   await reopened.waitFor(/Plan for testing/);
   reopened.send("/exit");
   await reopened.waitFor(/Terminal restored, exit 0/);
-  const again = h.start("again", ["--no-suggestions"]);
+  const again = h.start("again", ["--daemon", "--no-suggestions"]);
   await again.waitFor(/Ready/);
   again.send("/tasks group Project");
   const screen = await again.waitFor(/complete · Project[\s\S]*unverified · Project/);

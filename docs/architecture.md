@@ -4,13 +4,15 @@ Rill is a personal assistant for one owner with two maintained products: Rill CL
 
 ## Target architecture
 
-The terminal uses Pi libraries and its existing local runtime for project work. Roam is the host and authority for conversations, generation, tools, tasks, persistence, transport and client state created within Roam. It uses Pi Durable and Chord. Rill extends both interfaces without copying upstream mechanisms or creating a second copy of Roam state. The terminal does not require a running Roam server. Each host owns its own runtime records; common Rill identity, preferences and personal knowledge are shared through supported interfaces, not by having two processes modify the same runtime database.
+The terminal uses Pi libraries for project work. Plain commands run in a local mode in the current process; an explicit app server daemon supplies Durable saved conversations and background work. Roam is the host and authority for conversations, generation, tools, tasks, persistence, transport and client state created within Roam. It uses Pi Durable and Chord. Rill extends both interfaces without copying upstream mechanisms or creating a second copy of Roam state. The terminal does not require a running Roam server. Each host owns its own runtime records; common Rill identity, preferences and personal knowledge are shared through supported interfaces, not by having two processes modify the same runtime database.
 
 ```mermaid
 flowchart TD
     Owner[Owner] --> CLI[Rill CLI]
-    CLI --> Local[Pi-based terminal runtime]
-    Local --> LocalStore[(Terminal runtime records)]
+    CLI --> Local[Local mode in the CLI process]
+    CLI --> Daemon[Explicit app server daemon]
+    Local --> LocalStore[(Local JSONL sessions)]
+    Daemon --> DaemonStore[(runtime.sqlite)]
     Local --> Rill
     Owner --> Clients[Roam web and supported clients]
     Clients --> Roam[Midi Rill - self-hosted Pi Roam]
@@ -29,8 +31,8 @@ flowchart TD
 
 | Responsibility | Owner |
 |---|---|
-| Conversation, context, model and tools | Each host: existing Pi-based terminal runtime or Roam and its Pi libraries |
-| Background work, coordination and schedules | Terminal runtime for its existing tasks; Roam scheduling and supported session mechanisms for Midi Rill |
+| Conversation, context, model and tools | Each host: Pi-based terminal local mode or explicit app server daemon, and Roam with its Pi libraries |
+| Background work, coordination and schedules | Explicit terminal app server daemon for its existing tasks; Roam scheduling and supported session mechanisms for Midi Rill |
 | Browser, machines, files and clients | Roam and supported plugins |
 | Assistant identity, preferences, personal knowledge and automatic learning | Rill extensions and owner-controlled records |
 | Task-specific procedures, verification, external agent integration and useful follow-up rules | Rill where existing Roam mechanisms do not supply the behavior |
@@ -79,40 +81,46 @@ Midi Rill's Pi Roam compatibility pass uses native mechanisms first: it runs Roa
 
 ## Existing terminal implementation
 
-The following runtime, saved task, tool and implementation sections describe the maintained terminal code currently available in this repository. Reuse the existing behavior in the terminal and use native Roam mechanisms for Roam rather than porting terminal internals into it.
+The following runtime, saved task, tool and implementation sections describe the maintained terminal code currently available in this repository. Rill CLI has two explicit run modes. Plain `rill`, `rill chat` and `rill model` use the local mode in their own process. An explicitly started [app server](#implementation-boundaries) supplies Durable mode for `--daemon` chats, background tasks and cross-client work. Both modes share the Rill identity, tools, resource discovery, permissions and terminal UI. Reuse this behavior in the terminal and use native Roam mechanisms for Roam rather than porting terminal internals into it.
 
 ## Runtime flow
 
-The [terminal session controls](cli.md#branches-and-exports) share the runtime writer. A conversation-scoped Durable `defineDoc` stores its name. `scanConversations` supplies parent edges and `Conversation.entries()` supplies the original message history. The runtime validates the workspace and completed reply before calling `Conversation.fork()` with independent ownership. The child receives its own location document and starts without a task owner. Manual compaction uses `Conversation.compact()` and `Harness.waitForTask()` under the same per-conversation exclusion as a turn. The summary uses the current credential and context limit without activating tools.
+**Local mode** runs each invocation in its own Linux process through Pi agent-core's `runAgentLoop` and Pi's native `SessionManager`. A local saved session is a JSONL file under `~/.rill/sessions` (or `RILL_SESSION_DIR`) with native `model_change`, `message`, `session_info`, `compaction` and context-edit entries plus Rill's `rill.turn` outcome. Rill's [local turn](../packages/agent/src/local-turn.ts), [local execution](../packages/agent/src/local-execute.ts), [local session store](../packages/agent/src/local-session.ts) and [local compaction context](../packages/agent/src/context.ts) supply permission checks, tool journaling, compaction and validation. The process holds a per-session lock for one turn, opens MCP and workspace tools for that turn and closes them before exit. Local mode never opens `runtime.sqlite`, connects to `runtime.sock`, starts the app server or exposes background tasks. Chat remembers the selected local session for each normalized workspace in `~/.rill/local-workspaces.json`.
+
+**Daemon mode** runs saved conversations, background tasks and worklines in the explicit Pi Durable app server at `~/.rill/runtime.sock`, backed by `~/.rill/runtime.sqlite`. The server is scoped to one HOME, started only by `rill app-server daemon start`, and selected only by `rill chat --daemon`, `rill model --daemon` or `rill task`. Clients never auto-start it. In daemon mode the [terminal session controls](cli.md#branches-and-exports) use the runtime writer: a conversation-scoped Durable `defineDoc` stores its name, `scanConversations` supplies parent edges, and `Conversation.entries()` supplies the original message history. The app server validates the workspace and completed reply before calling `Conversation.fork()` with independent ownership. The child receives its own location document and starts without a task owner. Manual compaction uses `Conversation.compact()` and `Harness.waitForTask()` under the same per-conversation exclusion as a turn. The summary uses the current credential and context limit without activating tools.
 
 Pi TUI's `Editor`, `CombinedAutocompleteProvider`, `fuzzyFilter` and `SelectList` handle editing, insertion, ranking and selection. Pi's optional fd search follows links. Rill supplies file names through directory handles opened by the workspace layer. The client owns [project trust](cli.md#project-instructions-and-skills) and passes the current choice separately from tool grants.
 
-![The terminal clients use one local Rill runtime and Pi Durable Harness. The shared SQLite database holds independent conversation histories, tasks, submissions, and documents.](assets/runtime-flow.svg)
+![The explicit Rill app server and Pi Durable Harness hold daemon-mode saved conversations and background worklines in runtime.sqlite. Local rill commands run in their own process with Pi native sessions.](assets/runtime-flow.svg)
 
 ### One turn
 
-1. The client sends the prompt, workspace, model choices and current grants to the [runtime](../packages/cli/src/runtime-server.ts). A saved turn uses a native conversation ID. A plain `rill model` turn without session flags uses the same Durable loop in memory.
-2. The [conversation adapter](../packages/agent/src/conversation.ts) checks the workspace and model, loads current project instructions and Skills, and connects to authorized MCP tools. It registers a temporary extension for that conversation and binds the provider key to its current request. Project instructions and manually selected Skill bodies enter the provider request from memory.
-3. `Conversation.submit()` admits the prompt with a request ID. Durable schedules generation, validates tool arguments, dispatches tool tasks in order, and associates results with their call IDs. Rill adds whole-batch permission and repeat checks, bounds request size and wraps the existing workspace, Skills and MCP tools.
-4. Durable saves messages, compaction and the submission outcome. The adapter forwards text, visible thinking, tool progress and usage to the clients. Chat may make a separate [suggestion request](cli.md#suggested-next-messages) from the completed conversation.
+1. In local mode, the CLI process opens the workspace, model settings, local session lock, resources and MCP connection, then runs the turn through `runAgentLoop`. In daemon mode, the client sends the prompt, workspace, model choices and current grants to the [app server](../packages/cli/src/runtime-server.ts). A saved daemon turn uses a native Durable conversation ID; a plain `rill model` invocation without session flags stays stateless in the selected backend.
+2. The [local execution path](../packages/agent/src/local-execute.ts) or [daemon conversation adapter](../packages/agent/src/conversation.ts) checks the workspace and model, loads current project instructions and Skills, and connects to authorized MCP tools. Project instructions and manually selected Skill bodies enter the provider request from memory; both paths bind the provider key only to the current request.
+3. The local turn's `runAgentLoop` adapter or `Conversation.submit()` admits the prompt with a request ID. The loop permits tools in order and pairs results with their call IDs. Rill adds whole-batch permission and repeat checks, bounds request size and wraps the existing workspace, Skills and MCP tools.
+4. Local `SessionManager` JSONL or Durable SQLite saves messages, compaction and the turn outcome. The adapter forwards text, visible thinking, tool progress and usage to the client. Chat may make a separate [suggestion request](cli.md#suggested-next-messages) from the completed conversation.
 
 ### Interruption and recovery
 
-The runtime links each foreground request to its socket. A background launch belongs to the resident runtime after admission. Ctrl+C, Esc and a lost connection interrupt that client's turn. For interactive turns, the runtime uses `Conversation.abort()` and waits for the native submission. For saved tasks, Ctrl+C interrupts the current attempt and leaves evidence for `resume`. The task's permanent stop uses `Harness.abortTask()`.
+In local mode, Ctrl+C, Esc, terminal closure or a failed connection aborts the in-process turn. Rill settles the current batch, records an aborted turn outcome, writes the JSONL file and closes MCP, Bash and workspace children before exiting. A second process using the same session sees the per-session lock; the session file is checked for a complete tail and linear history before another turn appends. A completed local turn can be resumed by ID or by the workspace's most recent local session. Local mode does not run background work, so there is nothing to resume in a detached process.
 
-A new runtime process uses `Harness.inspect()` to find unfinished native runs and aborts them before accepting clients. A provider or tool needs an active launch in memory to do work. Durable retains the committed transcript and settles the interrupted work. The user must supply new grants to start another turn or resume a task. A database commit cannot undo an external action.
+In daemon mode, the app server links each foreground request to its socket. A background launch belongs to the resident app server after admission. Ctrl+C, Esc and a lost connection interrupt that client's turn. For interactive turns, the app server uses `Conversation.abort()` and waits for the native submission. For saved tasks, Ctrl+C interrupts the current attempt and leaves evidence for `resume`. The task's permanent stop uses `Harness.abortTask()`. `rill app-server daemon stop` and `restart` refuse while a working session or background task exists unless `--force` is given; `status` reports those counts and the process identity.
+
+A new app server process uses `Harness.inspect()` to find unfinished native runs and aborts them before accepting clients. A provider or tool needs an active launch in memory to do work. Durable retains the committed transcript and settles the interrupted work. The user must supply new grants to start another turn or resume a task. A database commit cannot undo an external action.
 
 ## Saved tasks
 
-The root conversation owns foreground saved tasks. The originating conversation owns standalone background tasks and [worklines](#worklines). Each record owns an independent worker conversation with its own workspace, prompt and model history. The worker's model requests are native submissions. A foreground command wakes its saved task with a Durable signal and observes its next sleep or terminal receipt. Durable owns all task scheduling.
+Saved tasks and background work require the explicit daemon mode and its Durable app server. The root conversation owns foreground saved tasks. The originating conversation owns standalone background tasks and [worklines](#worklines). Each record owns an independent worker conversation with its own workspace, prompt and model history. The worker's model requests are native submissions. A foreground command wakes its saved task with a Durable signal and observes its next sleep or terminal receipt. Durable owns all task scheduling.
 
 Rill creates the task, worker, evidence document and passive admission receipt in one commit. `Tx.submissionByRequest()` looks up the request ID in the originating conversation. Rill compares the saved goal, workspace, workline, read-only restriction and checks before reusing the task. The CLI displays task evidence through `rill task show`.
 
 ### Background workers
 
+Local mode exposes no delegate or task-status tool and cannot create background work. The flow below belongs to daemon mode.
+
 ```mermaid
 flowchart TD
-    Chat[Saved conversation] -->|delegate| Runtime[Resident Rill runtime]
+    Chat[Saved conversation] -->|delegate| Runtime[App server daemon]
     Terminal[rill task dispatch] --> Runtime
     Runtime -->|delegate twice| Group[Background workline]
     Group --> Code[Coding task and conversation]
@@ -121,14 +129,14 @@ flowchart TD
     Code --> Verify[Rill checks each outcome]
     Plan --> Verify
     Task --> Verify
-    Verify -->|save evidence and report together| DB[(Shared runtime.sqlite)]
+    Verify -->|save evidence and report together| DB[(runtime.sqlite)]
     DB -->|read report without a model call| Chat
 ```
 
-1. The [delegate tool](../packages/agent/src/conversation.ts) sends the goal and relevant constraints into the [task admission transaction](../packages/agent/src/task.ts). The transaction creates a standalone background task or a native child of the workline, creates its worker conversation and records a submission receipt. Rill hashes the turn ID and tool call ID together. Replaying one call finds its receipt while a different call in the same turn has a separate ID. The worker starts with an empty transcript and receives only its assignment, current workspace guidance and available Skills. The delegate tool is available only in saved interactive or headless turns.
-2. The runtime holds the current workspace and tool grants and model credentials in memory. It wakes the task with a Durable signal and returns the task ID. Durable's background boundary excludes the worker from the originating turn's cancellation and idle wait. The worker has its own model call budget, and the detached runtime keeps working when the client disconnects.
+1. The [delegate tool](../packages/agent/src/conversation.ts) sends the goal and relevant constraints into the [task admission transaction](../packages/agent/src/task.ts). The transaction creates a standalone background task or a native child of the workline, creates its worker conversation and records a submission receipt. Rill hashes the turn ID and tool call ID together. Replaying one call finds its receipt while a different call in the same turn has a separate ID. The worker starts with an empty transcript and receives only its assignment, current workspace guidance and available Skills. The delegate tool is available only in saved interactive or headless turns in daemon mode.
+2. The app server holds the current workspace and tool grants and model credentials in memory. It wakes the task with a Durable signal and returns the task ID. Durable's background boundary excludes the worker from the originating turn's cancellation and idle wait. The worker has its own model call budget, and the detached app server keeps working when the client disconnects.
 3. The [task phase](../packages/agent/src/task-phase.ts) records file and tool evidence, runs exact-file checks when specified and saves a bounded final answer. The transaction that commits an attempt's outcome also uses `Conversation.admit()` to write a [display-only result](../packages/agent/src/task-results.ts) with a stable request ID for that task, attempt and outcome. The write leaves an active turn alone. Chat reads the saved report directly. A later user-initiated turn can also see excerpts from recent reports.
-4. On a runtime restart, unfinished work waits for explicit resume with fresh access. A file check can finish the task without a new model request. The [recovery rules](#recovery-after-a-process-exits) govern uncertain effects.
+4. On an app server restart, unfinished work waits for explicit resume with fresh access. A file check can finish the task without a new model request. The [recovery rules](#recovery-after-a-process-exits) govern uncertain effects.
 
 ### Worklines
 
@@ -136,13 +144,15 @@ A [workline](../packages/agent/src/workline.ts) has a name within one conversati
 
 The parent uses `TaskRuntime.ownedTasks()` and the native `allSettled` wait policy. When Durable wakes the parent, it checks again for children admitted during the wait. Cancelling one child leaves the others alone. A worker whose result needs attention can sleep indefinitely for a resume signal. The [CLI wait](cli.md#worklines) therefore observes the same commit notifications as the launcher and returns at the next sleep or terminal receipt for each selected attempt. Disconnecting a waiter releases its connection. The tasks keep running.
 
-Two background workers at a time may enter the execution phase across the runtime. An in-memory counter and abortable queue limit access to that phase. Durable still owns every queued invocation, its cancellation signal and recovery. This limit leaves the main conversation available. Each worker gets its own launch grants. A read-only assignment drops write, shell and MCP access on every launch, including resume. Workers can share workspace files, so assign different targets to concurrent writers.
+Two background workers at a time may enter the execution phase across the app server. An in-memory counter and abortable queue limit access to that phase. Durable still owns every queued invocation, its cancellation signal and recovery. This limit leaves the main conversation available. Each worker gets its own launch grants. A read-only assignment drops write, shell and MCP access on every launch, including resume. Workers can share workspace files, so assign different targets to concurrent writers.
 
 The report reader matches the task, attempt, worker conversation and current outcome before showing a report. A conversation document records the last entry acknowledged by Chat. A crash between display and acknowledgement can redisplay a notice. The submission receipt remains unique. On a later user turn, `task_status` can retrieve current reports for a named group. Rill omits previous status tool output from later model requests and keeps the full worker history in its own conversation.
 
 ### Storage and ownership
 
-The [runtime commands](cli.md#local-runtime) manage one Linux process with one writable Harness at a time. Pi Durable's SQLite adapter owns the schema. The database stores these records:
+Local mode stores one JSONL file per session in `~/.rill/sessions` (or `RILL_SESSION_DIR`) with a private 700 directory and private 600 files. Each file keeps the original messages, model changes, session names, compaction summaries, context edits and turn outcomes; branches are separate files with native parent references. Local workspace selection is a private `~/.rill/local-workspaces.json`; it stores only a draft name or session ID for each normalized workspace and never stores permissions. Local mode never opens the Durable database or socket. Old JSONL files are read and appended without clearing or rewriting existing lines; damaged or incomplete files are reported and left untouched.
+
+The [daemon commands](cli.md#app-server-daemon) manage one Linux process with one writable Harness at a time. Pi Durable's SQLite adapter owns the schema. The database stores these records:
 
 | Records | What they hold |
 |---|---|
@@ -151,7 +161,7 @@ The [runtime commands](cli.md#local-runtime) manage one Linux process with one w
 | `submissions` | User input, settlement and request IDs scoped to a conversation, plus passive task admission and result receipts. |
 | `documents` and `document_revisions` | Durable agent configuration, live progress, inbox and usage, plus Rill's workspace associations and evidence keyed by native task ID. |
 
-The first workspace that starts default chat binds the root conversation. Other workspaces can open their own default conversations, and `/new` starts a separate one. Ownership links allow a task and its worker to be stopped together. Grants and keys exist only for a current launch. The database stores tool declarations and completed messages, which can contain sensitive file or MCP results.
+In daemon mode, the first workspace that starts default chat binds the root conversation. Other workspaces can open their own default conversations, and `/new` starts a separate one. Ownership links allow a task and its worker to be stopped together. Grants and keys exist only for a current launch. The database stores tool declarations and completed messages, which can contain sensitive file or MCP results.
 
 ### Recording a file change
 
@@ -173,14 +183,18 @@ Before a temporary file is created, the [workspace tool](../packages/tools/src/w
 | `Conversation.submit()`, `admit()`, `Submission.wait()`, `Conversation.abort()`, `entries()`, `context()` | Conversation/workspace selection, prompt and tool grants, credential binding, terminal event display and usage estimates. |
 | `createRegistry()`, `defineExtension()`, `defineTool()`, `section()`, `hook()` with `GenerationTask`, `ToolTask` and `CompactionTask` | Provider request projection, batch guard, wrapping Rill tools, and keeping the current turn out of a compaction range. |
 | `defineTask()`, `defineSignal()`, `defineDoc()`, `defineDocFamily()`, `configure()`, transactions, snapshots, commit observers and task waits | [Task admission](../packages/agent/src/task.ts), [verification phase](../packages/agent/src/task-phase.ts) and [effect evidence](../packages/agent/src/task-evidence.ts). |
+| Pi agent-core `runAgentLoop()`, hook callbacks and tool dispatch | [Local turn](../packages/agent/src/local-turn.ts): whole-batch checks, permission gate, tool journaling, progress events and `convertToLlm` budget/compaction insertion. |
+| Pi coding-agent `SessionManager` (`create`, `open`, `list`, `findById`, `appendMessage`, `appendSessionInfo`, `appendCompaction`, `appendCustomEntry`, `createBranchedSession`), `generateSummaryWithUsage`, `findCutPoint` and `convertToLlm` | [Local session](../packages/agent/src/local-session.ts), [local execution](../packages/agent/src/local-execute.ts), [local backend](../packages/cli/src/local-backend.ts) and [compaction context](../packages/agent/src/context.ts). Rill passes an explicit session directory; Pi's default `~/.pi/agent` profile, settings, extension and MCP discovery are never used. |
+
+The high-level Pi SDK `createAgentSession()` can accept `agentDir`, `sessionManager`, `settingsManager` and `resourceLoader`, but its own agent-session lifecycle and extension runtime duplicate Rill's permission gate, session validation, compaction report, per-turn MCP lifecycle and dual backend. Rill therefore uses the lower-level public `runAgentLoop` and native `SessionManager` APIs directly; the [source note](reference/pi/cli-run-modes.md) records the inspected APIs and the reason.
 
 Pi AI supplies provider protocols and the model catalog. Rill retains its [identity](../packages/agent/src/system-prompt.ts), [credential reader](../packages/ai/src/auth.ts), [resource loader](../packages/agent/src/resources.ts), [workspace restrictions](../packages/tools/README.md), MCP allowlist and terminal UI. The small tool adapter translates those tools' existing input, cancellation and output types to Durable registrations. Rill uses Pi coding-agent's public tool factories, frontmatter and terminal components without starting the Pi CLI or reading its user profile.
 
-Earlier releases opened a separate task database and held a separate JSONL model transcript. The current runtime uses one transcript and one scheduler for each saved turn. The [archive guide](cli.md#historical-records) explains how to inspect earlier records. The [evaluation](evaluation.md#background-worker-checks) covers the background path and its limits.
+Earlier releases opened a separate task database and held a separate JSONL model transcript. Current plain commands use the local JSONL path; daemon mode uses one Durable transcript and scheduler for each saved turn and background task. The [archive guide](cli.md#historical-records) explains how to inspect earlier records. The [evaluation](evaluation.md#background-worker-checks) covers the daemon background path and its limits.
 
 ## Local MCP calls
 
-The [MCP adapter](../packages/agent/src/mcp.ts) uses Pi MCP's stdio connection. Rill intersects discovered tools with the current allowlist, validates their declarations, and registers each name for this turn. The model sees only those tool declarations. Durable pairs each returned result with the original model call. The adapter bounds result size, ignores unsolicited server instructions, and closes the connection at the end of the turn. A lost reply is reported as an uncertain external effect.
+The [MCP adapter](../packages/agent/src/mcp.ts) uses Pi MCP's stdio connection. Rill intersects discovered tools with the current allowlist, validates their declarations, and registers each name for this turn. The model sees only those tool declarations. Both loops pair each returned result with the original model call. The adapter bounds result size, ignores unsolicited server instructions, and closes the connection at the end of the turn. A lost reply is reported as an uncertain external effect.
 
 ## Product integrations
 

@@ -1,14 +1,20 @@
-import { call, runTurn } from "./runtime-client.ts";
+import { closeSync, openSync } from "node:fs";
 import { contextWindowLimit, prepareWorkspace, workspacePath } from "../../agent/src/execute.ts";
 import { readMcpConfig } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
 import { text } from "node:stream/consumers";
 import { piAdapter } from "../../ai/src/pi-model.ts";
+import { createDaemonBackend } from "./daemon-backend.ts";
+import { createLocalBackend } from "./local-backend.ts";
+import { RuntimeNotRunningError } from "./runtime-client.ts";
 
 const help = `Usage: rill model --list
-       rill model --list-sessions
-       rill model [--new-session | --session ID] [--model provider/id] [--thinking LEVEL] [--mcp-config FILE] [--workspace DIR [--trust-project] [--allow-write] [--allow-bash COMMAND]...] [--skill NAME] [prompt]
+       rill model --list-sessions [--daemon]
+       rill model [--daemon] [--new-session | --session ID] [--model provider/id] [--thinking LEVEL] [--mcp-config FILE] [--workspace DIR [--trust-project] [--allow-write] [--allow-bash COMMAND]...] [--skill NAME] [prompt]
 
+Runs locally by default in the current process with Pi native session files under
+~/.rill/sessions. --daemon uses the explicit Durable Rill app server and requires
+it to be running already (rill app-server daemon start).
 Default: deepseek/deepseek-flash. Override with RILL_MODEL. Set <PROVIDER>_API_KEY
 using uppercase letters and underscores, e.g. DEEPSEEK_API_KEY, or use /login in chat.
 --thinking LEVEL applies a supported reasoning level to this invocation.
@@ -31,7 +37,7 @@ async function main() {
       model: { type: "string" }, thinking: { type: "string" }, list: { type: "boolean" }, help: { type: "boolean", short: "h" },
       "new-session": { type: "boolean" }, session: { type: "string" }, "list-sessions": { type: "boolean" },
       workspace: { type: "string" }, "allow-write": { type: "boolean" },
-      "allow-bash": { type: "string", multiple: true },
+      "allow-bash": { type: "string", multiple: true }, daemon: { type: "boolean" },
       "mcp-config": { type: "string" }, "trust-project": { type: "boolean" }, skill: { type: "string" },
     } });
   } catch {
@@ -42,18 +48,24 @@ async function main() {
     console.log(help);
     return 0;
   }
-  const { "new-session": create, session: id, "list-sessions": list } = args.values;
+  const { "new-session": create, session: id, "list-sessions": list, daemon = false } = args.values;
+  const extraKeys = Object.keys(args.values).filter(key => key !== "daemon");
   if ((create && id !== undefined) || ((list || args.values.list) &&
-      (args.positionals.length || Object.keys(args.values).length > 1))) {
+      (args.positionals.length || extraKeys.length > 1))) {
     console.error(help);
     return 2;
   }
   if (list) {
     try {
-      console.log(JSON.stringify(await call("list", [{ cwd: process.cwd() }])));
+      const location = { cwd: process.cwd() };
+      const sessions = daemon
+        ? await createDaemonBackend().list(location)
+        : await createLocalBackend().list(location);
+      console.log(JSON.stringify(sessions));
       return 0;
-    } catch {
-      console.error("Cannot list sessions. Check the session directory and permissions.");
+    } catch (error) {
+      console.error(error instanceof RuntimeNotRunningError ? error.message :
+        "Cannot list sessions. Check the session directory and permissions.");
       return 1;
     }
   }
@@ -84,21 +96,27 @@ async function main() {
     return 2;
   }
   let access;
-  try {
-    if (workspace) access = await prepareWorkspace(workspace, write, commands);
-  } catch {
-    console.error("Cannot open workspace. Use an existing Linux directory that does not contain ~/.rill.");
-    return 2;
+  let requestWorkspace = workspace;
+  if (daemon && workspace) {
+    try {
+      access = await prepareWorkspace(workspace, write, commands);
+      requestWorkspace = workspacePath(access.root);
+    } catch {
+      console.error("Cannot open workspace. Use an existing Linux directory that does not contain ~/.rill.");
+      return 2;
+    }
   }
+  const backend = daemon ? createDaemonBackend() : createLocalBackend(adapter);
   const controller = new AbortController();
   const cancel = () => controller.abort();
   let exitCode = 1;
   process.on("SIGINT", cancel);
   if (mcp) process.on("SIGTERM", cancel);
   try {
-    await runTurn({
+    await backend.run({
       model: args.values.model, thinking: args.values.thinking, prompt, windowLimit: limit,
-      cwd: process.cwd(), workspace: access && workspacePath(access.root), write, commands,
+      cwd: process.cwd(), ...(requestWorkspace === undefined ? {} : { workspace: requestWorkspace }),
+      write, commands,
       mcp, trustProject, ...(skill === undefined ? {} : { selectedSkill: skill }),
       id, fresh: create,
     }, controller.signal, event => {

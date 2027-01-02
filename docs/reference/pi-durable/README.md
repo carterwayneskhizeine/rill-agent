@@ -284,7 +284,7 @@ The earlier harness used Pi agent-core for ordinary turns. Opening a Durable Har
 
 ### 7.2 Phase 3 integration
 
-Rill uses the published package for the [shared runtime](../../architecture.md#runtime-flow). Pi Durable handles conversation execution and task scheduling. Rill binds workspace grants for each launch and independently checks external effects. The [roadmap](../../phase.md#phase-3--tasks-and-coordination) covers future work.
+Rill uses the published package for daemon mode in the [app server](../../architecture.md#runtime-flow). Pi Durable handles saved conversation execution and background task scheduling there, while default Rill CLI commands run locally. Rill binds workspace grants for each launch and independently checks external effects. The [roadmap](../../phase.md#phase-3--tasks-and-coordination) covers future work.
 
 ### 7.3 Relationship to `pi-agent-core`
 

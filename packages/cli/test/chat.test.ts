@@ -29,11 +29,13 @@ async function chooseModel(pane: Pane, search: string) {
   await pane.waitFor(/history to .* on the next turn/);
 }
 
-test("chat requires a workspace and a terminal and accepts only valid launch-time grants", t => {
+test("chat defaults to the current directory, requires a terminal and accepts only valid launch-time grants", t => {
   const { workspace, otherCwd, env } = scripted(t);
   const call = (...args: string[]) => spawnSync(launcher, ["chat", ...args], { cwd: otherCwd, env, encoding: "utf8" });
   assert.equal(call("--help").status, 0);
-  assert.match(call().stderr, /--workspace DIR/);
+  const defaults = call();
+  assert.equal(defaults.status, 2);
+  assert.match(defaults.stderr, /needs an interactive terminal/);
   const pipe = call("--workspace", workspace);
   assert.equal(pipe.status, 2);
   assert.match(pipe.stderr, /needs an interactive terminal/);
@@ -80,7 +82,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   await pane.waitFor(/Recall matched[\s\S]*Ready/);
   assert.equal(sessionId(await pane.status(new RegExp(`Session: ${id}`))), id);
   assert.deepEqual(users(run.requests().at(-1)), [firstPrompt, "READ next", "RECALL"]);
-  assert.ok(run.requests().every(request => request.tools.join() === "echo,read,delegate"));
+  assert.ok(run.requests().every(request => request.tools.join() === "echo,read"));
 
   pane.keys("Up");
   await pane.waitFor(/Ready[^\n]*\n[^\n]*\n\s*›?\s*RECALL/);
@@ -119,7 +121,7 @@ test("chat streams three turns, edits and pastes Chinese, resizes, switches prov
   assert.doesNotMatch(pane.screen(), /SWITCH|RECALL/);
   pane.send("RECALL");
   await pane.waitFor(/No earlier answer[\s\S]*Ready/);
-  assert.notEqual(sessionId(await pane.status(/Session: [1-9][0-9]*/)), id);
+  assert.notEqual(sessionId(await pane.status(/Session: (?!new)[^\s]+/)), id);
   assert.deepEqual(users(run.requests().at(-1)), ["RECALL"]);
   assert.equal(run.conversationIds().length, 2);
 
@@ -223,7 +225,7 @@ test("chat shows provider and tool failures, cancels without replay, and reloads
   await competing.waitFor(/ACK BUSY[\s\S]*Ready/);
   const reloaded = run.requests().at(-1);
   assert.deepEqual(users(reloaded), ["SEED WRITE", "STALE WRITE", "FAIL READ", "EXTERNAL ADVANCE", "BUSY TARGET"]);
-  assert.deepEqual(reloaded.tools, ["echo", "read", "delegate"]);
+  assert.deepEqual(reloaded.tools, ["echo", "read"]);
   assert.match(competing.screen(), /ACK EXTERNAL/);
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "seeded");
 
@@ -268,7 +270,7 @@ test("chat restores terminal modes after an active termination signal or uncaugh
   assert.match(fatal, /Interactive terminal stopped unexpectedly/);
   assert.doesNotMatch(fatal, /synthetic terminal fault/);
   assert.equal(run.conversationIds().length, 1);
-  assert.ok(existsSync(join(run.dir, "runtime.sqlite")));
+  assert.equal(existsSync(join(run.dir, "runtime.sqlite")), false);
 });
 
 test("visible thinking opens expanded and tool regions stream, toggle, scroll and replay", { skip: !hasTmux }, async t => {

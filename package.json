@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test packages/agent/test/*.test.ts packages/ai/test/*.test.ts packages/cli/test/*.test.ts packages/tools/test/*.test.ts",
-    "typecheck": "tsc --noEmit --strict --skipLibCheck --erasableSyntaxOnly --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts packages/cli/src/chat.ts packages/cli/src/task.ts packages/cli/src/midi.ts packages/agent/test/*.ts packages/ai/test/*.ts packages/cli/test/*.ts packages/tools/test/*.ts"
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --erasableSyntaxOnly --target esnext --module nodenext --allowImportingTsExtensions packages/cli/src/terminal.ts packages/cli/src/chat.ts packages/cli/src/task.ts packages/cli/src/midi.ts packages/cli/src/app-server.ts packages/cli/src/runtime.ts packages/agent/test/*.ts packages/ai/test/*.ts packages/cli/test/*.ts packages/tools/test/*.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "*",

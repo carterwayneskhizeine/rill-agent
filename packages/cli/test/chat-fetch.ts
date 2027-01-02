@@ -139,6 +139,7 @@ globalThis.fetch = async (url, init) => {
           else finish("Both files read");
         } else if (prompt === "READ next") finish("Read result: " + last.content);
         else if (prompt === "READ FILE") finish("Read: " + last.content);
+        else if (prompt === "MCP") finish("MCP_DONE " + last.content);
         else if (prompt.startsWith("WORKER WRITE")) finish("Worker report");
         else if (prompt === "DELEGATE WRITE") finish("Delegated " + last.content);
         else if (prompt === "DOUBLE WRITE") {
@@ -152,6 +153,12 @@ globalThis.fetch = async (url, init) => {
           if (pair.function.name === "edit") tool("bash", { command: "node check.mjs" });
           else finish("Edited and checked: " + last.content);
         } else finish("Tool finished");
+      } else if (prompt === "MCP") {
+        tool("mcp__demo__lookup", { parcel: "P7" });
+      } else if (prompt === "MCP WAIT") {
+        tool("mcp__demo__wait", {});
+      } else if (prompt === "LONG BASH") {
+        tool("bash", { command: "sh -c 'echo $$ > bash.pid; exec sleep 30'" });
       } else if (prompt === "READ next" || prompt === "READ twice" || prompt === "READ FILE") {
         tool("read", { path: "sample.txt" });
       } else if (prompt === "FAIL READ") {
@@ -167,7 +174,7 @@ globalThis.fetch = async (url, init) => {
       } else if (prompt === "BASH WRITE") {
         tool("bash", { command: "echo bash-written > bash.txt" });
       } else if (prompt === "BASH OUTSIDE") {
-        tool("bash", { command: "echo escaped > ../outside.txt" });
+        tool("bash", { command: "echo escaped > ../outside.txt && echo escaped-done" });
       } else if (prompt === "BASH RM") {
         tool("bash", { command: "rm -f sample.txt" });
       } else if (prompt === "HOST CHECK") {

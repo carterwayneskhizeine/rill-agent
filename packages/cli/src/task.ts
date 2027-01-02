@@ -1,4 +1,4 @@
-import { call, launchSettings } from "./runtime-client.ts";
+import { call, launchSettings, RuntimeNotRunningError } from "./runtime-client.ts";
 import { contextWindowLimit } from "../../agent/src/execute.ts";
 import { type TaskGrants, type TaskRunOutcome } from "../../agent/src/task.ts";
 import { TaskStoreError } from "../../agent/src/task-evidence.ts";
@@ -16,6 +16,7 @@ const help = `Usage: rill task create [--request-id ID] [--workspace DIR] [--exp
        rill task resume ID [same flags as run] [--accept-unknown]
        rill task cancel ID
 
+Tasks require the Rill app server. Start it first with: rill app-server daemon start.
 A saved task keeps the goal, workspace and check. Each run records its attempt
 in ~/.rill/runtime.sqlite and links to its conversation.
 dispatch starts a background task and returns its ID. A background resume also
@@ -200,6 +201,10 @@ async function main() {
     if (error instanceof TaskStoreError) {
       console.error(error.message);
       return error.kind === "usage" || error.kind === "refused" ? 2 : 1;
+    }
+    if (error instanceof RuntimeNotRunningError) {
+      console.error(error.message);
+      return 1;
     }
     console.error("Cannot complete the task command. Check the task directory and workspace.");
     return 1;

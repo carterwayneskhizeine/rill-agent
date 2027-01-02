@@ -81,7 +81,7 @@ test("chat starts with branded wide and narrow layouts, shows truthful state, an
   assert.match(details, /Model: deepseek\/deepseek-flash/);
   assert.match(details, /Reasoning: default \(supports low, high, max\)/);
   assert.match(details, /Context window \d+% left · input budget \d+% left/);
-  assert.ok(sessionId(details));
+  assert.match(details, /Session: new/);
   assert.match(details, /Suggestions: off/);
   assert.doesNotMatch(wide, /⎇|Full access/);
 
@@ -322,7 +322,7 @@ test("failed, timed-out and tool-like suggestions stay silent and do not change 
   assert.doesNotMatch(pane.screen(), /Suggested next message · Tab accept|Tool write/);
   const requests = run.requests();
   assert.ok(requests.filter(request => request.kind === "suggestion").every(request => request.tools.length === 0));
-  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  const id = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
   assert.ok(!JSON.stringify(run.entries(id)).includes("SUGGESTION TOOL"));
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
@@ -337,7 +337,7 @@ test("late suggestions are rejected after a new turn, session switch and model s
   pane.send("TURN ONE");
   await pane.waitFor(/ACK TURN/);
   await waitForRequests(run, list => list.some(request => request.kind === "suggestion"));
-  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  const id = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
   const lockFree = run.model(run.workspace, "--session", id, "--model", deepseek, "LOCKFREE");
   assert.equal(lockFree.status, 0, lockFree.stderr);
 
@@ -394,7 +394,7 @@ test("/copy sends only the latest completed reply to the clipboard and follows s
   run.release("first");
   pane.send("FIRST");
   await pane.waitFor(/REPLY-ONE[\s\S]*Ready/);
-  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  const id = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
   pane.send("/copy");
   await pane.waitFor(/Sent the last reply to the clipboard/);
   assert.equal(readFileSync(clipboard, "utf8"), "## Stream head 中文\n\n**REPLY-ONE**\n\n```ts\nconst 结果 = 7;\n```");
@@ -445,7 +445,7 @@ get('http://127.0.0.1:${address.port}', async response => {
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
   assert.equal(readFileSync(join(run.workspace, "result.txt"), "utf8"), "check-ok");
   assert.equal(existsSync(join(run.home, "result.txt")), false);
-  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  const id = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
   const resumed = run.start("restricted", ["--session", id, "--no-suggestions"]);
@@ -469,7 +469,7 @@ console.log('check-ok');
   pane.send("EDIT CHECK");
   // The final text can stream before the harness saves the turn and publishes its session ID.
   await pane.waitFor(/Tool edit · Succeeded[\s\S]*Tool bash · Succeeded \(exit 0\)[\s\S]*Edited and checked: check-ok[\s\S]*Ready/);
-  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  const id = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
   const independent = spawnSync("node", ["check.mjs"], { cwd: run.workspace, encoding: "utf8" });
   assert.equal(independent.status, 0, independent.stderr);
@@ -479,7 +479,7 @@ console.log('check-ok');
   assert.deepEqual(toolResults.map(message => [message.toolName, message.isError]), [["edit", false], ["bash", false]]);
   assert.match(JSON.stringify(toolResults), /check-ok/);
   const turnRequest = run.requests().find(request => request.kind === "turn");
-  assert.equal(turnRequest.tools.join(), "echo,read,write,edit,bash,delegate");
+  assert.equal(turnRequest.tools.join(), "echo,read,write,edit,bash");
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 
@@ -498,7 +498,7 @@ console.log('check-ok');
   assert.equal(readFileSync(join(run.workspace, "sample.txt"), "utf8"), "green\n");
   const resumedRequests = run.requests().slice(beforeResume);
   assert.ok(resumedRequests.length >= 2);
-  for (const request of resumedRequests) assert.equal(request.tools.join(), "echo,read,delegate");
+  for (const request of resumedRequests) assert.equal(request.tools.join(), "echo,read");
   resumed.send("/exit");
   await resumed.waitFor(/Terminal restored, exit 0/);
 });

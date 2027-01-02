@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -13,6 +13,55 @@ export const launcher = fileURLToPath(new URL("../../../rill", import.meta.url))
 export const deepseek = "deepseek/deepseek-flash";
 export const opencode = "opencode-go/deepseek-v4.1-flash";
 export const hasTmux = spawnSync("tmux", ["-V"]).status === 0;
+export const sessionIdSource = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[1-9][0-9]*";
+
+function localRecords(home: string, env: NodeJS.ProcessEnv, id: string): any[] {
+  const dir = env.RILL_SESSION_DIR ?? join(home, ".rill", "sessions");
+  if (!existsSync(dir)) return [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".jsonl")) continue;
+    let lines: string[];
+    try { lines = readFileSync(join(dir, name), "utf8").split("\n").filter(Boolean); }
+    catch { continue; }
+    if (!lines.length) continue;
+    let header: { type?: string; id?: string };
+    try { header = JSON.parse(lines[0]); } catch { continue; }
+    if (header.type !== "session" || header.id !== id) continue;
+    return lines.slice(1).flatMap(line => {
+      try { return [JSON.parse(line)]; } catch { return []; }
+    });
+  }
+  return [];
+}
+
+function localConversations(home: string, env: NodeJS.ProcessEnv): string[] {
+  const dir = env.RILL_SESSION_DIR ?? join(home, ".rill", "sessions");
+  if (!existsSync(dir)) return [];
+  const ids: string[] = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".jsonl")) continue;
+    let first = "";
+    try { first = readFileSync(join(dir, name), "utf8").split("\n", 1)[0]; }
+    catch { continue; }
+    try {
+      const header = JSON.parse(first);
+      if (header?.type === "session" && typeof header.id === "string") ids.push(header.id);
+    } catch { /* old or damaged JSONL stays untouched */ }
+  }
+  return ids;
+}
+
+function localTurns(home: string, env: NodeJS.ProcessEnv, id: string) {
+  return localRecords(home, env, id)
+    .filter(entry => entry.type === "custom" && entry.customType === "rill.turn")
+    .map(entry => entry.data ?? {});
+}
+
+export function startDaemon(env: NodeJS.ProcessEnv) {
+  const result = spawnSync(launcher, ["app-server", "daemon", "start"], { env, encoding: "utf8", timeout: 20000 });
+  assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
+  return result;
+}
 
 const shell = `before=$(stty -g)
 "$@"
@@ -46,7 +95,7 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
   }
   t.after(() => {
     tmux(["kill-server"]);
-    spawnSync(launcher, ["runtime", "stop"], { env, timeout: 5000 });
+    spawnSync(launcher, ["app-server", "daemon", "stop", "--force"], { env, timeout: 5000 });
     rmSync(home, { recursive: true, force: true });
   });
   function start(name: string, args: string[], cwd = otherCwd, prefix: string[] = [], command?: string[]) {
@@ -96,16 +145,33 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
   }
   return {
     home, workspace, otherCwd, dir, env, start,
-    conversationIds: () => storedConversations(home),
-    providerSession: (id: string) => storedProviderSession(home, id),
-    turns: (id: string) => storedTurns(home, id),
+    conversationIds: () => [...localConversations(home, env), ...storedConversations(home)],
+    providerSession: (id: string) => /^[1-9][0-9]*$/.test(id) ? storedProviderSession(home, id) : id,
+    turns: (id: string) => /^[1-9][0-9]*$/.test(id) ? storedTurns(home, id) : localTurns(home, env, id),
     entries(id: string) {
+      if (!/^[1-9][0-9]*$/.test(id)) return localRecords(home, env, id);
       return storedEntries(home, id).flatMap((entry): any[] => entry.kind === "pi.compaction"
         ? [{ type: "compaction", entry }]
         : (entry.model ?? []).map(message => ({ type: "message", message })));
     },
+    attach(name: string) {
+      const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+      const command = `exec tmux -S ${quote(socket)} -f ${quote(config)} attach-session -t ${quote(name)}`;
+      return spawn("script", ["-qefc", command, "/dev/null"], {
+        env: { ...env, TERM: "xterm-256color" }, stdio: ["ignore", "ignore", "pipe"],
+      });
+    },
+    detach(name: string) {
+      run("detach-client", "-s", name);
+    },
+    attachCount(name: string) {
+      return run("list-clients", "-t", name).trim().split("\n").filter(Boolean).length;
+    },
     model(cwd: string, ...args: string[]) {
       return spawnSync(launcher, ["model", ...args], { cwd, env, encoding: "utf8", timeout: 15000 });
+    },
+    daemon(...args: string[]) {
+      return spawnSync(launcher, ["app-server", "daemon", ...args], { cwd: otherCwd, env, encoding: "utf8", timeout: 20000 });
     },
   };
 }
@@ -113,7 +179,7 @@ export function terminal(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
 export type Pane = ReturnType<ReturnType<typeof terminal>["start"]>;
 
 export function sessionId(screen: string) {
-  const id = screen.match(/Session:\s+([1-9][0-9]*)/)?.[1];
+  const id = screen.match(new RegExp(`Session:\\s+(${sessionIdSource})`))?.[1];
   assert.ok(id, screen);
   return id;
 }

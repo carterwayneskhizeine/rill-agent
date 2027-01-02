@@ -153,7 +153,7 @@ export function taskCommands(conversations: Awaited<ReturnType<typeof openConver
       advance({ changes }) {
         for (const change of changes) if (change.type === "task" && change.value.id === id) check(change.value);
       },
-      end() { settled.reject(new Error("The shared runtime closed.")); },
+      end() { settled.reject(new Error("The app server closed.")); },
     });
     try {
       if (wake) await wake();

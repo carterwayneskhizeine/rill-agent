@@ -98,7 +98,7 @@ test("chat manages trusted resources, names, branches, summaries and private Mar
   assert.match(fork, /ACK ONE/);
   assert.doesNotMatch(fork, /ACK TWO/);
   next.send("/clone");
-  await next.waitFor(/Opened branch \d+ from (?!1\.)\d+\./);
+  await next.waitFor(/Opened branch [0-9a-f-]{36} from [0-9a-f-]{36}\./);
   next.send("/tree");
   await next.waitFor(/Conversations · Enter[\s\S]*→/);
   next.keys("Enter");

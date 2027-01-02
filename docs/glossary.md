@@ -9,6 +9,9 @@
 | Project | A named workspace, folder, or repository with its own context and rules. |
 | Project instructions | Workspace guidance read from a file at the workspace root when the user trusts the project. |
 | Session | A conversation with the assistant. |
+| Local mode | The default Rill CLI run mode. Each command runs its turn in the current process with Pi agent-core and native JSONL session files under `~/.rill/sessions`; it never opens the app server database or socket and has no background tasks. |
+| App server daemon | The resident Rill service started only by `rill app-server daemon start`, scoped to one HOME and its `~/.rill` profile, serving the Unix socket and owning `runtime.sqlite`. |
+| Daemon mode | The explicit Rill CLI run mode selected by `--daemon` or `rill task` that connects to the running app server daemon for saved Durable conversations, background tasks and cross-client work. |
 | Task | A requested outcome and the work needed to reach it. |
 | Workline | A named group of background tasks in the existing Rill terminal. |
 | Midi Rill | Rill's always-on personal assistant application built on Pi Roam, distinct from the maintained Rill CLI. |

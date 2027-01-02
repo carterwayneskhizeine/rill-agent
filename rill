@@ -12,24 +12,30 @@ case ${1:-} in
   chat)
     shift
     unset PI_TUI_WRITE_LOG PI_TUI_DEBUG PI_TUI_DEBUG_REDRAW
-    exec node "$here/packages/cli/src/chat.ts" "$@"
+    has_workspace=false
+    for arg in "$@"; do
+      case $arg in --workspace|--workspace=*) has_workspace=true ;; esac
+    done
+    if [[ $has_workspace == true ]]; then
+      exec node "$here/packages/cli/src/chat.ts" "$@"
+    else
+      exec node "$here/packages/cli/src/chat.ts" --workspace "$PWD" "$@"
+    fi
+    ;;
+  app-server)
+    shift
+    exec node "$here/packages/cli/src/app-server.ts" "$@"
     ;;
   runtime)
     shift
-    if [[ $# == 0 ]]; then
-      exec node "$here/packages/cli/src/runtime-server.ts"
-    elif [[ $# == 1 && $1 == stop ]]; then
-      exec node --input-type=module -e 'import(process.argv[1]).then(m => m.stopRuntime()).catch(e => { console.error(e.message); process.exitCode = 1; })' "$here/packages/cli/src/runtime-client.ts"
-    fi
-    echo 'Usage: rill runtime [stop]' >&2
-    exit 2
+    exec node "$here/packages/cli/src/runtime.ts" "$@"
     ;;
   task)
     shift
     exec node "$here/packages/cli/src/task.ts" "$@"
     ;;
   -h|--help)
-    printf '%s\n' 'Usage: rill [chat flags...]' '       rill chat --workspace DIR [flags...]' '       rill model --help' '       rill task --help' '       rill runtime [stop]' '       rill midi --help' '       rill --permissions MODE|--allow-all|--allow-write|--allow-bash COMMAND [--trust-project]' '' 'With no subcommand, rill starts chat in the current directory as its workspace.'
+    printf '%s\n' 'Usage: rill [chat flags...]' '       rill chat [--daemon] [chat flags...]' '       rill model --help' '       rill app-server daemon start|status|restart|stop' '       rill task --help' '       rill midi --help' '       rill --permissions MODE|--allow-all|--allow-write|--allow-bash COMMAND [--trust-project]' '' 'Plain rill and rill chat run locally in the current directory. Use --daemon for the explicit Durable app server. Background tasks use rill task with the app server.'
     exit 0
     ;;
   *)

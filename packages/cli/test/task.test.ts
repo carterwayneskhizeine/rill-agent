@@ -25,9 +25,11 @@ function fixture(t: TestContext, kill?: "after-rename", hold = false) {
   };
   const invoke = (...args: string[]) => spawnSync(launcher, args, { cwd: home, env, encoding: "utf8", timeout: 15000 });
   t.after(() => {
-    invoke("runtime", "stop");
+    invoke("app-server", "daemon", "stop", "--force");
     rmSync(home, { recursive: true, force: true });
   });
+  const started = invoke("app-server", "daemon", "start");
+  assert.equal(started.status, 0, started.stderr);
   const create = () => {
     const result = invoke("task", "create", "--request-id", "synthetic", "--workspace", workspace,
       "--expect", "out.txt=task content", "Write the exact file.");
@@ -37,7 +39,7 @@ function fixture(t: TestContext, kill?: "after-rename", hold = false) {
   return { home, workspace, requests, marker, invoke, create, env };
 }
 
-test("the launcher stores admission, worker transcript and one verified receipt in the shared database", t => {
+test("the launcher stores admission, worker transcript and one verified receipt in the app server database", t => {
   const { create, invoke, home, workspace } = fixture(t);
   const { id } = create();
   assert.match(id, /^[1-9][0-9]*$/);
@@ -72,6 +74,8 @@ for (const changed of [false, true]) {
     const path = join(workspace, "out.txt");
     assert.equal(readFileSync(path, "utf8"), "task content");
     if (changed) writeFileSync(path, "external change");
+    const restarted = invoke("app-server", "daemon", "start");
+    assert.equal(restarted.status, 0, restarted.stderr);
     const refused = invoke("task", "resume", id);
     assert.equal(refused.status, 2, refused.stderr);
     const resumed = invoke("task", "resume", id, "--workspace", workspace);

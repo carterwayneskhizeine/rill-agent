@@ -34,7 +34,7 @@ test("global rill starts chat in the current directory, keeps the saved model an
   await first.waitFor(/ACK 第一轮/);
   first.send("第二轮 中文");
   await first.waitFor(/ACK 第二轮/);
-  const id = sessionId(await first.status(/Session: [1-9][0-9]*/));
+  const id = sessionId(await first.status(/Session: (?!new)[^\s]+/));
   first.send("/exit");
   await first.waitFor(/Terminal restored, exit 0/);
   assert.ok(run.requests().filter(request => request.kind === "turn").every(request => request.model === "deepseek-v4.1-flash"));
@@ -185,7 +185,7 @@ test("permissions selector switches modes, applies rules and Esc cancels", { ski
   pane.send("HOST CHECK");
   await pane.waitFor(/Tool bash · Succeeded \(exit 0\)[\s\S]*host-ok[\s\S]*Ready/);
   pane.send("BASH OUTSIDE");
-  await pane.waitFor(/Tool bash · Succeeded[\s\S]*Ready/);
+  await pane.waitFor(/escaped-done[\s\S]*Ready/);
   assert.equal(readFileSync(outside, "utf8"), "escaped\n");
 
   pane.send("/permissions");
@@ -259,7 +259,8 @@ test("waiting for approval does not block Ctrl+C or exit, and a restored session
 
 test("background workers follow the current permission mode instead of silently gaining Full Access", { skip: !hasTmux }, async t => {
   const run = scripted(t);
-  const full = run.start("worker-full", ["--permissions", "full", "--model", deepseek, "--no-suggestions"]);
+  assert.equal(run.daemon("start").status, 0);
+  const full = run.start("worker-full", ["--permissions", "full", "--daemon", "--model", deepseek, "--no-suggestions"]);
   await full.waitFor(/Ready[\s\S]*Full Access/);
   full.send("DELEGATE WRITE");
   await full.waitFor(/Delegated/);
@@ -269,7 +270,8 @@ test("background workers follow the current permission mode instead of silently 
   await full.waitFor(/Terminal restored, exit 0/);
 
   const limitedRun = scripted(t);
-  const limited = limitedRun.start("worker-readonly", ["--permissions", "read-only", "--model", deepseek, "--no-suggestions"]);
+  assert.equal(limitedRun.daemon("start").status, 0);
+  const limited = limitedRun.start("worker-readonly", ["--permissions", "read-only", "--daemon", "--model", deepseek, "--no-suggestions"]);
   await limited.waitFor(/Ready[\s\S]*Read Only/);
   limited.send("DELEGATE WRITE");
   await limited.waitFor(/Delegated/);

@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { exportMarkdown, projectTrust } from "./chat-files.ts";
-import { call, launchSettings, runTurn } from "./runtime-client.ts";
+import { call, RuntimeNotRunningError } from "./runtime-client.ts";
+import { launchSettings } from "./settings.ts";
+import { createLocalBackend } from "./local-backend.ts";
+import { createDaemonBackend } from "./daemon-backend.ts";
+import type { ChatBackend, PermissionTransport } from "./backend.ts";
 import { buildTurnSystemPrompt, delegationInstructions, delegationTool, statusTool } from "../../agent/src/system-prompt.ts";
 import { readMcpConfig, type McpConfig, type McpStatus } from "../../agent/src/mcp.ts";
 import { parseArgs } from "node:util";
@@ -16,7 +20,7 @@ import {
   type SessionView, type TurnMetrics,
 } from "../../agent/src/session.ts";
 import {
-  loadSkillBody, loadTurnResources, type DiscoveredSkill, type TurnResources,
+  configuredSkillDirs, loadSkillBody, loadTurnResources, type DiscoveredSkill, type TurnResources,
 } from "../../agent/src/resources.ts";
 import { createSkillTool } from "../../agent/src/skill-tool.ts";
 import { suggestNextMessage } from "../../agent/src/suggestion.ts";
@@ -37,9 +41,12 @@ import {
   type ChatStatus, type TurnStatus,
 } from "./status.ts";
 
-const help = `Usage: rill chat --workspace DIR [--model provider/id | --session ID] [--trust-project] [--mcp-config FILE] [--permissions MODE] [--allow-all] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
+const help = `Usage: rill chat [--daemon] --workspace DIR [--model provider/id | --session ID] [--trust-project] [--mcp-config FILE] [--permissions MODE] [--allow-all] [--allow-write] [--allow-bash COMMAND]... [--no-suggestions]
 
-Chat associates saved conversations with the workspace. Use /login or set <PROVIDER>_API_KEY for the selected model.
+Chat runs locally in this process by default with Pi native sessions under ~/.rill/sessions for this workspace.
+--daemon uses the explicit Durable Rill app server; start it first with rill app-server daemon start.
+Use /login or set <PROVIDER>_API_KEY for the selected model.
+Local chat has no background tasks or delegation; start the app server and use --daemon for those.
 Workspace access starts read-only unless you choose a mode or launch grants.
 --permissions MODE selects ask (Ask for approval), approve (Approve for me), full (Full Access) or read-only (Read Only).
 --allow-all selects Full Access: workspace read, write, edit and host Bash. Bash starts in the workspace and sees the host filesystem and network.
@@ -104,8 +111,9 @@ function suggestionTurn(turn?: TurnMetrics, usage?: TokenUsage, reason?: string)
 
 async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<ReturnType<typeof prepareWorkspace>>, path: string,
     model: string | undefined, initial: SessionView | undefined, windowLimit: number | undefined,
-    suggestionsEnabledInitially: boolean, trustProject: boolean, mcp?: McpConfig,
+    suggestionsEnabledInitially: boolean, trustProject: boolean, mcp: McpConfig | undefined, backend: ChatBackend,
     initialPermission: PermissionState = { kind: "legacy", write: access.write, commands: access.commands }) {
+  const local = backend.kind === "local";
   const terminal = new ProcessTerminal();
   const screen = new TuiAltScreen(terminal, true, undefined, { mouse: true, copyOnSelect: false });
   const view = new ChatView(screen, path, submit, access.root);
@@ -146,13 +154,17 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     workspaceTools(access.root, currentGrants().write, currentGrants().commands);
   let mcpStatus: McpStatus | undefined = mcp && { server: mcp.name, state: "idle", tools: [] };
   let mcpDeclarations: ReturnType<typeof turnToolDeclarations> = [];
-  let resources: TurnResources = loadTurnResources({ workspace: workspaceView(), trustProject });
+  let resources: TurnResources = loadTurnResources({
+    workspace: workspaceView(), trustProject, extraDirs: configuredSkillDirs(),
+  });
   let pendingSkill: PendingSkill | undefined;
 
   function refreshResources() {
     if (workspacePath(access.root) !== path) throw new Error("Workspace moved. Reopen chat.");
     trustProject = launchTrust || projectTrust(path);
-    resources = loadTurnResources({ workspace: workspaceView(), trustProject });
+    resources = loadTurnResources({
+      workspace: workspaceView(), trustProject, extraDirs: configuredSkillDirs(),
+    });
   }
 
   function skillTools(preloaded?: string) {
@@ -171,10 +183,11 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     }
     const selected = pendingSkill ? { skill: pendingSkill.info, body: pendingSkill.body } : undefined;
     const harness = [...skillTools(pendingSkill?.info.name), ...historyTools(session?.summary)];
-    const background = session?.hasTasks ? [delegationTool, statusTool] : [delegationTool];
+    const background = local ? [] : session?.hasTasks ? [delegationTool, statusTool] : [delegationTool];
     const tools = currentTools();
     const system = createInitialSystemMessage(
-      buildTurnSystemPrompt(current, resources, selected, workspaceView()) + "\n\n" + delegationInstructions,
+      buildTurnSystemPrompt(current, resources, selected, workspaceView()) +
+        (local ? "" : "\n\n" + delegationInstructions),
       [...turnToolDeclarations(tools, harness), ...mcpDeclarations, ...background.map(tool => toToolDeclaration(tool))],
     );
     const history = sessionHistory({
@@ -198,16 +211,16 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   }
 
   async function refreshTasks() {
-    if (closing || pending || deliveryLoading || !session) return;
+    if (local || closing || pending || deliveryLoading || !session) return;
     const scope = deliveryScope;
     deliveryLoading = true;
     try {
-      const activity = await call("activity", [session.id, location(), deliveryCursor], { signal: shutdown.signal, start: false });
+      const activity = await call("activity", [session.id, location(), deliveryCursor], { signal: shutdown.signal });
       if (scope !== deliveryScope || closing || pending) return;
       for (const { result } of activity.results) view.notice(resultText(result));
       deliveryCursor = activity.latest;
       if (activity.results.length) {
-        await call("acknowledge", [session.id, location(), deliveryCursor], { signal: shutdown.signal, start: false });
+        await call("acknowledge", [session.id, location(), deliveryCursor], { signal: shutdown.signal });
         if (scope !== deliveryScope || closing) return;
       }
       if (runningTasks !== activity.running) {
@@ -220,6 +233,11 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   }
 
   function taskCommand(args: string[]) {
+    if (local) {
+      view.notice("Background tasks and delegation are available with the Rill app server. " +
+        "Start it with: rill app-server daemon start, then open rill chat --daemon.");
+      return;
+    }
     if (!session) return view.notice("There are no background tasks for this conversation.");
     const id = session.id;
     perform("Looking up tasks…", async () => {
@@ -436,7 +454,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   function chooseSession(filter: string) {
     perform("Looking up sessions…", async () => {
       try {
-        const sessions = await call("list", [location()], { signal: shutdown.signal });
+        const sessions = await backend.list(location(), shutdown.signal);
         if (closing) return;
         if (!sessions.length) {
           view.notice("There are no saved conversations for this workspace.");
@@ -444,11 +462,11 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
         }
         const hide = displayFilter();
         view.choose("Resume a session · filter by ID or name", sessions.map(({ id, name, modified, messageCount }) => ({
-          value: id, label: name ? id + " · " + hide(name) : id, description: `${modified.slice(0, 16)}Z · ${messageCount} messages`,
+          value: id, label: name ? hide(name) + " · " + id : id, description: `${modified.slice(0, 16)}Z · ${messageCount} messages`,
         })), item => {
           perform("Opening session…", async () => {
             try {
-              const next = await call("read", [item.value, location()], { signal: shutdown.signal });
+              const next = await backend.read(item.value, location(), shutdown.signal);
               if (closing) return;
               override = undefined;
               showSession(next);
@@ -506,8 +524,16 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     let started = false;
     const grants = currentGrants();
     const mode = permission.kind === "mode" ? permission.mode : undefined;
+    const transport: PermissionTransport = {
+      getMode: () => stateMode(permission),
+      approve: (request, approvalSignal) => requestApproval(request, approvalSignal ?? signal),
+      onOpen: send => {
+        activeSend = send;
+        if (permission.kind === "mode") send({ permission: { mode: permission.mode } });
+      },
+    };
     try {
-    await runTurn({
+    await backend.run({
       prompt, model: override, thinking: adapter.thinking(), windowLimit, ...location(),
       write: grants.write, commands: grants.commands, ...(mode === undefined ? {} : { permissionMode: mode }),
       trustProject, mcp,
@@ -570,13 +596,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
         default:
           view.progress(event, signal.aborted);
       }
-    }, true, {
-      approve: request => requestApproval(request, signal),
-      onOpen: send => {
-        activeSend = send;
-        if (permission.kind === "mode") send({ permission: { mode: permission.mode } });
-      },
-    });
+    }, true, transport);
     } finally {
       activeSend = undefined;
       if (selectedSkill !== undefined && pendingSkill?.info.name === selectedSkill) {
@@ -658,9 +678,9 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     });
   }
 
-  function fork(id: string, at?: number) {
+  function fork(id: string, at?: string | number) {
     sessionAction("Creating branch…", async signal => {
-      const next = await call("branch", at === undefined ? [id, location()] : [id, location(), at], { signal });
+      const next = await backend.branch(id, location(), at, signal);
       showSession(next);
       view.notice("Opened branch " + next.id + " from " + id + ".");
     });
@@ -668,16 +688,18 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
 
   function messages(id: string, selecting: boolean) {
     sessionAction("Reading history…", async signal => {
-      const rows = await call("transcript", [id, location()], { signal });
+      const rows = await backend.transcript(id, location(), signal);
       const hide = displayFilter();
       const items = rows.filter(row => !selecting || row.boundary).map(row => ({
         value: String(row.at), label: `#${row.at} ${row.tool ?? row.role} · ${hide(row.text).replace(/\s+/g, " ").slice(0, 96)}`,
       }));
       if (!items.length) return view.notice("No matching messages yet.");
       view.choose(selecting ? "Fork after reply" : "Messages · Enter opens conversation " + id, items, item => {
-        if (selecting) fork(id, Number(item.value));
-        else sessionAction("Opening conversation…", async signal => {
-          const next = await call("read", [id, location()], { signal });
+        if (selecting) {
+          const row = rows.find(row => String(row.at) === item.value);
+          fork(id, row?.at);
+        } else sessionAction("Opening conversation…", async signal => {
+          const next = await backend.read(id, location(), signal);
           override = undefined;
           showSession(next);
           const row = rows.find(row => String(row.at) === item.value);
@@ -689,13 +711,15 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
 
   function tree() {
     sessionAction("Reading branches…", async signal => {
-      const sessions = await call("list", [location()], { signal });
+      const sessions = await backend.list(location(), signal);
       const hide = displayFilter();
-      const children = Map.groupBy(sessions, chat => chat.parent?.conversationId.toString());
+      const children = Map.groupBy(sessions, chat =>
+        chat.parent === undefined ? undefined : String(chat.parent.conversationId));
       const items: { value: string; label: string }[] = [];
       function append(parent?: string, indent = "") {
         for (const chat of children.get(parent) ?? []) {
-          const edge = chat.parent ? "└ #" + chat.parent.at + " → " : "";
+          const edge = chat.parent
+            ? "└ " + (chat.parent.at !== undefined ? "#" + chat.parent.at + " " : "") + "→ " : "";
           items.push({ value: chat.id, label: indent + edge + chat.id + " " + hide(chat.name ?? "") });
           append(chat.id, indent.length < 16 ? indent + "  " : indent);
         }
@@ -743,7 +767,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     } else if (command === "/name" || command === "/rename") {
       if (displayFilter()(argument) !== argument) return view.notice("Choose a name without credentials or control characters.");
       sessionAction("Saving name…", async signal => {
-        const next = await call("rename", [current?.id, location(), argument], { signal });
+        const next = await backend.rename(current?.id, location(), argument, signal);
         showSession(next);
         view.notice("Session name: " + next.name);
       });
@@ -757,12 +781,14 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
         else messages(id, true);
       } else if (command === "/export") {
         sessionAction("Exporting Markdown…", async signal => {
-          const rows = await call("transcript", [id, location()], { signal });
+          const rows = await backend.transcript(id, location(), signal);
           view.notice("Saved " + exportMarkdown(current, rows, argument));
         });
       } else sessionAction("Compacting history · Esc cancels…", async signal => {
-        const result = await call("compact", [id, { ...location(), prompt: argument, model: selectedModel(),
-          expectedProvider: modelProvider(current.savedModel), settings: launchSettings(), windowLimit }], { signal });
+        const result = await backend.compact(id, location(), {
+          prompt: argument, model: selectedModel(), expectedProvider: modelProvider(current.savedModel),
+          windowLimit, settings: launchSettings(),
+        }, signal);
         showSession(result.session);
         const usage = result.usage;
         if (!usage) return view.notice("No earlier messages to compact.");
@@ -786,6 +812,7 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
     else if (command === "/resume") chooseSession(args.join(" "));
     else if (command === "/new" && !args.length) {
       override = selectedModel();
+      if (backend.newChat) void backend.newChat(location()).catch(() => {});
       showSession();
       fresh = true;
     } else if (command === "/suggestions") {
@@ -869,14 +896,14 @@ async function chat(adapter: ReturnType<typeof piAdapter>, access: Awaited<Retur
   process.on("SIGQUIT", onQuit);
   process.on("uncaughtException", onFatal);
   const wasRaw = process.stdin.isRaw;
-  const taskPoll = setInterval(refreshTasks, 1000);
+  const taskPoll = local ? undefined : setInterval(refreshTasks, 1000);
   let code: number;
   try {
     screen.start();
     void refreshTasks();
     code = await exit.promise;
   } finally {
-    clearInterval(taskPoll);
+    if (taskPoll) clearInterval(taskPoll);
     view.stopProgress();
     invalidateSuggestion();
     try {
@@ -906,7 +933,7 @@ async function main() {
   try {
     ({ values } = parseArgs({ options: {
       model: { type: "string" }, session: { type: "string" }, workspace: { type: "string" },
-      permissions: { type: "string" },
+      permissions: { type: "string" }, daemon: { type: "boolean" },
       "allow-all": { type: "boolean" }, "allow-write": { type: "boolean" }, "allow-bash": { type: "string", multiple: true },
       "mcp-config": { type: "string" }, "trust-project": { type: "boolean" }, "no-suggestions": { type: "boolean" },
       help: { type: "boolean", short: "h" },
@@ -968,19 +995,20 @@ async function main() {
     console.error("Cannot open workspace. Use an existing Linux directory that does not contain ~/.rill.");
     return 2;
   }
+  const backend = values.daemon ? createDaemonBackend() : createLocalBackend(adapter);
   try {
     const path = workspacePath(access.root);
     let initial;
     try {
       initial = values.session !== undefined
-        ? await call("read", [values.session, { cwd: path, workspace: path }])
-        : await call("main", [{ cwd: path, workspace: path }]);
+        ? await backend.read(values.session, { cwd: path, workspace: path })
+        : await backend.main({ cwd: path, workspace: path });
     } catch (error) {
-      console.error((error as Error).message);
+      console.error(error instanceof RuntimeNotRunningError ? error.message : (error as Error).message);
       return 2;
     }
     return await chat(adapter, access, path, values.model, initial, limit, !values["no-suggestions"],
-      values["trust-project"] ?? false, mcp, initialPermission);
+      values["trust-project"] ?? false, mcp, backend, initialPermission);
   } catch {
     console.error("Interactive terminal stopped unexpectedly.");
     return 1;

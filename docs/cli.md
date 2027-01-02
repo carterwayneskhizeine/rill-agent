@@ -137,7 +137,7 @@ cd ~/Code/Project
 rill
 ```
 
-With no subcommand, `rill` starts the [interactive terminal](#interactive-terminal) with the current directory as its workspace, the saved model and provider settings, and the [default read-only launch state](#permission-modes). Extra flags pass through: `rill --trust-project --allow-all` starts in Full Access in the current directory, and `rill --permissions ask` selects Ask for approval. Supplying `--workspace DIR` overrides the current directory. The launcher keeps the existing `rill chat`, `rill model`, `rill task`, `rill runtime` and `rill midi` subcommands. It runs Rill's own client, never needs a running Roam server, and does not invoke the upstream Pi CLI or read `~/.pi`.
+With no subcommand, `rill` starts the [interactive terminal](#interactive-terminal) locally in the current directory with the saved model and provider settings and the [default read-only launch state](#permission-modes). Extra flags pass through: `rill --trust-project --allow-all` starts in Full Access in the current directory, and `rill --permissions ask` selects Ask for approval. Supplying `--workspace DIR` overrides the current directory. Plain `rill`, `rill chat` and `rill model` run in their own process with Pi native session files and do not connect to an app server. The launcher keeps `rill chat`, `rill model`, `rill app-server daemon start|status|restart|stop`, `rill task` and `rill midi`; the old `rill runtime` name remains only as a compatibility message, and `rill runtime stop` maps to an explicit forced app-server stop. Pass `--daemon` to `rill chat` or `rill model` only when the [app server](#app-server-daemon) is already running. It runs Rill's own client, never needs a running Roam server, and does not invoke the upstream Pi CLI or read `~/.pi`.
 
 ## Independent terminal
 
@@ -185,7 +185,7 @@ Both terminal clients start each main turn with [Rill's built-in identity and be
 
 ## Interactive terminal
 
-Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#provider-keys-and-thinking) for the chosen model. The launcher's absolute path works from any directory.
+Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#provider-keys-and-thinking) for the chosen model. The launcher's absolute path works from any directory. Chat runs in [local mode](#local-sessions) by default, even when an app server is running; `--daemon` selects the explicit [app server](#app-server-daemon) for saved Durable conversations and background tasks. Local chat never opens the Durable database, connects to `runtime.sock` or starts a server.
 
 ```sh
 /path/to/rill-agent/rill chat --model opencode-go/deepseek-v4.1-flash --workspace /path/to/project
@@ -194,7 +194,7 @@ Run `rill chat` in a Linux terminal or a tmux pane. Use the [provider key](#prov
 /path/to/rill-agent/rill chat --workspace /path/to/project --allow-write --allow-bash 'node check.mjs'
 ```
 
-Chat opens the workspace's default saved conversation automatically. The first workspace uses the main conversation. Chat can open a saved `rill model` conversation created from the same directory with the same workspace. The startup screen shows the terminal Rill mark based on [the logo](assets/rill-logo.svg), the package version and common shortcuts. It collapses to a compact line in a narrow terminal and drops color when `NO_COLOR` is set or `TERM=dumb`. A saved conversation opens with the active history, including any compaction summary; the shared database keeps the original entries.
+Local chat opens the most recently used saved session for the normalized workspace, or starts an empty `Session: new` until the first message. Local sessions are native Pi JSONL files under `~/.rill/sessions`; the original entries stay in the file, including compacted history. With `--daemon`, chat opens the workspace's default Durable conversation in the running app server; the first workspace uses the root conversation, other workspaces and `/new` use separate conversations. The startup screen shows the terminal Rill mark based on [the logo](assets/rill-logo.svg), the package version and common shortcuts. It collapses to a compact line in a narrow terminal and drops color when `NO_COLOR` is set or `TERM=dumb`.
 
 Chat reads and grants follow the selected [permission mode](#permission-modes). The default launch state is read-only. `--permissions MODE` and `/permissions` select Ask for approval, Approve for me, Full Access or Read Only; `--allow-write`, `--allow-bash` and `--allow-all` keep their documented launch behavior. A chat launch grants its mode to its turns and, subject to the mode rules above, to background work. Supply the flags again when resuming a task or conversation from a new client. Below 60 columns the header uses the compact logo. Chat wraps each user message inside a white band with black text or uses a plain margin when color is disabled. The block has one blank row above and below the text.
 
@@ -213,7 +213,7 @@ Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multi
 | `/new` | Start with an empty conversation and keep the selected model and current process permission mode. |
 | `/copy` | Copy the latest completed reply in this conversation as Markdown. Rill keeps secrets masked and omits thinking and tool output. Remote terminals must allow OSC 52 clipboard writes. |
 | `/permissions` | Choose Ask for approval, Approve for me, Full Access or Read Only, or pass `ask`, `approve`, `full` or `read-only`. Applies only to this process. |
-| `/tasks` | List, inspect, cancel or resume [background tasks](#background-tasks). |
+| `/tasks` | In daemon mode, list, inspect, cancel or resume [background tasks](#background-tasks). Local mode explains how to enable them with `rill app-server daemon start` and `rill chat --daemon`. |
 | `/name NAME`, `/rename NAME` | Save or replace a short conversation name. Naming an empty new chat saves it. |
 | `/tree` | Browse the workspace's conversations, branch points and message previews. Enter opens the selected conversation at its current tip. |
 | `/fork`, `/clone` | Choose a completed reply to branch from, or branch from the latest eligible reply. |
@@ -234,7 +234,7 @@ Enter sends your prompt. Use Shift+Enter or Ctrl+J to insert a line, paste multi
 | `/skills` | Refresh and show project-instruction status, discovered Skills with source and path, skipped project Skills and ignored entries. |
 | `/skill NAME` | Select a discovered Skill for the next message after loading and checking its current file. |
 | `/help` | Show commands and editing keys. |
-| `/exit`, `/quit` | Exit chat and restore terminal modes. Independent workers continue. |
+| `/exit`, `/quit` | Wait for session writes, close MCP connections and child processes, then exit and restore terminal modes. In daemon mode, independent background workers continue in the app server. |
 
 Type `/` for command suggestions. Use Esc to close a selector. If another client is using the conversation, wait for its turn to finish and submit your draft again. If another process changed the saved provider, use `/resume` to inspect that conversation and its model before sending again.
 
@@ -256,7 +256,7 @@ Each suggestion is charged by the provider separately from turn usage. `/suggest
 
 ## Saved sessions
 
-Start a conversation with `--new-session`. Copy the `sessionId` from the JSON summary on stderr. Run the launcher again from the same working directory with `--session ID`. Pass the original workspace again to give the model file access. Each invocation gets a new `turn` ID. To switch conversations, pass another numeric conversation ID.
+Start a conversation with `--new-session`. Plain `rill model` saves it locally as a Pi native JSONL file under `~/.rill/sessions` (or `RILL_SESSION_DIR`) and prints its UUID `sessionId` in the JSON summary on stderr. Run the launcher again with `--session ID`. Pass the original workspace again to give the model file access. With `--daemon`, `--new-session` and `--session ID` use the explicit Durable app server instead; those session IDs are numeric. Each invocation gets a new `turn` ID. To switch conversations, pass another session ID from the same mode.
 
 ```sh
 ./rill model --new-session 'Call echo once with RILL_42. Reply only with DONE.'
@@ -265,7 +265,9 @@ read -r -p 'Session ID: ' id
 ./rill model --session "$id" 'What did the echo tool return?'
 ```
 
-`--list-sessions` prints a JSON array of IDs, last activity times and message counts for the current directory. Listing needs no API key and omits prompt text. The working directory is where you launch Rill, independent of `--workspace`.
+`--list-sessions` prints a JSON array of IDs, last activity times and message counts for the current directory; add `--daemon` to list Durable conversations through the running app server. Listing needs no API key and omits prompt text. It creates no `~/.rill` directory when none exists. The working directory is where you launch Rill, independent of `--workspace`.
+
+A plain `rill model` invocation without `--new-session` or `--session` stays stateless. Local `rill chat` remembers the selected local session for each normalized workspace in `~/.rill/local-workspaces.json`; daemon chat remembers its conversation in the Durable store. Local sessions are validated before reuse: the file must end with a newline, match its header ID, have a linear entry chain and end a completed turn only when it has no Rill turn outcome yet. Old native JSONL files remain readable without rewriting their existing lines. An incomplete or damaged file is reported and left untouched.
 
 Rill uses the model you select first, then the saved model, then `RILL_MODEL`, then the default. A model change is recorded with the next saved prompt. **The selected provider receives conversation history, including prior tool calls and results.** Check what you are sharing before switching providers. A saved session keeps history. Supply workspace grants at launch or select a chat permission mode. [Project trust](#project-instructions-and-skills) has its own lifetime. To preload a Skill again, use `--skill` in `rill model` or `/skill` in chat. Rill retains the original Skill tool results locally. Later model and compaction requests retain each call and a short omission notice, not the prior Skill body or bundled resource text. Rill loads the current file again when needed. User or assistant messages may still quote earlier material.
 
@@ -277,17 +279,34 @@ Use `/compact Keep the test commands` to guide the summary. Rill reports estimat
 
 Use `/export review.md` or supply an absolute path directly inside the export directory. Rill creates a new file with mode 600 and refuses overwrites, subdirectories and links. The transcript includes timestamps, original messages and text results, including messages before compaction. Rill omits internal prompts, thinking blocks, tool arguments and historical Skill bodies. The terminal's credential filter masks known credentials and common secret formats. Review arbitrary free text before sharing. Rill never uploads the export.
 
-### Local runtime
+### Local sessions
 
-Saved commands start the runtime on demand and connect through `~/.rill/runtime.sock`. The on-demand runtime starts detached and remains available after the client exits. Use `./rill runtime` to start it in the foreground and see startup errors, or `./rill runtime stop` to request shutdown. Keep the foreground process running if you start it yourself. The service requires Linux, Node's built-in SQLite and `flock` from util-linux. The runtime lock stays held until SQLite closes. Each client uses the same writer and reads task state through the socket.
+Plain `rill`, `rill chat` and `rill model` run the turn in the current CLI process through Pi agent-core's `runAgentLoop` and Pi's native `SessionManager`. Local session files live in `~/.rill/sessions` (or an absolute `RILL_SESSION_DIR`) with mode 700 directory and mode 600 files. The directory and file checks reject links, hard links, other owners and group or other access. Session JSONL stores the native Pi header, `model_change`, `message`, `session_info`, `compaction` and context-edit entries plus Rill's `rill.turn` outcome. Older native Pi JSONL files without `rill.turn` stay readable when they end in a completed assistant reply or tool result.
 
-Keep `~/.rill` private with mode 700. The runtime keeps `runtime.sqlite` and any SQLite sidecar files inside that directory. Stop the runtime before copying the database for a backup and keep any remaining sidecars with it. Keep secrets out of prompts, tool results and commands. The database can contain plaintext transcripts and file contents. A local process running as your account has the same access to the socket and files as you.
+Each local turn takes a per-session lock and opens its own workspace tools, resources, MCP connection and permission gate. There is no resident local process: when the command or chat exits, it waits for session writes and closes the agent loop, MCP connection, Bash children and workspace. Two panes in the same workspace can start separate sessions; a second turn on the same saved session waits for its lock and reports that the conversation already has a running turn. No local turn opens `runtime.sqlite`, connects to `runtime.sock`, starts the app server or uses background tasks, even when an app server is running in the same home.
+
+Local chat restores the most recently used local session for the normalized workspace or opens a new one. `/new`, `/resume`, `/tree`, `/fork` and `/clone` use Pi native session branching and naming; `/exit` and `/quit` wait for the session write and close agent children. Local mode never fabricates background tasks: the delegate tool is absent and `/tasks` explains that background work needs the [app server](#app-server-daemon). The model cannot start the app server.
+
+### App server daemon
+
+The app server is the explicit Pi Durable backend for saved conversations opened with `--daemon`, background tasks and cross-client work. It is scoped to one `HOME` and `~/.rill`, not to a project. Start, inspect and stop it with:
+
+```sh
+rill app-server daemon start
+rill app-server daemon status
+rill app-server daemon restart
+rill app-server daemon stop
+```
+
+`start` is idempotent and deduplicates concurrent starts through a private server lock; a stale socket left by a dead process is replaced when the server starts. `status` prints the PID, uptime, socket, working sessions and background tasks without creating `~/.rill`. `stop` and `restart` refuse when a session turn or background task is active and explain how to use `--force` to interrupt it. CLI clients connect through `~/.rill/runtime.sock`; the server keeps `runtime.sqlite` and its SQLite sidecar files in the same directory with mode 600 and holds the runtime lock until SQLite closes. The server requires Linux, Node's built-in SQLite and `/usr/bin/flock` from util-linux, and the app-server command strips provider secret environment variables before spawning the detached server. The service never starts automatically: `rill chat --daemon`, `rill model --daemon`, `rill task` and `rill task list` print the `rill app-server daemon start` hint when it is not running, and read-only `status` and list commands never start it.
+
+Use `rill runtime` only for compatibility messages; `rill runtime stop` maps to an explicit forced stop of the app server. Keep `~/.rill` private with mode 700. Stop the app server before copying the database for a backup and keep any remaining sidecars with it. The database can contain plaintext transcripts and file contents. A local process running as your account has the same access to the socket and files as you.
 
 ### Historical records
 
-Older JSONL conversations remain in `~/.rill/sessions` or the directory previously selected with `RILL_SESSION_DIR`. Open or copy the JSONL files as text. Current conversation IDs refer to the shared database.
+Older JSONL conversations remain in `~/.rill/sessions` or the directory previously selected with `RILL_SESSION_DIR`. Local mode reads and appends to valid old JSONL files without clearing or rewriting their existing lines; invalid or incomplete files are left untouched and reported. Open or copy the JSONL files as text to inspect them.
 
-Older tasks remain in `~/.rill/tasks`. The task list identifies their original paths as `legacy`. For JSONL, inspect a copy as text. For SQLite, stop any older Rill writer, copy the database and any sidecars together, and inspect that copy with a read-only SQLite viewer. The previous checkout can show its own task format in a disposable home containing the copies. Use only read commands such as `rill task show` with that checkout. The current runtime preserves the archive files and reserves their old request IDs while those records are in the archive directory.
+Older Durable conversations and tasks remain in `~/.rill/runtime.sqlite` and `~/.rill/tasks`. Start the app server and use `--daemon` to read old Durable sessions. The task list identifies legacy archive paths as `legacy`. For JSONL, inspect a copy as text. For SQLite, stop any older Rill writer, copy the database and any sidecars together, and inspect that copy with a read-only SQLite viewer. The current app server preserves the archive files and reserves their old request IDs while those records are in the archive directory.
 
 ## Context and compaction
 
@@ -332,7 +351,7 @@ An approval dialog replaces the editor and names the operation: the target file 
 
 File tools keep the [workspace rules](#workspace-tools): relative paths only, no links, traversal or non-regular files, and `~/.rill` stays outside the workspace. File permissions and Bash enforcement live in code; a prompt never grants access.
 
-In Ask for approval, Approve for me and Full Access, the Bash tool runs commands directly on the host from the authorized workspace. Commands use the runtime account's filesystem, environment, network and permissions, so they can reach host paths such as `/etc`, `/opt`, `/root`, `/home`, `/tmp`, `/var`, `/proc` and `/dev`, start in the workspace directory, and change files outside the workspace. Approval still runs before execution: Ask for approval asks for every Bash command, Approve for me automatically approves only the explicit routine workspace rules and asks for everything else, and Full Access runs Bash without asking. Read Only provides no Bash tool. The dedicated file tools keep the workspace rules above.
+In Ask for approval, Approve for me and Full Access, the Bash tool runs commands directly on the host from the authorized workspace. Commands use the account running Rill's filesystem, environment, network and permissions, so they can reach host paths such as `/etc`, `/opt`, `/root`, `/home`, `/tmp`, `/var`, `/proc` and `/dev`, start in the workspace directory, and change files outside the workspace. Approval still runs before execution: Ask for approval asks for every Bash command, Approve for me automatically approves only the explicit routine workspace rules and asks for everything else, and Full Access runs Bash without asking. Read Only provides no Bash tool. The dedicated file tools keep the workspace rules above.
 
 Background workers inherit the dispatching chat's current mode and never raise it. In Full Access a worker can use workspace tools and host Bash. In Approve for me only routine rules run without a client; actions that need approval fail as denied. In Ask for approval mutations and Bash fail because the background worker has no interactive client. In Read Only workers stay read-only. MCP runs as a separate trusted program: Read Only denies its tools, Ask for approval and Approve for me ask per call, and Full Access allows the launch allowlist. A legacy launch without a new mode keeps the old explicit MCP allowlist. A worker's mode is fixed at dispatch; resuming it later uses the new launch's grants and never the old process's mode.
 
@@ -370,7 +389,7 @@ printf 'color=green\n' | cmp - "$demo/sample.txt"
 
 The [file tools](../packages/tools/README.md) use Linux directory descriptors through `/proc/self/fd`. A read returns up to 2,000 lines or 50 KiB. The model can request the next range with a one-based `offset` and a line `limit`. Writes and edits support text up to 8 MiB. Each edit matches unique, non-overlapping text in the original file. Rill checks for concurrent changes before atomic replacement and reads back the saved file before reporting success.
 
-Use Full Access only with trusted input and a workspace whose contents you can share with the selected provider. Bash runs on the host from the workspace with the runtime account's filesystem, environment and network access, so commands can read credentials or change files outside the workspace. The dedicated file tools still use the workspace rules above.
+Use Full Access only with trusted input and a workspace whose contents you can share with the selected provider. Bash runs on the host from the workspace with the account running Rill's filesystem, environment and network access, so commands can read credentials or change files outside the workspace. The dedicated file tools still use the workspace rules above.
 
 The exact commands granted by `--allow-bash` also run on the host from the workspace with the runtime environment, filesystem visibility and network access. Only the listed command strings run; the model cannot add arguments or shell operators. Bash requires `/bin/bash`.
 
@@ -495,11 +514,12 @@ Run `npm run typecheck` and `npm test`. The [terminal tests](../packages/ai/test
 
 ## Saved tasks
 
-Use Linux with Node's built-in SQLite and `/usr/bin/flock` from util-linux. Install dependencies as in [Independent terminal](#independent-terminal). The following example creates a private temporary home, saves one goal and runs it with a new write grant. It uses the provider key in the environment. Each command starts a new process.
+Saved tasks require the explicit [app server daemon](#app-server-daemon); `rill task` and `rill task list` do not start it automatically and print a start hint when it is not running. Use Linux with Node's built-in SQLite and `/usr/bin/flock` from util-linux. Install dependencies as in [Independent terminal](#independent-terminal). The following example creates a private temporary home, starts the app server, saves one goal and runs it with a new write grant. It uses the provider key in the environment. Each command starts a new process.
 
 ```bash
 export HOME="$(mktemp -d)"
 mkdir "$HOME/work"
+./rill app-server daemon start
 task=$(./rill task create --request-id demo-1 --workspace "$HOME/work" \
   --expect $'result.txt=ready\n' 'Write ready followed by one newline to result.txt.')
 id=$(node -p 'JSON.parse(process.argv[1]).id' "$task")
@@ -507,7 +527,7 @@ id=$(node -p 'JSON.parse(process.argv[1]).id' "$task")
 ./rill task run "$id" --workspace "$HOME/work" --allow-write
 ./rill task show "$id"
 cat "$HOME/work/result.txt"
-./rill runtime stop
+./rill app-server daemon stop
 ```
 
 Repeat `create` with the same request ID and content to get the same task. Without an explicit ID, Rill derives one from the goal, workspace or current directory, and check. Use another request ID for an intentional repeat. The goal can come from stdin. Keep secrets out of the goal, file expectations and command.
@@ -518,7 +538,7 @@ Repeat `create` with the same request ID and content to get the same task. Witho
 | `list` or `show ID` | See a summary or inspect attempts, checks, call and file evidence, session IDs and the Durable record. A live view describes a snapshot. |
 | `run ID` | Start a pending task in the foreground. Only one process can run it. |
 | `resume ID` | Check unfinished work before a new attempt. A verified interrupted write can finish without a model call. |
-| `cancel ID` | Request a permanent stop. The runtime commits the abort and the terminal receipt. Check the receipt with `show`. |
+| `cancel ID` | Request a permanent stop in the running app server. The app server commits the abort and the terminal receipt. Check the receipt with `show`. |
 
 Supply the same `--workspace DIR` again on every run and resume. A task created without one can receive file access only to its creation directory. Supply `--allow-write`, exact `--allow-bash COMMAND` grants, `--trust-project`, `--mcp-config FILE`, `--model provider/id` and `--thinking LEVEL` as needed for this invocation. The model defaults follow [Independent terminal](#independent-terminal). A foreground attempt uses the new invocation’s model settings. A resumed background task uses its saved model selection unless you override it. Both use fresh grants.
 
@@ -526,14 +546,14 @@ A saved `--check COMMAND` needs the same `--allow-bash COMMAND` each time. It ru
 
 For a foreground task, model text goes to stdout. Read the last JSON line on stderr for the verdict and usage. Exit codes are 0 for verified success, 1 for an unsuccessful result or storage error, 2 for refused starts or invalid arguments and 130 for a cancelled or interrupted run. Ctrl+C interrupts the current attempt. A later `resume` can verify it.
 
-The task's native conversation ID appears in `show` and the final report. Its transcript and check evidence live in the [shared runtime](#local-runtime). See [historical records](#historical-records) for the earlier format and [recovery](architecture.md#recovery-after-a-process-exits) for how Rill treats an interrupted task.
+The task's native Durable conversation ID appears in `show` and the final report. Its transcript and check evidence live in the [app server](#app-server-daemon) database. See [historical records](#historical-records) for the earlier format and [recovery](architecture.md#recovery-after-a-process-exits) for how Rill treats an interrupted task.
 
 
 ## Background tasks
 
-In `rill chat --workspace /path/to/project`, ask Rill to work on a longer assignment in the background. For example, ask “Analyze how this project is organized. Prepare a short report while we talk about something else, and tell me when it is ready.” Use `--allow-write` if you want a report file. A saved `rill model` conversation can also delegate.
+First start the [app server](#app-server-daemon), then open `rill chat --daemon --workspace /path/to/project` and ask Rill to work on a longer assignment in the background. For example, ask “Analyze how this project is organized. Prepare a short report while we talk about something else, and tell me when it is ready.” Use `--allow-write` if you want a report file. A saved `rill model --daemon` conversation can also delegate. Local chat has no background tasks and cannot delegate.
 
-Enter `/tasks` to list the conversation's background tasks, `/tasks ID` to read an individual result and its evidence, `/tasks cancel ID` to stop it, or `/tasks resume ID` to continue with the current chat launch's grants. Task IDs are numeric. A result appears in the originating chat when it is idle or when you reopen it. You can leave the terminal while the runtime works.
+Enter `/tasks` to list the conversation's background tasks, `/tasks ID` to read an individual result and its evidence, `/tasks cancel ID` to stop it, or `/tasks resume ID` to continue with the current chat launch's grants. Task IDs are numeric. A result appears in the originating chat when it is idle or when you reopen it. You can leave the terminal while the app server works.
 
 For scripts, `dispatch` uses the default saved conversation for the workspace. Open that workspace in chat to see the report, or use `task show` from any directory.
 
@@ -544,19 +564,19 @@ task=$(./rill task dispatch --request-id report-demo --workspace "$demo" --allow
 id=$(node -p 'JSON.parse(process.argv[1]).id' "$task")
 ./rill task list
 ./rill task show "$id"
-# If the runtime was interrupted:
+# If the app server was interrupted:
 ./rill task resume "$id" --workspace "$demo" --allow-write
 ```
 
 Dispatch and background resume return an ID and the current state as JSON before waiting for the result. Repeating a dispatch with the same explicit request ID in the same conversation returns the existing task. Without an ID, each dispatch starts a new task. Background checks accept repeated exact-file `--expect` flags. Bash can still be granted as a worker tool with the usual sandbox restrictions.
 
-A report says `complete` if an independent check passes, `unverified` if work ends without such a check, `failed` for an unsuccessful attempt or check, `unknown` for an uncertain effect, and `cancelled` when stopped permanently. See the [recovery rules](architecture.md#recovery-after-a-process-exits) for what survives a runtime restart. See [saved tasks](#saved-tasks) for the explicit CLI option to continue after inspecting an uncertain effect.
+A report says `complete` if an independent check passes, `unverified` if work ends without such a check, `failed` for an unsuccessful attempt or check, `unknown` for an uncertain effect, and `cancelled` when stopped permanently. See the [recovery rules](architecture.md#recovery-after-a-process-exits) for what survives an app server restart. See [saved tasks](#saved-tasks) for the explicit CLI option to continue after inspecting an uncertain effect.
 
 ### Worklines
 
 Try asking “In the Project review workline, have one background worker write a small example and another read the requirements and plan tests. Give me both IDs now and report each result separately.” Use `/tasks group Project review` to filter this conversation by name. Ask for a summary to have Rill compare the reports. The main model can look up the latest 16 assignments in a group with `task_status`. Each report is data from a worker and can contain mistakes.
 
-A workline name belongs to one conversation. The name is case-sensitive and can contain spaces. Use up to 80 characters without leading or trailing spaces. Two workers can run at once across the runtime. Other assignments appear as `queued`. Each worker has a separate conversation and receives only the tools authorized for its launch. A worker dispatched from chat inherits the chat's current [permission mode](#permission-modes) and cannot raise it; resuming it with `/tasks resume` uses the chat's current mode and fresh grants. The model can narrow an assignment with `readOnly`, which excludes writes, shell commands and MCP even on resume. To enforce a read-only launch from the command line, omit those grants.
+A workline name belongs to one conversation. The name is case-sensitive and can contain spaces. Use up to 80 characters without leading or trailing spaces. Two workers can run at once across the app server. Other assignments appear as `queued`. Each worker has a separate conversation and receives only the tools authorized for its launch. A worker dispatched from chat inherits the chat's current [permission mode](#permission-modes) and cannot raise it; resuming it with `/tasks resume` uses the chat's current mode and fresh grants. The model can narrow an assignment with `readOnly`, which excludes writes, shell commands and MCP even on resume. To enforce a read-only launch from the command line, omit those grants.
 
 ```bash
 demo=$(mktemp -d)
@@ -570,4 +590,4 @@ printf 'Quantity can be negative.\n' > "$demo/notes.txt"
 ./rill task wait --workline Review
 ```
 
-Use `rill task wait 22 35` with your own IDs for a subset. The command waits for the selected attempts at the time of the request. It returns JSON when all have stopped or paused, including a task waiting for credentials. Exit code 0 means the wait returned. Read each state to see what passed. Ctrl+C ends the wait and leaves workers alone. If multiple conversations use the same name, select IDs from `rill task list`. Use `rill task cancel ID` to stop only that task. After a runtime restart, resume unfinished tasks individually and issue a new wait if needed.
+Use `rill task wait 22 35` with your own IDs for a subset. The command waits for the selected attempts at the time of the request. It returns JSON when all have stopped or paused, including a task waiting for credentials. Exit code 0 means the wait returned. Read each state to see what passed. Ctrl+C ends the wait and leaves workers alone. If multiple conversations use the same name, select IDs from `rill task list`. Use `rill task cancel ID` to stop only that task. After an app server restart, resume unfinished tasks individually and issue a new wait if needed.

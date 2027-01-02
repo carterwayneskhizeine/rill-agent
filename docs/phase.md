@@ -9,9 +9,9 @@ No Midi Rill feature is marked complete until it works in the actual deployment.
 | Capability | Rill CLI | Midi Rill |
 |---|---|---|
 | Long-lived primary conversation | Saved conversations and resume | Roam sessions, one designated primary conversation |
-| Always-on runtime | Resident Linux process | Self-hosted Roam server |
-| Background tasks | Separate worker conversations | Direct dispatch from the main chat is planned |
-| Multiple agent coordination | Worklines and parallel workers | Planned where needed for the owner’s work |
+| Always-on runtime | Local sessions in the current process by default; explicit app server daemon for Durable work | Self-hosted Roam server |
+| Background tasks | Explicit app server daemon with separate worker conversations | Direct dispatch from the main chat is planned |
+| Multiple agent coordination | Worklines and parallel workers in the explicit app server daemon | Planned where needed for the owner’s work |
 | Activity | Task list and saved reports | Lightweight main-chat progress and result delivery are planned |
 | External agents | Not implemented | Supported adapters for Codex and other coding agents |
 | Proactive follow-ups | Not implemented | Roam Automation and Rill's follow-up rules |
@@ -124,7 +124,7 @@ cd ~/Code/Project
 rill
 ```
 
-The terminal does not depend on a running Roam server. Preserve `rill chat`, `rill model`, `rill task`, `rill runtime` and `rill midi`, along with Skills, MCP, saved sessions, background tasks and the native terminal features. The separate `rill midi` command manages Midi Rill's upstream Roam host. Do not replace the terminal with an upstream executable or change workspace grants implicitly.
+The terminal does not depend on a running Roam server. The launcher keeps `rill`, `rill chat`, `rill model`, `rill app-server daemon start|status|restart|stop`, `rill task` and `rill midi`, along with Skills, MCP, saved sessions, background tasks and the native terminal features. Plain `rill`, `rill chat` and `rill model` run locally by default; `--daemon` and `rill task` use the explicit app server daemon, and `rill runtime` remains only as a compatibility message. The separate `rill midi` command manages Midi Rill's upstream Roam host. Do not replace the terminal with an upstream executable or change workspace grants implicitly.
 
 Interactive chat adds `/permissions`, a Pi TUI selector with keyboard selection, confirmation and cancel. It offers four modes:
 
@@ -145,9 +145,20 @@ The [global command and permission checks](evaluation.md#global-terminal-command
 
 The [release task](evaluation.md#release-task) records the terminal implementation's context measurements. Its efficiency work remains unfinished; it is not a prerequisite to adopting Roam. Use the measurement method for both hosts; improve each only where measured behavior warrants it.
 
+## CLI run modes
+
+This owner-approved CLI work is separate from Roam adoption and is complete in four phases. The [CLI run-mode evaluation](evaluation.md#cli-run-modes) records the scripted acceptance and measurements.
+
+| Step | Runnable result | Acceptance |
+|---|---|---|
+| Research | Plain Rill commands use the lower-level Pi agent-core loop and native `SessionManager` because the high-level Pi SDK's agent-session lifecycle duplicates Rill's permission, discovery and session policy. Inspect Pi SDK, old pre-Durable commits, Codex app-server daemon and OpenClaw embedded/gateway TUI backends; record the real APIs and rationale in the [reference note](reference/pi/cli-run-modes.md). | Inspect declarations and source with dates and public links; identify every Pi default profile path and the Rill policy that must remain explicit. No product behavior changes in this step. |
+| Local mode | `rill`, `rill chat` and `rill model` run in the current process with Pi native JSONL sessions under `~/.rill/sessions`. Local chat restores the most recently used session per normalized workspace; `/new`, `/resume`, `/tree`, `/fork`, `/clone`, `/exit` and `/quit` use native session behavior; model switching, compaction, permissions, file references, Skills, MCP and TUI keep their behavior. Local mode never opens `runtime.sqlite`, connects to `runtime.sock`, starts the app server or fabricates background tasks. | Run two disposable projects without a daemon: read, write, switch model, compact, exit and resume; verify no Durable files, socket or detached process, no leftover MCP/Bash children, detached tmux continuation, no `~/.pi`, `.pi` or `~/.config/pi` access, and no permission widening on restore. |
+| Daemon management | `rill app-server daemon start`, `status`, `restart` and `stop` manage one HOME-scoped Durable app server. Start is idempotent and concurrent-safe and replaces a stale socket; status reports PID, uptime, working sessions and background tasks; stop and restart refuse active work unless `--force` is given. `--daemon` and `rill task` require an already-running service and print the start command otherwise. Read-only status and task list commands create no state. | Verify status and list side-effect-free before start, repeated and concurrent starts, stale socket replacement, active session and task refusal and `--force` recovery, task parallel/cancel/results/restart/recovery, and old Durable data still readable by `--daemon`. |
+| Integrated acceptance | Both modes preserve `~/.rill` ownership, old JSONL and Durable records, permissions, resources, MCP, Skills, model credentials and Pi-profile isolation. Record real local and daemon startup, idle memory and restore measurements without claimed improvements. | Run the complete CLI, agent and tool suites plus the [CLI run-mode checks](evaluation.md#cli-run-modes); record tests that were not run, deploy to the formal Midi Rill service and verify the service state. |
+
 ## Phase 3 · Tasks and coordination
 
-The existing terminal completed the first three steps. It uses a shared Pi Durable runtime, independent worker conversations and task verification. The terminal retains these capabilities. The [completed Roam foundation](#roam-adoption--completed-foundation) supplies generic plugin management; the next personal assistant capabilities are in Phase 4.
+The existing terminal completed the first three steps. It uses the explicit app server daemon with Pi Durable, independent worker conversations and task verification for background work; local commands remain independent. The terminal retains these capabilities. The [completed Roam foundation](#roam-adoption--completed-foundation) supplies generic plugin management; the next personal assistant capabilities are in Phase 4.
 
 ### Step 1 · Task records and recovery
 

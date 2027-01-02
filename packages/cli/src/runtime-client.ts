@@ -1,15 +1,21 @@
-import { spawn } from "node:child_process";
 import { createConnection, type Socket } from "node:net";
 import { createInterface } from "node:readline";
-import { setTimeout } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import type { LaunchSettings, TurnOptions } from "../../agent/src/conversation.ts";
+import type { TurnOptions } from "../../agent/src/conversation.ts";
 import type { TurnEvent } from "../../agent/src/execute.ts";
 import type { PermissionApprover, PermissionRequest } from "../../tools/src/permissions.ts";
 import { TaskStoreError } from "../../agent/src/task-evidence.ts";
-import { piAdapter } from "../../ai/src/pi-model.ts";
 import { runtimePaths } from "./runtime-path.ts";
 import type { Operations } from "./runtime-server.ts";
+import { launchSettings } from "./settings.ts";
+
+export { launchSettings };
+
+export class RuntimeNotRunningError extends Error {
+  readonly code = "RUNTIME_NOT_RUNNING";
+  constructor() {
+    super("The Rill app server is not running. Start it with: rill app-server daemon start");
+  }
+}
 
 function connect(path: string) {
   return new Promise<Socket>((resolve, reject) => {
@@ -19,30 +25,22 @@ function connect(path: string) {
   });
 }
 
-async function request<T>(op: string, args: unknown[], options: {
-  signal?: AbortSignal; emit?: (event: TurnEvent) => void; start?: boolean;
-  approve?: PermissionApprover; onOpen?: (send: (frame: unknown) => void) => void;
-} = {}): Promise<T> {
-  const { socket: path } = runtimePaths();
-  let socket;
+export interface RequestOptions {
+  signal?: AbortSignal;
+  emit?: (event: TurnEvent) => void;
+  approve?: PermissionApprover;
+  onOpen?: (send: (frame: unknown) => void) => void;
+}
+
+export async function request<T>(op: string, args: unknown[], options: RequestOptions = {}): Promise<T> {
+  const { socket: path } = runtimePaths(false);
+  let socket: Socket;
   try {
     socket = await connect(path);
   } catch (error) {
-    if (options.start === false || !["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-      !/(?:API_KEY|TOKEN|SECRET|PASSWORD)$/i.test(key)));
-    const child = spawn(process.execPath, [fileURLToPath(new URL("runtime-server.ts", import.meta.url))],
-      { detached: true, stdio: "ignore", env });
-    let failed = false;
-    let exited = false;
-    child.once("error", () => { failed = true; });
-    child.once("exit", () => { exited = true; });
-    child.unref();
-    for (let tries = 0; tries < 1200 && !failed && !exited && !socket; tries++) {
-      await setTimeout(50, undefined, { signal: options.signal });
-      try { socket = await connect(path); } catch { /* Another launcher may hold the lock while opening SQLite. */ }
-    }
-    if (!socket) throw new Error("Cannot connect to Rill. Run ./rill runtime in a terminal to see startup errors.");
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ECONNREFUSED") throw new RuntimeNotRunningError();
+    throw error;
   }
   const connection = socket;
   const { signal, emit } = options;
@@ -55,7 +53,7 @@ async function request<T>(op: string, args: unknown[], options: {
     signal?.throwIfAborted();
     const result = Promise.withResolvers<T>();
     connection.once("error", result.reject);
-    connection.once("close", () => result.reject(new Error("Rill runtime disconnected. Check the saved state before retrying.")));
+    connection.once("close", () => result.reject(new Error("Rill app server disconnected. Check the saved state before retrying.")));
     const handled = new Set<string>();
     lines.on("line", line => {
       try {
@@ -87,26 +85,12 @@ async function request<T>(op: string, args: unknown[], options: {
 }
 
 export function call<K extends keyof Operations>(op: K, args: Parameters<Operations[K]>,
-    options?: { signal?: AbortSignal; emit?: (event: TurnEvent) => void; start?: boolean;
-      approve?: PermissionApprover; onOpen?: (send: (frame: unknown) => void) => void }) {
+    options?: RequestOptions) {
   return request<Awaited<ReturnType<Operations[K]>>>(op, args, options);
 }
 
-export function stopRuntime() { return request<boolean>("stop", [], { start: false }); }
-
-export function launchSettings(): LaunchSettings {
-  const keys: Record<string, string> = Object.create(null);
-  for (const provider of piAdapter().providers) {
-    const value = process.env[provider.toUpperCase().replace(/-/g, "_") + "_API_KEY"];
-    if (value) keys[provider] = value;
-  }
-  const maxCalls = process.env.RILL_MAX_CALLS;
-  if (maxCalls !== undefined && (!/^[1-9]\d*$/.test(maxCalls) || !Number.isSafeInteger(Number(maxCalls)))) {
-    throw new Error("Set RILL_MAX_CALLS to a positive integer.");
-  }
-  return { keys, maxCalls: maxCalls === undefined ? undefined : Number(maxCalls), model: process.env.RILL_MODEL,
-    systemPrompt: process.env.RILL_SYSTEM_PROMPT ?? "", skillDirs: process.env.RILL_SKILLS_DIRS ?? "",
-    history: process.env.RILL_HISTORY === "1" };
+export function stopRuntime(force = false) {
+  return request<boolean>("stop", [{ force }]);
 }
 
 export async function runTurn(options: Omit<TurnOptions, "settings">, signal: AbortSignal,
@@ -116,6 +100,9 @@ export async function runTurn(options: Omit<TurnOptions, "settings">, signal: Ab
     const request = { ...options, settings: launchSettings() };
     if (saved) await call("turn", [request], { signal, emit, ...permission });
     else {
+      // One-shot --daemon mode still connects to the explicit service, while
+      // keeping the turn out of the Durable store.
+      await call("status", [], { signal });
       const { BACKGROUND_CONTEXT: ctx } = await import("@earendil-works/chord/context");
       const { MemoryStorage } = await import("@earendil-works/pi-durable");
       const { openConversations } = await import("../../agent/src/conversation.ts");

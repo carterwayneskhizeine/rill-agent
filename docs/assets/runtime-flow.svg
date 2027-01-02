@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 576" width="960" height="576" role="img" aria-labelledby="title desc">
-  <title id="title">Rill shared runtime</title>
-  <desc id="desc">Saved terminal commands connect to one local Rill runtime through a private Unix socket. One Pi Durable Harness schedules two children of a background workline. Each child has an independent conversation and grants. Rill verifies results and writes one report per attempt outcome to the originating conversation in runtime.sqlite. A one-shot model command uses an in-memory Harness.</desc>
+  <title id="title">Rill app server daemon</title>
+  <desc id="desc">Explicit daemon mode connects --daemon chats, saved model turns and task commands to one Rill app server through a private Unix socket. One Pi Durable Harness schedules two children of a background workline. Each child has an independent conversation and grants. Rill verifies results and writes one report per attempt outcome to the originating conversation in runtime.sqlite. Plain rill, rill chat and rill model run locally in their own process with Pi native session files.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
       <path d="M0 0L8 4L0 8Z" fill="#385b76"/>
@@ -14,11 +14,11 @@
     </style>
   </defs>
   <rect width="960" height="576" rx="18" fill="#f6fafc"/>
-  <text x="480" y="42" class="heading">Rill shared runtime</text>
+  <text x="480" y="42" class="heading">Rill app server daemon</text>
 
   <rect x="42" y="67" width="350" height="58" rx="9" fill="#dceafa"/>
-  <text x="217" y="92" class="label">Saved conversation</text>
-  <text x="217" y="113">Chat or a saved model turn</text>
+  <text x="217" y="92" class="label">--daemon saved conversation</text>
+  <text x="217" y="113">Chat --daemon or saved model --daemon</text>
   <rect x="568" y="67" width="350" height="58" rx="9" fill="#dceafa"/>
   <text x="743" y="102" class="label">rill task dispatch</text>
   <path d="M270 125V160H420V191" class="arrow"/>
@@ -27,7 +27,7 @@
   <text x="834" y="153">Private Unix socket</text>
 
   <rect x="313" y="192" width="334" height="61" rx="9" fill="#d9ede8"/>
-  <text x="480" y="217" class="label">Resident Rill process</text>
+  <text x="480" y="217" class="label">Explicit Rill app server</text>
   <text x="480" y="239">One Pi Durable Harness</text>
   <path d="M480 253V280" class="arrow"/>
 
@@ -54,5 +54,5 @@
   <text x="826" y="412">its own grants</text>
   <text x="826" y="434">and task ID</text>
 
-  <text x="480" y="547">A one-shot model turn uses the same Harness in memory.</text>
+  <text x="480" y="547">Plain rill, rill chat and rill model run locally in another process.</text>
 </svg>

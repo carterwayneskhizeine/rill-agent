@@ -92,9 +92,30 @@ function createChannel(send: (frame: unknown) => void): Channel {
     },
   };
 }
-export function operations(runtime: Runtime, signal: Signal, emit: Emit, channel: Channel) {
+type DaemonInfo = {
+  pid: number;
+  startedAt: number;
+  active: () => { op: string; session?: string }[];
+};
+export function operations(runtime: Runtime, signal: Signal, emit: Emit, channel: Channel, daemon?: DaemonInfo) {
   const { conversations, tasks } = runtime;
   return {
+    status: async () => {
+      const workingSessions = daemon?.active().map(item =>
+        item.op === "turn" || item.op === "compact" ? item.session ?? "new chat" :
+        item.op === "runTask" ? "task " + (item.session ?? "") : item.op) ?? [];
+      const activeTasks = (await tasks.listTasks())
+        .filter(task => ["running", "queued", "waiting"].includes(task.state))
+        .map(task => ({ id: task.id, state: task.state, goal: "goal" in task ? task.goal : undefined }));
+      return {
+        pid: daemon?.pid ?? process.pid,
+        startedAt: daemon?.startedAt ?? Date.now(),
+        uptimeMs: Date.now() - (daemon?.startedAt ?? Date.now()),
+        workingSessions,
+        backgroundTasks: activeTasks,
+        active: workingSessions.length > 0 || activeTasks.length > 0,
+      };
+    },
     list: conversations.list,
     rename: conversations.rename,
     transcript: conversations.transcript,
@@ -191,6 +212,29 @@ async function serve() {
     const runtime = await openRuntime(paths.database);
     const sockets = new Set<Socket>();
     const pending = new Set<Promise<void>>();
+    const activeWork = new Map<number, { op: string; session?: string }>();
+    let workId = 0;
+    const startedAt = Date.now();
+    const daemonInfo: DaemonInfo = { pid: process.pid, startedAt, active: () => [...activeWork.values()] };
+    const trackedOps = new Set(["turn", "compact", "runTask", "dispatchTask"]);
+    function workLabel(op: unknown, args: unknown): { op: string; session?: string } | undefined {
+      if (typeof op !== "string" || !trackedOps.has(op)) return undefined;
+      const first = Array.isArray(args) ? args[0] as Record<string, unknown> | undefined : undefined;
+      if (op === "turn") {
+        const id = first?.id;
+        return { op, session: typeof id === "string" ? "session " + id : "new chat" };
+      }
+      if (op === "compact" || op === "runTask") {
+        return { op, session: typeof first === "string" ? first : undefined };
+      }
+      return { op };
+    }
+    async function activeWorkSummary() {
+      const workingSessions = [...activeWork.values()];
+      const activeTasks = (await runtime.tasks.listTasks())
+        .filter(task => ["running", "queued", "waiting"].includes(task.state));
+      return { workingSessions, activeTasks };
+    }
     const shutdown = Promise.withResolvers<void>();
     const stop = () => shutdown.resolve();
     const server = createServer(socket => {
@@ -237,23 +281,39 @@ async function serve() {
         }
         admitted = true;
         const work = (async () => {
+          let tracked: number | undefined;
           try {
             const { op, args } = JSON.parse(line);
             if (op === "stop") {
+              const force = Array.isArray(args) && args[0]?.force === true;
+              const { workingSessions, activeTasks } = await activeWorkSummary();
+              if (!force && (workingSessions.length || activeTasks.length)) {
+                const parts = [
+                  workingSessions.length ? `${workingSessions.length} working session(s)` : "",
+                  activeTasks.length ? `${activeTasks.length} background task(s)` : "",
+                ].filter(Boolean).join(" and ");
+                throw new Error(`The Rill app server has ${parts}. Use rill app-server daemon stop --force to stop it and interrupt active work.`);
+              }
               stopping.add(socket);
               sockets.delete(socket);
               stop();
               return;
             }
-            const api = operations(runtime, controller.signal, event => send({ event }), channel);
+            const api = operations(runtime, controller.signal, event => send({ event }), channel, daemonInfo);
             if (typeof op !== "string" || !Object.hasOwn(api, op) || !Array.isArray(args)) throw new Error("Unknown runtime request.");
             const method = api[op as keyof Operations] as (...args: unknown[]) => unknown;
+            const label = workLabel(op, args);
+            if (label) {
+              tracked = ++workId;
+              activeWork.set(tracked, label);
+            }
             const result = await method(...args);
             send({ result: result ?? null });
           } catch (error) {
             send({ error: (error as Error).message ?? "The runtime request failed.",
               kind: error instanceof TaskStoreError ? error.kind : undefined });
           } finally {
+            if (tracked !== undefined) activeWork.delete(tracked);
             if (!socket.writableEnded && !stopping.has(socket)) socket.end();
             lines.close();
           }
@@ -289,7 +349,7 @@ async function serve() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try { await serve(); }
   catch (error) {
-    console.error("Cannot start Rill runtime. " + (error as Error).message);
+    console.error("Cannot start the Rill app server. " + (error as Error).message);
     process.exitCode = 1;
   }
 }

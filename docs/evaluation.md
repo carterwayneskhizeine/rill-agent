@@ -159,7 +159,7 @@ From the first call, record the turn identifier, elapsed time, available usage c
 
 ### Session and compaction checks
 
-The [session checks](../packages/agent/test/session.test.ts) verify stable defaults and independent workspace conversations. The [shared runtime regression checks](#shared-runtime-regression-checks) exercise provider switches, compaction and request budgets through the native loop. Inspect the actual request body after a model switch and after compaction.
+The [session checks](../packages/agent/test/session.test.ts) verify stable defaults and independent workspace conversations. The [CLI run-mode checks](#cli-run-modes) and the older [shared runtime regression checks](#shared-runtime-regression-checks) exercise provider switches, compaction and request budgets through the native loop. Inspect the actual request body after a model switch and after compaction.
 
 For a live check, use a temporary home and a synthetic release code in an early message with repeated filler. Have the model read a color from a temporary file in a later turn. Remove the file and resume with an [8,192-token window](cli.md#context-and-compaction) and no workspace. Ask for both values, then restart and ask again. Inspect the saved summary, original message and final reply. Report estimates separately from provider usage, including cached tokens.
 
@@ -372,7 +372,7 @@ git diff --check
 
 The checks cover concurrent same-ID admission, native worker ownership, archived task request IDs, transcript storage, result delivery and cancellation. The launcher kills the runtime just after a file replacement. With exact matching bytes the task can finish without another model request. With changed bytes the task remains unknown and keeps the external change. A resumed command must still pass the workspace again. See [the launcher tests](../packages/cli/test/task.test.ts) and [the earlier recovery failure](../postmortem/008-task-recovery.md).
 
-Targeted terminal checks for the shared runtime cover provider switches, trusted project instructions, MCP discovery and permission removal, and native compaction with a synthetic small context window. The [background worker checks](#background-worker-checks) add a live run and exercise the resident process.
+The terminal checks cover provider switches, trusted project instructions, MCP discovery and permission removal, and native compaction with a synthetic small context window, locally by default and through the explicit app server where required. The [CLI run-mode checks](#cli-run-modes) record the dual-mode acceptance. The [background worker checks](#background-worker-checks) add a live run and exercise the app server daemon.
 
 ### Historical foreground comparison on 2026-12-28
 
@@ -411,6 +411,70 @@ Two launcher cases kill the runtime immediately after replacing a file. Recovery
 A live `opencode-go/deepseek-v4.1-flash` run used a synthetic inventory project. The main turn made two model requests and returned the background task ID. The next turn returned `5` for an unrelated arithmetic question. The worker read the source, wrote and reopened the report in a separate conversation, using four model requests and three tool calls. Rill independently matched the exact report bytes and found one settled delivery receipt in the initiating conversation. The final repeat used 6,388 worker tokens and the worker turn took 6,234 ms.
 
 Power loss, real external MCP effects, SSH session managers that terminate detached processes and network filesystems are outside this acceptance run.
+
+## CLI run modes
+
+On 2027-01-02 the dual-mode checks ran on Linux 7.0.0-56-generic with Node 26.15.1 and a separate temporary HOME for every test. The tests used synthetic projects, the real `rill` launcher, real tmux and terminal processes, real files and locks, a synthetic stdio MCP server and a scripted provider that replaced remote model HTTP. No check used the owner's `~/.rill` data.
+
+```sh
+node --test packages/cli/test/modes.test.ts
+npm test -- --test-concurrency=2
+npm run typecheck
+bash scripts/check
+git diff --check
+```
+
+The nine [CLI run-mode tests](../packages/cli/test/modes.test.ts) cover the two modes through the launcher:
+
+- **Daemon lifecycle without side effects.** Missing daemon status, task list, model list-session and model turn print the start command and create no `~/.rill`. Local model listing returns `[]` without creating state. Three simultaneous `app-server daemon start` calls converge on one PID; a repeated start reports the running PID; a stale socket from a dead server is replaced; status reports PID, uptime, socket, working sessions and background tasks; stop exits the process. The old `rill runtime` name prints the new commands, and `rill runtime stop` maps to an explicit forced stop.
+- **No implicit start.** `rill chat --daemon` in tmux prints the start command and exits with status 2 without a socket or database. An active session turn shows `Working sessions: 1` and makes stop and restart refuse with the count and `--force` hint; after the turn finishes, restart and stop succeed.
+- **Active background work and recovery.** A held task shows `Background tasks: 1`, and stop and restart refuse. After release the task completes with its verified file. A later held task survives a forced stop, an explicit restart and resume after interruption, and writes the expected file.
+- **Local isolation and restoration.** Local chat works in the first project before any daemon exists. It handles write and read with an explicit grant, warns that `/tasks` needs the app server, switches provider, starts a separate conversation with `/new`, and restores sessions by workspace and `/resume`. Local and model commands leave no `runtime.sock` or `runtime.sqlite` while no daemon is started. A daemon then starts in the same HOME; further local chat in a second project stays local, does not appear in Durable entries and does not change them. No `.pi` directory appears in the home or either project.
+- **Child cleanup and cancellation.** A local MCP server exits after its turn; a running Bash child stops after Ctrl+C; a waiting MCP call stops after Ctrl+C; the aborted turn is saved in JSONL. Exit removes the remaining children and leaves no `runtime.sqlite`.
+- **tmux detach.** With an attached tmux client, detaching during a held local reply leaves the turn running; after release the pane reaches the reply, the saved turn has reason `stop`, and no Durable socket or database exists.
+- **Legacy records.** An old native JSONL session without Rill turn records is listed and resumed with its old messages, and its old lines stay byte-identical when new lines are appended. An unrelated old JSONL file stays byte-identical. Local mode leaves the bytes of an existing Durable `runtime.sqlite` unchanged. A Durable session created before a daemon stop is listed and resumed after restart with its earlier prompt.
+- **Durable resources and isolation.** Through a running daemon, project instructions, a project Skill body and an authorized MCP lookup reach the request while decoy files under `~/.pi`, `~/.config/pi` and project `.pi` do not enter it. The `.pi` settings and project `.pi` instruction bait stay unchanged. A denied write creates no file; an explicit write grant creates it. Restarting the daemon with scripted keys shows the selected provider credential and session header on the OpenCode request and the plain DeepSeek request.
+
+The updated terminal and agent suites exercise the same entry points in both modes:
+
+- [Chat tests](../packages/cli/test/chat.test.ts), [chat command tests](../packages/cli/test/chat-commands.test.ts), [chat work tests](../packages/cli/test/chat-work.test.ts), [chat resource tests](../packages/cli/test/chat-resources.test.ts) and [headless resource tests](../packages/cli/test/resources-cli.test.ts) run local mode by default for compaction, provider changes, session restore, file references, Skills, permissions and terminal restoration.
+- [Permission tests](../packages/cli/test/permissions.test.ts) and [provider tests](../packages/cli/test/providers.test.ts) cover launch grants, all four permission modes, restore without widened access, model login, thinking, switching, logout and phone-width rendering. The background worker permission case starts the daemon explicitly and uses `--daemon`.
+- [MCP tests](../packages/cli/test/mcp.test.ts) use a real synthetic stdio server for declaration limits, result budgets, timeout and lost-reply handling, cancellation and session switches in local mode.
+- [Saved task tests](../packages/cli/test/task.test.ts) and [worker tests](../packages/cli/test/worker.test.ts) start the daemon explicitly. They cover parallel workline children, waiting and results, cancellation of either side, delegated permission limits, results after client exit, crash recovery and resume with fresh grants.
+
+On 2027-01-02 the final `npm test -- --test-concurrency=2` run passed 246 of 248 tests with 0 failures, 2 skipped and 0 cancelled in 508.7 seconds. The two skipped tests are the browser Memory UI checks gated by `RILL_MEMORY_UI_BROWSER=1`. An earlier concurrent full run had one failure in the permission-selector test: its assertion read the file before the newly sent Bash command replaced an older `Bash · Succeeded` line already on screen. The test passed alone, and it now waits for command-specific output before checking the file; the permission file then passed 9 of 9 alone before the final full run. `npm run typecheck`, `bash scripts/check` (790 links) and `git diff --check` passed.
+
+No live-provider script (`*.live.ts`), real external MCP server, remote host, Windows or Termux terminal, power failure or filesystem failure was exercised by this run. The tests use temporary homes and leave the owner's real sessions and database outside their scope.
+
+### Startup, restore and idle resources
+
+The same scripted-provider setup measured wall time from launcher spawn to process exit, TUI time from launch to the `Ready` screen, and RSS after the process was idle. Each value is one host's observation; the runs did not alternate under a controlled benchmark, and the difference between local and daemon launch times is not an improvement claim. Local launch and daemon launch both pay Node and CLI startup, and daemon mode also keeps a resident server process.
+
+| Check | Median | Range | Samples |
+|---|---:|---:|---:|
+| Local `model --new-session` | 2,094.9 ms | 1,798.6–2,786.1 ms | 7 |
+| Local `model --session` restore | 1,945.9 ms | 1,849.9–2,184.9 ms | 7 |
+| Local `chat` to Ready | 1,872.7 ms | 1,755.2–2,413.7 ms | 3 |
+| Daemon cold `app-server daemon start` | 2,128.4 ms | 2,071.8–2,778.6 ms | 3 |
+| Daemon `model --new-session` on a running server | 1,876.8 ms | 1,621.3–2,160.0 ms | 7 |
+| Daemon `model --session` restore on a running server | 1,919.9 ms | 1,745.2–2,327.9 ms | 7 |
+| Daemon `chat` to Ready with a running server | 1,832.4 ms | 1,745.7–2,194.9 ms | 3 |
+
+A separate TUI run recorded a daemon cold start of 2,227.6 ms. Idle RSS observations were:
+
+| Idle state | Processes | RSS |
+|---|---:|---:|
+| Local `chat` | 1 | 171,588 KiB (167.6 MiB), no resident Rill server or child process |
+| App server daemon | 1 | 160,984–165,116 KiB (157.2–161.2 MiB) across two runs, no children |
+| Daemon `chat` plus its daemon | 2 | 170,504 KiB client plus 160,984 KiB daemon (323.7 MiB total) |
+
+The local process holds the turn in the same process and leaves no resident service after exit. Daemon mode moves saved conversations and background work into the resident process at the cost of that process remaining in memory; the measurements show no large launch-time advantage in either direction on this host.
+
+### Formal Midi Rill service check
+
+The CLI refactor changes no Pi Roam program or bundled plugin source. On 2027-01-02 the formal port 42705 service was briefly stopped for consistent private backups under `/root/.rill/midi-upgrade/backups/`: `plugin-rill-midi-20270102150423` (17 files, 528,150 bytes), `memory-rill-midi-20270102150423/memory` (67 files, 798,978 bytes) and `profile-rill-midi-20270102150423/roam.tar` (172,595,200 bytes, SHA-256 `fc360734dca84f44416cb4511364d4d39c6155aeb7090b42a62bc87c15f7fac2`). The original service restarted and answered HTTP 200 before `./rill midi rill update`; the update reported `server` reloaded, `web` reloaded and `applied`. Pi Roam itself was not reinstalled.
+
+The service stayed `active (running)` under the user unit `rill-midi.service` with MainPID `3473380` and worker `3473870`. `127.0.0.1:42705` and the existing `socat` listener on `172.17.0.1:42705` listened; loopback returned HTTP 200, and the public hostname returned 302 to Cloudflare Access and 200 when followed by HTTP only. `plugin list --json` reported 46 plugins, 43 loaded, 3 off and 0 failed, with `rill.midi` and `pi.mcp` loaded. The profile store and search databases and the memory SQLite database all returned `integrity_check` `ok` before and after with unchanged table row counts; `pi.json` kept SHA-256 `31ef9785aa8cde5c965221adcf5046a6626616f8a4e748544cf08ef94d5ef71f` before and after; the memory database size and modification time stayed unchanged. The 17 deployed plugin files (528,150 bytes) matched the working tree and the generated logo matched `docs/assets/rill-logo.png`. No production message was sent, no signed-in production browser page was opened and no rollback was needed.
 
 ## Shared runtime regression checks
 

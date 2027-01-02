@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { identity } from "../../midi/identity.ts";
-import { delegationInstructions } from "../../agent/src/system-prompt.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -86,9 +85,9 @@ test("both clients send the current Rill identity and ordered instructions to th
   await pane.waitFor(/ACK PLAIN[\s\S]*Ready/);
   const [model, chat] = run.requests();
   assert.equal(chat.system.split(identity).length, 2);
-  assert.equal(chat.system, model.system + "\n\n" + delegationInstructions);
+  assert.equal(chat.system, model.system);
   assert.match(chat.system, /^You are Rill[\s\S]*Use concise answers\.[\s\S]*authorized workspace[^]*read-only this turn[^]*RULE_SYNTHETIC[\s\S]*<available_skills>[\s\S]*<selected_skill[^>]*>[\s\S]*BODY_CALENDAR/);
-  assert.deepEqual(chat.tools.map((tool: any) => tool.name), ["echo", "read", "skill", "delegate"]);
+  assert.deepEqual(chat.tools.map((tool: any) => tool.name), ["echo", "read", "skill"]);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
 });
@@ -109,11 +108,11 @@ test("chat shows instructions and Skill sources, selects manually, refreshes edi
   const pane = run.start("res-skills", ["--model", deepseek, "--trust-project", "--no-suggestions"]);
   const start = await pane.status(/Project instructions: AGENTS\.md loaded \(11 B\)[\s\S]*?Skills: 3/);
   assert.match(start, /Skills: 3/);
+  assert.match(start, /Session: new/);
 
-  const initialId = sessionId(start);
   pane.keys("C-c");
   await pane.waitFor(/Ctrl\+C cancels a running turn\. Use \/exit to leave chat\./);
-  assert.equal(sessionId(pane.screen()), initialId);
+  assert.match(pane.screen(), /Session: new/);
   assert.match(pane.screen(), /Ready/);
 
   pane.send("/skills");
@@ -131,13 +130,12 @@ test("chat shows instructions and Skill sources, selects manually, refreshes edi
   let logged = await waitForRequests(run, list => list.length >= 1);
   assert.equal(logged.length, 1);
   assert.equal(logged[0].kind, "turn");
-  assert.deepEqual(logged[0].tools.map((tool: any) => tool.name), ["echo", "read", "skill", "delegate"]);
+  assert.deepEqual(logged[0].tools.map((tool: any) => tool.name), ["echo", "read", "skill"]);
   assert.match(logged[0].system, /RULE_ALPHA/);
   assert.match(logged[0].system, /<name>alpha<\/name>[\s\S]*<name>beta<\/name>[\s\S]*<name>user-skill<\/name>/);
   assert.doesNotMatch(logged[0].system, /BODY_ALPHA|BODY_BETA|BODY_USER/);
   assert.doesNotMatch(pane.screen(), /Tool skill/);
-  const firstId = sessionId(await pane.status(/Session: [1-9][0-9]*/));
-  assert.equal(firstId, initialId);
+  const firstId = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
 
   writeFileSync(join(run.workspace, "AGENTS.md"), "RULE_BETA_UPDATED\n");
   addSkill(join(run.workspace, ".agents", "skills", "gamma"), {
@@ -185,7 +183,7 @@ test("chat shows instructions and Skill sources, selects manually, refreshes edi
   pane.send("PLAIN 2");
   await pane.waitFor(/ACK PLAIN 2/);
   await pane.waitFor(/Ready/);
-  const secondId = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  const secondId = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
   assert.ok(secondId && secondId !== firstId);
   logged = run.requests();
   assert.equal(logged.length, 3);
@@ -227,7 +225,7 @@ test("chat auto-selects a Skill, replays its loaded detail and loads no body on 
   assert.doesNotMatch(logged[1].system, /BODY_ALPHA|BODY_BETA/);
   assert.match(JSON.stringify(logged[1].messages), /BODY_ALPHA/);
   assert.doesNotMatch(JSON.stringify(logged), /BODY_BETA/);
-  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  const id = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
   assert.ok(id);
   const entries = run.entries(id);
   const toolResults = entries.flatMap(entry => entry.type === "message" && entry.message.role === "toolResult"
@@ -274,7 +272,7 @@ test("chat notices when project instructions are untrusted and does not offer pr
   await pane.waitFor(/ACK PLAIN/);
   await pane.waitFor(/Ready/);
   const logged = await waitForRequests(run, list => list.length >= 1);
-  assert.deepEqual(logged[0].tools.map((tool: any) => tool.name), ["echo", "read", "delegate"]);
+  assert.deepEqual(logged[0].tools.map((tool: any) => tool.name), ["echo", "read"]);
   assert.doesNotMatch(logged[0].system, /RULE_ALPHA|alpha|BODY_ALPHA/);
   pane.send("/exit");
   await pane.waitFor(/Terminal restored, exit 0/);
@@ -296,7 +294,7 @@ test("chat cancels a manually selected Skill turn without keeping the Skill or p
   await pane.waitFor(/Turn cancelled\.[\s\S]*Ready/);
   const logged = await waitForRequests(run, list => list.length >= 1);
   assert.match(logged[0].system, /RULE_ALPHA[\s\S]*BODY_ALPHA/);
-  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  const id = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
   assert.ok(id);
   const saved = run.entries(id);
   assert.ok(run.turns(id).some(turn => turn.reason === "aborted"));
@@ -312,7 +310,7 @@ test("chat cancels a manually selected Skill turn without keeping the Skill or p
 });
 
 test("chat compaction keeps current instructions and selected Skill body in the prompt source only", { skip: !hasTmux }, async t => {
-  const run = scripted(t, { RILL_CONTEXT_WINDOW: "3450" });
+  const run = scripted(t, { RILL_CONTEXT_WINDOW: "3300" });
   writeFileSync(join(run.workspace, "AGENTS.md"), "RULE_ALPHA\n");
   addSkill(join(run.workspace, ".agents", "skills", "alpha"), {
     name: "alpha", description: "Alpha procedure", body: "BODY_ALPHA",
@@ -322,7 +320,7 @@ test("chat compaction keeps current instructions and selected Skill body in the 
   pane.send("FILL " + "a".repeat(1600));
   await pane.waitFor(/ACK_FILL/);
   await pane.waitFor(/Ready/);
-  const id = sessionId(await pane.status(/Session: [1-9][0-9]*/));
+  const id = sessionId(await pane.status(/Session: (?!new)[^\s]+/));
   assert.ok(id);
   pane.send("/skill alpha");
   await pane.status(/Selected Skill: alpha/);

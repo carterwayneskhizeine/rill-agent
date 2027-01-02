@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,6 +14,19 @@ const env = {
   NODE_OPTIONS: "--import=" + new URL("./resources-fetch.ts", import.meta.url).href,
   DEEPSEEK_API_KEY: "synthetic-key", PRIVATE_VALUE: "hidden-host-value",
 };
+function entries(home: string, id: string) {
+  if (/^[1-9][0-9]*$/.test(id)) return storedEntries(home, id);
+  const dir = join(home, ".rill", "sessions");
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".jsonl")) continue;
+    const lines = readFileSync(join(dir, name), "utf8").trim().split("\n");
+    let header: { type?: string; id?: string };
+    try { header = JSON.parse(lines[0]); } catch { continue; }
+    if (header.type !== "session" || header.id !== id) continue;
+    return lines.slice(1).map(line => JSON.parse(line));
+  }
+  return [];
+}
 function stopped(home: string) {
   for (const { pid } of records(home)) if (pid) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 }
@@ -69,8 +82,7 @@ test("MCP discovers pages, filters names and keeps current permissions on resume
   const [start, reply] = requests();
   const names = start.tools.map((tool: any) => tool.name);
   assert.deepEqual(names.slice(0, 3), ["echo", "mcp__demo__lookup", "mcp__demo__a_b"]);
-  assert.equal(new Set(names).size, 6);
-  assert.equal(names.at(-1), "delegate");
+  assert.equal(new Set(names).size, 5);
   assert.ok(names.every((n: string) => /^[a-zA-Z0-9_]{1,64}$/.test(n)));
   assert.doesNotMatch(JSON.stringify(start), /"private"|NEVER_INJECT_THIS|hidden-config-value|LIME-831/);
   assert.deepEqual(start.tools[1].parameters.required, ["parcel"]);
@@ -86,7 +98,7 @@ test("MCP discovers pages, filters names and keeps current permissions on resume
   assert.deepEqual(events.filter(e => e.rejected).map(e => e.code), Array(8).fill(-32601));
   assert.equal(first.mcp.state, "closed");
   run("MCP", 1, ["--session", first.sessionId], false);
-  assert.deepEqual(requests()[2].tools.map((t: any) => t.name), ["echo", "delegate"]);
+  assert.deepEqual(requests()[2].tools.map((t: any) => t.name), ["echo"]);
   assert.match(requests().at(-1).messages.at(-1).content, /Denied/);
   assert.equal(records(home).filter(e => e.call).length, 1);
 });
@@ -134,11 +146,11 @@ test("MCP bounds output and returns errors and links as tool data", t => {
 test("MCP tools and results both count against the input budget", t => {
   const { home, run, requests } = setup(t);
   fixture(home, "large");
-  const narrow = run("MCP", 1, ["--new-session"], true, "1120");
+  const narrow = run("MCP", 1, ["--new-session"], true, "900");
   assert.equal(narrow.modelCalls, 0);
   assert.ok(narrow.context.estimates[0] > narrow.context.inputLimit);
   assert.equal(requests().length, 0);
-  const plain = run("PLAIN", 0, ["--new-session"], false, "1120");
+  const plain = run("PLAIN", 0, ["--new-session"], false, "900");
   assert.ok(plain.context.estimates[0] <= plain.context.inputLimit);
   const large = run("MCP", 1, ["--new-session"], true, "2600");
   assert.deepEqual(requests().map(request => request.kind), ["turn", "turn"]);
@@ -156,7 +168,7 @@ test("MCP never retries after timeout, protocol failure or losing a completed ef
     const report = run("MCP", 1, ["--new-session"]);
     assert.equal(report.error, "An MCP call may have run without returning a result.");
     assert.equal(records(home).filter(e => e.call).length, index + 1);
-    assert.match(JSON.stringify(storedEntries(home, report.sessionId)),
+    assert.match(JSON.stringify(entries(home, report.sessionId)),
       mode === "hang" ? /timed out\. Outcome unknown/ : /connection or protocol failure\. Outcome unknown/);
     assert.equal(report.modelCalls, 1);
     assert.equal(report.toolResults[0].status, "error");
